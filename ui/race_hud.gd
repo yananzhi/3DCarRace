@@ -1,0 +1,174 @@
+class_name RaceHUD
+extends Control
+
+signal action(event: String)
+
+var map: RaceMap
+var speed: Label
+var lap: Label
+var place: Label
+var time: Label
+var best: Label
+var notice: Label
+var nitro: ProgressBar
+var nitro_title: Label
+var counter: Label
+var overlay: Control
+var early_hint: Label
+var fps: Label
+var _practice := false
+
+func setup(track: TwilightTrack, practice: bool) -> void:
+	_practice = practice
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var timing := RaceUI.card(self, Rect2(0.032, 0.052, 0.23, 0.0), Vector4.ZERO, 0.82, 3)
+	var header := RaceUI.box_horizontal()
+	timing.add_child(header)
+	lap = RaceUI.label("计时赛" if practice else "圈数  1 / 3", 18, RaceUI.AMBER)
+	place = RaceUI.label("　", 22, RaceUI.TEXT, true)
+	header.add_child(lap)
+	RaceUI.space(header, 1, true, true)
+	header.add_child(place)
+	time = RaceUI.label("00:00.00", 43, RaceUI.TEXT, true)
+	timing.add_child(time)
+	best = RaceUI.label("最快圈  —", 15, RaceUI.SUBTLE)
+	timing.add_child(best)
+
+	var route := RaceUI.card(self, Rect2(0.80, 0.052, 0.17, 0.0), Vector4.ZERO, 0.74, 3)
+	route.add_child(RaceUI.label("暮光公路", 16, RaceUI.AMBER))
+	map = RaceMap.new()
+	map.custom_minimum_size = Vector2(125, 115)
+	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map.set_route(track)
+	route.add_child(map)
+	fps = RaceUI.label("", 14, RaceUI.SUBTLE, true)
+	route.add_child(fps)
+
+	var dash := RaceUI.card(self, Rect2(0.765, 0.765, 0.205, 0.0), Vector4.ZERO, 0.82, 3)
+	var speed_row := RaceUI.box_horizontal()
+	dash.add_child(speed_row)
+	speed = RaceUI.label("000", 62, RaceUI.TEXT, true)
+	speed.custom_minimum_size.x = 91
+	speed_row.add_child(speed)
+	var unit := RaceUI.label("km/h", 17, RaceUI.SUBTLE, true)
+	unit.size_flags_vertical = Control.SIZE_SHRINK_END
+	speed_row.add_child(unit)
+	nitro_title = RaceUI.label("氮气  /  SPACE", 14, RaceUI.ICE)
+	dash.add_child(nitro_title)
+	nitro = ProgressBar.new()
+	nitro.max_value = 1.0
+	nitro.fill_mode = ProgressBar.FILL_BEGIN_TO_END
+	nitro.show_percentage = false
+	nitro.custom_minimum_size.y = 8
+	nitro.add_theme_stylebox_override("background", RaceUI.flat(Color("#483953"), Color.TRANSPARENT, 1))
+	nitro.add_theme_stylebox_override("fill", RaceUI.flat(RaceUI.ICE, Color.TRANSPARENT, 1))
+	nitro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dash.add_child(nitro)
+
+	counter = RaceUI.label("", 140, RaceUI.AMBER, true)
+	counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	counter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	counter.add_theme_color_override("font_shadow_color", Color("#862d39"))
+	counter.add_theme_constant_override("shadow_offset_y", 5)
+	add_child(counter)
+	RaceUI.anchors(counter, Rect2(0.22, 0.22, 0.56, 0.33))
+	notice = RaceUI.label("", 28, RaceUI.AMBER)
+	notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	notice.add_theme_color_override("font_outline_color", RaceUI.INK)
+	notice.add_theme_constant_override("outline_size", 9)
+	add_child(notice)
+	RaceUI.anchors(notice, Rect2(0.24, 0.15, 0.52, 0.095))
+
+	early_hint = RaceUI.label("方向键驾驶    K 刹车    SHIFT 手刹    SPACE 氮气    ESC 菜单", 15)
+	early_hint.add_theme_color_override("font_outline_color", RaceUI.INK)
+	early_hint.add_theme_constant_override("outline_size", 6)
+	add_child(early_hint)
+	RaceUI.anchors(early_hint, Rect2(0.033, 0.91, 0.63, 0.05))
+
+func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int, position: int,
+		count: int, marks: Array, record: float, finish_remaining: float) -> void:
+	speed.text = "%03d" % roundi(car.velocity.length() * 3.6)
+	nitro.value = car.nitro
+	nitro_title.text = "正在加速" if car.boost else ("漂移蓄能" if car.drifting else "氮气  /  SPACE")
+	lap.text = "计时赛  ·  第 %d 圈" % (car.laps + 1) if _practice else "第 %d / 3 圈" % mini(3, car.laps + 1)
+	place.text = "" if _practice else "P%d / %d" % [position, count]
+	time.text = RaceUI.clock_label(maxf(0.0, elapsed - car.lap_started_at) + car.penalty) if car.started_lap else "00:00.00"
+	var record_time := car.best_lap
+	if record > 0.0 and (record_time == 0.0 or record < record_time):
+		record_time = record
+	best.text = "最快圈  " + (RaceUI.clock_label(record_time) if record_time > 0.0 else "—")
+	early_hint.visible = elapsed < 15.0
+	fps.text = "%d FPS" % Engine.get_frames_per_second()
+	notice.text = ""
+	if phase == RoadRace.Stage.WAITING:
+		notice.text = "等待车手进入赛道…"
+	elif phase == RoadRace.Stage.COUNTDOWN:
+		counter.text = str(maxi(1, ceili(starts_in)))
+	elif phase == RoadRace.Stage.RUNNING:
+		counter.text = "GO" if elapsed < 0.8 else ""
+		if car.wrong_way:
+			notice.text = "逆行   ·   按 R 回检查点"
+		elif car.finished_at > 0.0:
+			notice.text = "已完赛   ·   等待其他车手"
+		elif finish_remaining > 0.0:
+			notice.text = "剩余冲线时间  %d 秒" % ceili(finish_remaining)
+	else:
+		counter.text = ""
+	map.markers = marks
+	map.queue_redraw()
+
+func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
+	if overlay:
+		clear_overlay()
+	_overlay_base("比赛菜单")
+	var content: VBoxContainer = overlay.get_child(1)
+	if online:
+		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
+	content.add_child(RaceUI.steering_slider(steering, on_steering))
+	_overlay_button(content, "继续比赛", "continue", true)
+	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
+
+func show_results(order: Array, id: int, host: bool) -> void:
+	if overlay:
+		clear_overlay()
+	_overlay_base("比赛结果")
+	var content: VBoxContainer = overlay.get_child(1)
+	for i in range(order.size()):
+		var row: Dictionary = order[i]
+		var line := RaceUI.box_horizontal(10)
+		content.add_child(line)
+		var id_label := "%02d" % (i + 1) if row["time"] > 0.0 else "—"
+		line.add_child(RaceUI.label(id_label, 22, RaceUI.AMBER, true))
+		line.add_child(RaceUI.label(row["name"], 18, RaceUI.AMBER if row["id"] == id else RaceUI.TEXT))
+		RaceUI.space(line, 0, true, true)
+		line.add_child(RaceUI.label(RaceUI.clock_label(row["time"]) if row["time"] > 0.0 else "未完赛", 18))
+	_overlay_button(content, "返回房间" if host else "等待房主返回房间…", "room", host).disabled = not host
+	_overlay_button(content, "退出房间", "leave")
+
+func _overlay_base(title: String) -> void:
+	var layer := Control.new()
+	layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(layer)
+	layer.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var curtain := ColorRect.new()
+	curtain.color = Color("#be151019")
+	layer.add_child(curtain)
+	curtain.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var content := RaceUI.box_vertical(13)
+	layer.add_child(content)
+	RaceUI.anchors(content, Rect2(0.335, 0.19, 0.33, 0.0))
+	content.add_child(RaceUI.label(title, 37, RaceUI.TEXT))
+	RaceUI.line(content)
+	overlay = layer
+
+func _overlay_button(content: Container, text: String, event: String, primary := false) -> Button:
+	var item := RaceUI.button(text, primary)
+	content.add_child(item)
+	item.pressed.connect(func() -> void: action.emit(event))
+	return item
+
+func clear_overlay() -> void:
+	if overlay:
+		remove_child(overlay)
+		overlay.queue_free()
+		overlay = null

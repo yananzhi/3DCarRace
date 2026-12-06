@@ -1,0 +1,25 @@
+class_name CarSpec
+extends Resource
+
+@export var id := "luce_spider"
+@export var display_name := "Luce Spider"
+@export var model: PackedScene
+@export var race_model: PackedScene
+@export var top_speed := 69.44
+@export var acceleration := 11.7
+@export var braking := 15.5
+@export var grip := 11.0
+@export var slide_grip := 2.4
+@export var steer_lock := 0.54
+@export var wheelbase := 2.72
+@export var wheel_radius := 0.355
+@export var nitro_seconds := 4.0
+@export var nitro_force := 9.0
+@export var nitro_extra_speed := 12.5
+@export var paint_material_key := "rosso lacca"
+@export var headlight_material_key := "porcelain led"
+@export var taillight_material_key := "ruby light guide"
+@export var wheel_spin_axis := Vector3.BACK
+@export var lamp_offset := Vector3(0, 0.62, -1.93)
+@export_range(0, 5) var handling_rating := 4
+@export_range(0, 5) var drift_rating := 4

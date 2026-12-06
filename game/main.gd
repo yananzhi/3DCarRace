@@ -1,0 +1,234 @@
+class_name DuskGame
+extends Node
+
+var network: RaceLan
+var profile := DriverProfile.new()
+var canvas: CanvasLayer
+var showroom: CarShowroom
+var menu: GameMenu
+var race: RoadRace
+var page := "home"
+var garage_from := "home"
+var preview_car: CarSpec
+var garage_lamps := true
+var garage_brake := false
+var message := ""
+var _notice_timer: Timer
+
+func _ready() -> void:
+	profile.load_local()
+	preview_car = CarCatalog.get_car(profile.car_id)
+	profile.car_id = preview_car.id
+	_apply_volume()
+	_apply_quality()
+	if profile.fullscreen and DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	network = RaceLan.new()
+	network.name = "LAN"
+	add_child(network)
+	network.lobby_changed.connect(_lobby_changed)
+	network.notice.connect(_notice)
+	network.race_opened.connect(_launch_online)
+	network.countdown_started.connect(func() -> void:
+		if race: race.begin_countdown()
+	)
+	network.player_left.connect(func(id: int) -> void:
+		if race: race.remove_driver(id)
+	)
+	network.input_received.connect(func(id: int, seq: int, frame: Array) -> void:
+		if race: race.accept_input(id, seq, frame)
+	)
+	network.snapshot_received.connect(func(frame: Dictionary) -> void:
+		if race: race.accept_snapshot(frame)
+	)
+	network.race_finished.connect(func(ranking: Array) -> void:
+		if race: race.show_results(ranking)
+	)
+	network.back_to_room.connect(_back_to_room)
+	_notice_timer = Timer.new()
+	_notice_timer.one_shot = true
+	_notice_timer.wait_time = 9.0
+	_notice_timer.timeout.connect(_clear_notice)
+	add_child(_notice_timer)
+	canvas = CanvasLayer.new()
+	add_child(canvas)
+	_show_page("home")
+
+func _show_page(where: String) -> void:
+	page = where
+	_apply_quality()
+	get_viewport().msaa_3d = Viewport.MSAA_2X if profile.quality > 0 else Viewport.MSAA_DISABLED
+	if race:
+		remove_child(race)
+		race.queue_free()
+		race = null
+	if not showroom:
+		showroom = CarShowroom.new()
+		add_child(showroom)
+		showroom.setup(CarCatalog.get_car(profile.car_id), profile.quality)
+	if not menu:
+		menu = GameMenu.new()
+		menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		canvas.add_child(menu)
+		menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		menu.action.connect(choose)
+	showroom.set_garage(where == "garage")
+	menu.show_page(where, {
+		"car": CarCatalog.get_car(profile.car_id),
+		"preview_car": preview_car,
+		"roster": network.roster,
+		"host": network.mode == RaceLan.Mode.HOST,
+		"bots": network.bots,
+		"difficulty": network.difficulty,
+		"can_start": network.can_start(),
+		"me": network.local_id(),
+		"quality": profile.quality,
+		"volume": profile.volume,
+		"steering": profile.steering_sensitivity,
+		"fullscreen": profile.fullscreen,
+		"notice": message,
+	})
+
+func choose(event: String, value: Variant = null) -> void:
+	match event:
+		"match":
+			message = ""
+			network.quick_match(profile.car_id)
+		"host":
+			message = ""
+			network.open_room(profile.car_id)
+		"practice":
+			message = ""
+			_launch({1: {"slot": 0, "name": "车手 01", "car": profile.car_id}}, null)
+		"garage":
+			garage_from = page
+			preview_car = CarCatalog.get_car(profile.car_id)
+			showroom.show_car(preview_car)
+			garage_lamps = true
+			garage_brake = false
+			_show_page("garage")
+		"cycle_car":
+			var i := CarCatalog.CARS.find(preview_car)
+			preview_car = CarCatalog.CARS[posmod(i + int(value), CarCatalog.CARS.size())]
+			showroom.show_car(preview_car)
+			garage_lamps = true
+			garage_brake = false
+			_show_page("garage")
+		"garage_lights":
+			garage_lamps = not garage_lamps
+			if showroom.car:
+				showroom.car.apply_lights(garage_lamps, garage_brake)
+		"garage_brakes":
+			garage_brake = not garage_brake
+			if showroom.car:
+				showroom.car.apply_lights(garage_lamps, garage_brake)
+			if garage_brake:
+				showroom.rear_view()
+		"confirm_car":
+			profile.car_id = str(value)
+			profile.save_local()
+			network.select_car(profile.car_id)
+			_back()
+		"back":
+			_back()
+		"settings":
+			_show_page("settings")
+		"quality":
+			profile.quality = int(value)
+			profile.save_local()
+			_apply_quality()
+			_show_page("settings")
+		"volume":
+			profile.volume = float(value)
+			profile.save_local()
+			_apply_volume()
+		"steering":
+			profile.set_steering_sensitivity(float(value))
+		"fullscreen":
+			profile.fullscreen = not profile.fullscreen
+			if DisplayServer.get_name() != "headless":
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if profile.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
+			profile.save_local()
+			_show_page("settings")
+		"ready":
+			network.toggle_ready()
+		"start":
+			network.start_race()
+		"bots":
+			network.adjust_bots(int(value))
+		"difficulty":
+			network.set_difficulty(int(value))
+		"leave":
+			message = ""
+			network.close_room(false)
+			_show_page("home")
+
+func _back() -> void:
+	match page:
+		"garage":
+			showroom.show_car(CarCatalog.get_car(profile.car_id))
+			_show_page(garage_from)
+		"settings":
+			_show_page("home")
+		"room", "find":
+			choose("leave")
+
+func _lobby_changed() -> void:
+	match network.mode:
+		RaceLan.Mode.IDLE:
+			_show_page("home")
+		RaceLan.Mode.HOST, RaceLan.Mode.CLIENT:
+			if not race and page != "garage":
+				_show_page("room")
+		RaceLan.Mode.SCANNING, RaceLan.Mode.CONNECTING:
+			_show_page("find")
+
+func _notice(reason: String) -> void:
+	message = reason
+	_show_page("home")
+	_notice_timer.start()
+
+func _clear_notice() -> void:
+	message = ""
+	if not race and page == "home":
+		_show_page("home")
+
+func _launch_online(entries: Dictionary) -> void:
+	_launch(entries, network)
+
+func _launch(entries: Dictionary, lan: RaceLan) -> void:
+	page = "race"
+	_apply_quality()
+	if menu:
+		canvas.remove_child(menu)
+		menu.queue_free()
+		menu = null
+	if showroom:
+		remove_child(showroom)
+		showroom.queue_free()
+		showroom = null
+	race = RoadRace.new()
+	add_child(race)
+	race.action.connect(choose)
+	race.setup(entries, lan, profile, canvas)
+
+func _back_to_room() -> void:
+	_show_page("room")
+
+func _apply_volume() -> void:
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.001, profile.volume)))
+	AudioServer.set_bus_mute(0, profile.volume <= 0.001)
+
+func _apply_quality() -> void:
+	var viewport := get_viewport()
+	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = 1.0 if page != "race" or profile.quality > 0 else 0.75
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event is InputEventKey or event.echo or not event.pressed:
+		return
+	if race:
+		race.key(event)
+	elif event.physical_keycode == KEY_ESCAPE:
+		_back()

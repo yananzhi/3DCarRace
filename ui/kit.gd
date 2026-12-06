@@ -1,0 +1,158 @@
+class_name RaceUI
+extends RefCounted
+
+const INK := Color("#121118")
+const TEXT := Color("#fcf1e6")
+const SUBTLE := Color("#c9bdc3")
+const MUTED := Color("#9d929d")
+const HOT := Color("#ef634a")
+const AMBER := Color("#ffc680")
+const ICE := Color("#80e2fc")
+const DISPLAY_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
+static var _body: Font
+
+static func body_font() -> Font:
+	if _body == null:
+		if ResourceLoader.exists("res://art/fonts/InterfaceSC.ttf"):
+			_body = load("res://art/fonts/InterfaceSC.ttf") as Font
+		else:
+			var os_font := SystemFont.new()
+			os_font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial Unicode MS"])
+			_body = os_font
+	return _body
+
+static func label(content: String, size_px := 18, color := TEXT, display := false) -> Label:
+	var item := Label.new()
+	item.text = content
+	item.add_theme_font_override("font", DISPLAY_FONT if display else body_font())
+	item.add_theme_font_size_override("font_size", size_px)
+	item.add_theme_color_override("font_color", color)
+	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return item
+
+static func flat(fill: Color, line := Color.TRANSPARENT, corner := 4) -> StyleBoxFlat:
+	var item := StyleBoxFlat.new()
+	item.bg_color = fill
+	item.border_color = line
+	item.set_border_width_all(1 if line.a > 0 else 0)
+	item.set_corner_radius_all(corner)
+	item.content_margin_left = 15
+	item.content_margin_right = 15
+	item.content_margin_top = 10
+	item.content_margin_bottom = 10
+	return item
+
+static func button(content: String, main := false, height := 49) -> Button:
+	var item := Button.new()
+	item.text = content
+	item.custom_minimum_size.y = height
+	item.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	item.add_theme_font_override("font", body_font())
+	item.add_theme_font_size_override("font_size", 19)
+	item.add_theme_color_override("font_color", INK if main else TEXT)
+	item.add_theme_color_override("font_hover_color", INK if main else Color.WHITE)
+	item.add_theme_color_override("font_pressed_color", INK)
+	item.add_theme_color_override("font_focus_color", INK if main else TEXT)
+	item.add_theme_color_override("font_disabled_color", MUTED)
+	item.add_theme_stylebox_override("normal", flat(HOT if main else Color("#e01c1a22"), Color("#735260") if not main else Color.TRANSPARENT))
+	item.add_theme_stylebox_override("hover", flat(Color("#ff8968") if main else Color("#553d44"), AMBER))
+	item.add_theme_stylebox_override("pressed", flat(AMBER))
+	item.add_theme_stylebox_override("disabled", flat(Color("#353039"), Color("#534453")))
+	var focus := flat(Color.TRANSPARENT, AMBER)
+	focus.set_border_width_all(2)
+	item.add_theme_stylebox_override("focus", focus)
+	return item
+
+static func box_vertical(gap := 9) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", gap)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return v
+
+static func box_horizontal(gap := 12) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", gap)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return row
+
+static func space(parent: Container, amount := 1, horizontal := false, expand := false) -> void:
+	var gap := Control.new()
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if horizontal:
+		gap.custom_minimum_size.x = amount
+		if expand:
+			gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	else:
+		gap.custom_minimum_size.y = amount
+		if expand:
+			gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(gap)
+
+static func steering_slider(value: float, on_change: Callable) -> VBoxContainer:
+	var box := box_vertical(4)
+	var heading := box_horizontal()
+	heading.add_child(label("转向灵敏度", 19))
+	space(heading, 1, true, true)
+	var percentage := label("%d%%" % roundi(value * 100.0), 18, AMBER)
+	heading.add_child(percentage)
+	box.add_child(heading)
+
+	var slider := HSlider.new()
+	slider.min_value = DriverProfile.STEERING_MIN
+	slider.max_value = DriverProfile.STEERING_MAX
+	slider.step = 0.05
+	slider.value = value
+	slider.custom_minimum_size.y = 26
+	slider.value_changed.connect(func(next: float) -> void:
+		percentage.text = "%d%%" % roundi(next * 100.0)
+		on_change.call(next)
+	)
+	box.add_child(slider)
+	return box
+
+static func line(parent: Container, color := Color("#684752")) -> void:
+	var stripe := ColorRect.new()
+	stripe.color = color
+	stripe.custom_minimum_size = Vector2(1, 1)
+	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(stripe)
+
+static func anchors(node: Control, rect: Rect2, edges: Vector4 = Vector4.ZERO) -> void:
+	node.anchor_left = rect.position.x
+	node.anchor_top = rect.position.y
+	node.anchor_right = rect.end.x
+	node.anchor_bottom = rect.end.y
+	node.offset_left = edges.x
+	node.offset_top = edges.y
+	node.offset_right = edges.z
+	node.offset_bottom = edges.w
+
+static func shade(parent: Control, direction := 0) -> void:
+	var rect := ColorRect.new()
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.color = Color.WHITE
+	parent.add_child(rect)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var fade := ShaderMaterial.new()
+	fade.shader = preload("res://ui/shade.gdshader")
+	fade.set_shader_parameter("direction", direction)
+	rect.material = fade
+
+static func card(parent: Control, rect: Rect2, offsets: Vector4, alpha := 0.87, margin := 15) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", flat(Color(0.075, 0.06, 0.09, alpha), Color("#75545d"), 5))
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var padding := MarginContainer.new()
+	for side in ["top", "bottom", "left", "right"]:
+		padding.add_theme_constant_override("margin_" + side, margin)
+	padding.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var content := box_vertical()
+	parent.add_child(panel)
+	panel.add_child(padding)
+	padding.add_child(content)
+	anchors(panel, rect, offsets)
+	return content
+
+static func clock_label(seconds: float) -> String:
+	var hundredths := floori(seconds * 100)
+	return "%02d:%02d.%02d" % [hundredths / 6000, (hundredths / 100) % 60, hundredths % 100]

@@ -1,0 +1,145 @@
+class_name CarShowroom
+extends Node3D
+
+var camera: Camera3D
+var car: RoadCarVisual
+var orbit_yaw := -0.64
+var orbit_elevation := 0.22
+var orbit_zoom := 7.65
+var garage := false
+var _target_yaw := -0.64
+var _target_elevation := 0.22
+var _target_zoom := 7.65
+var _anchor := Vector3(-1.46, 0.69, 0.1)
+var _dragging := false
+var _idle := 0.0
+
+func setup(spec: CarSpec, quality: int) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DuskLighting.environment(self, true, quality)
+	_build_studio()
+	camera = Camera3D.new()
+	camera.fov = 38.0
+	camera.near = 0.12
+	camera.current = true
+	add_child(camera)
+	show_car(spec)
+	_place_camera(1.0)
+
+func show_car(spec: CarSpec) -> void:
+	if not camera:
+		return
+	if car:
+		remove_child(car)
+		car.queue_free()
+	car = RoadCarVisual.new()
+	add_child(car)
+	car.configure(spec, CarCatalog.paint(0))
+
+func set_garage(is_garage: bool) -> void:
+	if garage == is_garage:
+		return
+	garage = is_garage
+	_target_yaw = -0.65
+	_target_zoom = 7.65
+	_target_elevation = 0.22
+	_idle = 0.0
+	_dragging = false
+
+func rear_view() -> void:
+	_target_yaw = -2.42
+
+func _process(delta: float) -> void:
+	if not camera:
+		return
+	_idle += delta
+	_place_camera(minf(1.0, delta * 6.0))
+
+func _place_camera(weight: float) -> void:
+	orbit_zoom = lerpf(orbit_zoom, _target_zoom, weight)
+	orbit_elevation = lerpf(orbit_elevation, _target_elevation, weight)
+	var sway := sin(_idle * 0.22) * 0.10 if not garage else 0.0
+	orbit_yaw = lerp_angle(orbit_yaw, _target_yaw + sway, weight)
+	var offset := Vector3(sin(orbit_yaw) * cos(orbit_elevation), sin(orbit_elevation),
+		-cos(orbit_yaw) * cos(orbit_elevation)) * orbit_zoom
+	var horizontal_right := Vector3(-cos(orbit_yaw), 0.0, -sin(orbit_yaw))
+	var framing := -1.68 if not garage else 1.22
+	_anchor = _anchor.lerp(Vector3(0, 0.62, 0) + horizontal_right * framing, weight)
+	camera.position = _anchor + offset
+	camera.look_at(_anchor)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not garage or not camera:
+		return
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = event.pressed
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_target_zoom = maxf(4.9, _target_zoom - 0.65)
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_target_zoom = minf(10.5, _target_zoom + 0.65)
+	elif event is InputEventMouseMotion and _dragging and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_target_yaw -= event.relative.x * 0.007
+		_target_elevation = clampf(_target_elevation + event.relative.y * 0.006, 0.08, 0.94)
+
+func _build_studio() -> void:
+	var floor_material := ShaderMaterial.new()
+	floor_material.shader = preload("res://game/showroom_floor.gdshader")
+	DuskLighting.box(self, Vector3(100, 0.15, 100), Vector3(0, -0.126, 0), floor_material)
+	var charcoal := DuskLighting.material(Color("#201d22"), 0.2, 0.87)
+	var concrete := DuskLighting.material(Color("#393039"), 0.15, 0.9)
+	var steel := DuskLighting.material(Color("#211f25"), 0.49, 0.58)
+	var warm_white := DuskLighting.material(Color("#ffbb80"), 0, 0.5, true)
+	var led := DuskLighting.material(Color("#e8dbe0"), 0, 0.5, true)
+	var dark_edge := DuskLighting.material(Color("#5a454c"), 0, 0.5, true)
+
+	DuskLighting.box(self, Vector3(45, 8, 0.16), Vector3(0, 4, 8.4), concrete)
+	DuskLighting.box(self, Vector3(0.18, 8, 19), Vector3(10.2, 4, 0.8), concrete)
+	DuskLighting.box(self, Vector3(45, 0.4, 0.26), Vector3(0, 0.2, 8.23), charcoal)
+	DuskLighting.box(self, Vector3(45, 0.75, 0.3), Vector3(0, 6.45, 8.24), charcoal)
+	for x: float in [-12.0, -5.6, 0.8, 7.2, 13.6]:
+		DuskLighting.box(self, Vector3(0.26, 6.3, 0.36), Vector3(x, 3.15, 8.08), steel)
+		DuskLighting.box(self, Vector3(6.08, 0.095, 0.13), Vector3(x - 3.2, 3.6, 8.2), dark_edge)
+		DuskLighting.box(self, Vector3(3.2, 0.055, 0.18), Vector3(x - 3.2, 3.59, 8.08), warm_white)
+		DuskLighting.box(self, Vector3(5.8, 1.65, 0.08), Vector3(x - 3.2, 2.66, 8.3), charcoal)
+		for rib in range(7):
+			DuskLighting.box(self, Vector3(0.085, 1.6, 0.08), Vector3(x - 5.5 + rib * 0.76, 2.66, 8.23), steel)
+	for x: float in [-4.3, 4.3]:
+		DuskLighting.box(self, Vector3(0.16, 0.1, 14.0), Vector3(x, 4.68, 0.4), steel)
+		DuskLighting.box(self, Vector3(0.095, 0.045, 10.5), Vector3(x, 4.60, -0.3), led)
+	for z: float in [-2.4, 3.6]:
+		DuskLighting.box(self, Vector3(17, 0.27, 0.20), Vector3(0, 5.1, z), steel)
+	for side: float in [-1.0, 1.0]:
+		for z: float in [-3.5, 3.2]:
+			DuskLighting.box(self, Vector3(0.035, 0.006, 1.12), Vector3(side * 2.23, -0.047, z), warm_white)
+			DuskLighting.box(self, Vector3(0.53, 0.006, 0.035), Vector3(side * 1.97, -0.047, z + signf(z) * 0.56), warm_white)
+	# Broad dark mesh beneath the tires supplies contact shading in Compatibility.
+	var shadow := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(4.7, 7.0)
+	shadow.mesh = plane
+	shadow.position.y = -0.044
+	var contact := ShaderMaterial.new()
+	contact.shader = preload("res://game/contact_shadow.gdshader")
+	shadow.material_override = contact
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(shadow)
+	_light(Vector3(-3.4, 4.1, -4.2), Color("#fff0e1"), 1.9, 14.0)
+	_light(Vector3(3.6, 4.5, -0.8), Color("#c9deff"), 1.45, 12.0)
+	_light(Vector3(1.4, 3.6, 4.5), Color("#ffc49d"), 1.55, 14.0)
+	_light(Vector3(-5.4, 2.9, 2.3), Color("#e9c6de"), 0.75, 11.0)
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-48, -30, 0)
+	key.light_color = Color("#ffe0cd")
+	key.light_energy = 0.55
+	add_child(key)
+
+func _light(point: Vector3, color: Color, energy: float, radius: float) -> void:
+	var light := OmniLight3D.new()
+	light.position = point
+	light.light_color = color
+	light.light_energy = energy
+	light.omni_range = radius
+	light.omni_attenuation = 1.13
+	add_child(light)

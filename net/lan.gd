@@ -1,0 +1,493 @@
+class_name RaceLan
+extends Node
+
+signal lobby_changed
+signal notice(message: String)
+signal race_opened(entries: Dictionary)
+signal countdown_started
+signal player_left(id: int)
+signal input_received(id: int, sequence: int, command: Array)
+signal snapshot_received(state: Dictionary)
+signal race_finished(order: Array)
+signal back_to_room
+
+enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
+const RACE_PORT := 28647
+const DISCOVERY_PORT := 28648
+const VERSION := 2
+const DISCOVERY_GROUP := "239.255.64.73"
+const MAX_PLAYERS := 6
+const DISCOVER := "DUSKRIDGE/2:"
+const OFFER := "DUSKRIDGE_ROOM/2:"
+
+var mode := Mode.IDLE
+var roster: Dictionary = {}
+var locked := false
+var selected := "luce_spider"
+var bots := 0
+var difficulty := 1
+var _game_peer: ENetMultiplayerPeer
+var _finder: PacketPeerUDP
+var _destinations := PackedStringArray()
+var _system_interfaces: Thread
+var _search_end := 0.0
+var _next_query := 0.0
+var _select_at := 0.0
+var _attempt_end := 0.0
+var _attempt_session := false
+var _candidate_list: Dictionary = {}
+var _queried: Dictionary = {}
+var _seen_addresses: Dictionary = {}
+var _loaded: Dictionary = {}
+var _load_deadline := 0.0
+var _racing := false
+var _results := false
+
+func _ready() -> void:
+	multiplayer.peer_connected.connect(_peer_connected)
+	multiplayer.peer_disconnected.connect(_peer_disconnected)
+	multiplayer.connected_to_server.connect(_connected)
+	multiplayer.connection_failed.connect(_failed_connection)
+	multiplayer.server_disconnected.connect(_lost_host)
+
+func local_id() -> int:
+	return multiplayer.get_unique_id() if mode == Mode.CLIENT else 1
+
+func open_room(car_id: String) -> void:
+	close_room(false)
+	selected = car_id
+	_finder = PacketPeerUDP.new()
+	if _finder.bind(DISCOVERY_PORT, "0.0.0.0") != OK:
+		close_room(false)
+		notice.emit("找房端口已被占用。关闭已开房的游戏窗口后重试。")
+		return
+	for iface: Dictionary in IP.get_local_interfaces():
+		for address: String in iface.get("addresses", []):
+			if _local_ipv4(address):
+				_finder.join_multicast_group(DISCOVERY_GROUP, str(iface["name"]))
+				break
+	_game_peer = ENetMultiplayerPeer.new()
+	if _game_peer.create_server(RACE_PORT, MAX_PLAYERS - 1, 3) != OK:
+		close_room(false)
+		notice.emit("比赛端口已被占用，暂时无法开房。")
+		return
+	multiplayer.multiplayer_peer = _game_peer
+	mode = Mode.HOST
+	roster = {1: _driver(0, car_id, true)}
+	lobby_changed.emit()
+
+func quick_match(car_id: String) -> void:
+	close_room(false)
+	selected = car_id
+	_finder = PacketPeerUDP.new()
+	if _finder.bind(0, "0.0.0.0") != OK:
+		close_room(false)
+		notice.emit("无法启动局域网搜索。")
+		return
+	_finder.set_broadcast_enabled(true)
+	_destinations = PackedStringArray(["255.255.255.255", DISCOVERY_GROUP, "127.0.0.1"])
+	for address: String in IP.get_local_addresses():
+		if _local_ipv4(address):
+			# The usual home LAN; exact interface masks are collected below.
+			_add_destination(address.rsplit(".", true, 1)[0] + ".255")
+	if not _system_interfaces:
+		_system_interfaces = Thread.new()
+		_system_interfaces.start(_interface_broadcasts)
+	mode = Mode.SCANNING
+	_search_end = _now() + 8.0
+	_next_query = 0.0
+	_select_at = 0.0
+	lobby_changed.emit()
+
+func close_room(update_ui := true) -> void:
+	mode = Mode.IDLE
+	_close_finder()
+	_close_peer()
+	roster.clear()
+	bots = 0
+	difficulty = 1
+	_candidate_list.clear()
+	_queried.clear()
+	_seen_addresses.clear()
+	_loaded.clear()
+	locked = false
+	_racing = false
+	_results = false
+	if update_ui:
+		lobby_changed.emit()
+
+func _close_finder() -> void:
+	if _finder:
+		_finder.close()
+		_finder = null
+
+func _close_peer() -> void:
+	if _game_peer:
+		multiplayer.multiplayer_peer = null
+		_game_peer.close()
+		_game_peer = null
+
+static func _local_ipv4(address: String) -> bool:
+	return address.is_valid_ip_address() and not address.contains(":") and not address.begins_with("127.")
+
+func _add_destination(address: String) -> void:
+	if not _destinations.has(address):
+		_destinations.append(address)
+
+static func _interface_broadcasts() -> PackedStringArray:
+	var output: Array = []
+	var result := PackedStringArray()
+	if OS.get_name() == "Windows":
+		var query := "[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {$_.OperationalStatus -eq 'Up'} | ForEach-Object {$_.GetIPProperties().UnicastAddresses} | Where-Object {$_.Address.AddressFamily -eq 'InterNetwork'} | ForEach-Object { '{0} {1}' -f $_.Address,$_.IPv4Mask }"
+		if OS.execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], output) != 0:
+			return result
+		for line: String in str(output[0]).strip_edges().split("\n"):
+			var pair := line.strip_edges().split(" ", false)
+			if pair.size() != 2 or not _local_ipv4(pair[0]) or not pair[1].is_valid_ip_address():
+				continue
+			var source := pair[0].split(".")
+			var mask := pair[1].split(".")
+			if source.size() != 4 or mask.size() != 4:
+				continue
+			var octets := PackedStringArray()
+			for i in range(4):
+				octets.append(str(int(source[i]) | (255 ^ int(mask[i]))))
+			result.append(".".join(octets))
+	elif OS.get_name() == "macOS":
+		if OS.execute("/sbin/ifconfig", ["-a"], output) != 0:
+			return result
+		for line: String in str(output[0]).split("\n"):
+			if line.contains(" broadcast "):
+				var broadcast := line.get_slice(" broadcast ", 1).get_slice(" ", 0).strip_edges()
+				if broadcast.is_valid_ip_address():
+					result.append(broadcast)
+	return result
+
+func _exit_tree() -> void:
+	if _system_interfaces and _system_interfaces.is_started():
+		_system_interfaces.wait_to_finish()
+
+func _now() -> float:
+	return Time.get_ticks_msec() * 0.001
+
+func _process(_delta: float) -> void:
+	if _system_interfaces and not _system_interfaces.is_alive():
+		for address: String in _system_interfaces.wait_to_finish():
+			_add_destination(address)
+		_system_interfaces = null
+	match mode:
+		Mode.HOST:
+			_answer_queries()
+			if locked and not _racing and (_all_loaded() or _now() > _load_deadline):
+				_racing = true
+				_countdown.rpc()
+				countdown_started.emit()
+		Mode.SCANNING, Mode.CONNECTING:
+			_find_room(mode == Mode.SCANNING)
+			if mode == Mode.CONNECTING and _now() > _attempt_end:
+				_failed_connection()
+
+func _answer_queries() -> void:
+	for i in range(mini(_finder.get_available_packet_count(), 48)):
+		var data := _finder.get_packet()
+		if locked or roster.size() >= MAX_PLAYERS or data.size() > 64:
+			continue
+		var query := data.get_string_from_ascii()
+		if not query.begins_with(DISCOVER):
+			continue
+		var token := query.trim_prefix(DISCOVER)
+		if not token.is_valid_int():
+			continue
+		_finder.set_dest_address(_finder.get_packet_ip(), _finder.get_packet_port())
+		_finder.put_packet((OFFER + "%s:%d" % [token, roster.size()]).to_ascii_buffer())
+
+func _find_room(can_connect: bool) -> void:
+	var now := _now()
+	if now >= _next_query:
+		_next_query = now + 0.33
+		var token := str(Time.get_ticks_usec())
+		_queried[token] = now
+		var query := (DISCOVER + token).to_ascii_buffer()
+		for address: String in _destinations:
+			_finder.set_dest_address(address, DISCOVERY_PORT)
+			_finder.put_packet(query)
+	for i in range(mini(_finder.get_available_packet_count(), 48)):
+		var packet := _finder.get_packet()
+		if packet.size() > 96:
+			continue
+		var data := packet.get_string_from_ascii()
+		if not data.begins_with(OFFER):
+			continue
+		var fields := data.trim_prefix(OFFER).split(":")
+		if fields.size() != 2 or not _queried.has(fields[0]) or not fields[1].is_valid_int():
+			continue
+		var address := _finder.get_packet_ip()
+		var count := int(fields[1])
+		if _seen_addresses.has(address) or count < 1 or count >= MAX_PLAYERS:
+			continue
+		_candidate_list[address] = [count, maxf(0.0, now - float(_queried[fields[0]]))]
+		if _select_at == 0.0:
+			_select_at = now + 0.36
+	if can_connect and _select_at > 0.0 and now >= _select_at and not _candidate_list.is_empty():
+		_try_next_room()
+	elif can_connect and now >= _search_end:
+		close_room()
+		notice.emit("没找到可加入的房间。请让一位朋友开房，并确认大家连到同一个局域网。")
+
+func _try_next_room() -> void:
+	var best := ""
+	for address: String in _candidate_list:
+		if best.is_empty() or _prefer(address, best):
+			best = address
+	_seen_addresses[best] = true
+	_candidate_list.erase(best)
+	_game_peer = ENetMultiplayerPeer.new()
+	var status := _game_peer.create_client(best, RACE_PORT, 3)
+	if status != OK:
+		_close_peer()
+		return
+	_attempt_session = false
+	_attempt_end = _now() + 2.2
+	mode = Mode.CONNECTING
+	multiplayer.multiplayer_peer = _game_peer
+
+func _prefer(a: String, b: String) -> bool:
+	var x: Array = _candidate_list[a]
+	var y: Array = _candidate_list[b]
+	if x[0] != y[0]:
+		return x[0] > y[0]
+	if not is_equal_approx(x[1], y[1]):
+		return x[1] < y[1]
+	return a < b
+
+func _connected() -> void:
+	if mode == Mode.CONNECTING:
+		_attempt_session = true
+		_hello.rpc_id(1, VERSION, selected)
+
+func _failed_connection() -> void:
+	if mode != Mode.CONNECTING:
+		return
+	mode = Mode.SCANNING
+	_close_peer()
+	_attempt_session = false
+	_select_at = _now()
+
+func _lost_host() -> void:
+	if mode == Mode.CONNECTING:
+		_failed_connection()
+	elif mode == Mode.CLIENT:
+		close_room()
+		notice.emit("房主的连接已断开，已返回首页。")
+
+func _peer_connected(id: int) -> void:
+	if mode == Mode.HOST and locked:
+		_game_peer.disconnect_peer(id)
+
+func _peer_disconnected(id: int) -> void:
+	if mode == Mode.HOST and roster.has(id):
+		roster.erase(id)
+		_loaded.erase(id)
+		if locked:
+			player_left.emit(id)
+		_publish_lobby()
+
+func _driver(slot: int, car: String, is_ready: bool) -> Dictionary:
+	return {"slot": slot, "name": "车手 %02d" % (slot + 1), "car": car, "ready": is_ready}
+
+@rpc("any_peer", "call_remote", "reliable")
+func _hello(version: int, car_id: String) -> void:
+	if mode != Mode.HOST:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if version != VERSION or locked or roster.size() >= MAX_PLAYERS or not CarCatalog.has_car(car_id):
+		_game_peer.disconnect_peer(id)
+		return
+	if roster.has(id):
+		return
+	var open_slots := range(MAX_PLAYERS)
+	for row: Dictionary in roster.values():
+		open_slots.erase(row["slot"])
+	roster[id] = _driver(open_slots[0], car_id, false)
+	bots = mini(bots, MAX_PLAYERS - roster.size())
+	_publish_lobby()
+
+func select_car(car_id: String) -> void:
+	if locked or not CarCatalog.has_car(car_id):
+		return
+	selected = car_id
+	if mode == Mode.HOST:
+		_set_driver_car(1, car_id)
+	elif mode == Mode.CLIENT:
+		_choose.rpc_id(1, car_id)
+
+func toggle_ready() -> void:
+	if locked:
+		return
+	if mode == Mode.HOST:
+		_toggle_driver(1)
+	elif mode == Mode.CLIENT:
+		_ready_up.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _choose(car_id: String) -> void:
+	if mode == Mode.HOST:
+		_set_driver_car(multiplayer.get_remote_sender_id(), car_id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ready_up() -> void:
+	if mode == Mode.HOST:
+		_toggle_driver(multiplayer.get_remote_sender_id())
+
+func _set_driver_car(id: int, car_id: String) -> void:
+	if locked or not roster.has(id) or not CarCatalog.has_car(car_id) or roster[id]["car"] == car_id:
+		return
+	roster[id]["car"] = car_id
+	roster[id]["ready"] = false
+	_publish_lobby()
+
+func _toggle_driver(id: int) -> void:
+	if not locked and roster.has(id):
+		roster[id]["ready"] = not roster[id]["ready"]
+		_publish_lobby()
+
+func _publish_lobby() -> void:
+	_receive_lobby.rpc(roster, bots, difficulty)
+	lobby_changed.emit()
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_lobby(entries: Dictionary, bot_count: int, bot_difficulty: int) -> void:
+	if mode == Mode.CONNECTING and _attempt_session and entries.has(multiplayer.get_unique_id()):
+		mode = Mode.CLIENT
+		_close_finder()
+		_candidate_list.clear()
+		_queried.clear()
+	if mode == Mode.CLIENT:
+		roster = entries
+		bots = bot_count
+		difficulty = bot_difficulty
+		lobby_changed.emit()
+
+func adjust_bots(change: int) -> void:
+	if mode == Mode.HOST and not locked:
+		bots = clampi(bots + change, 0, MAX_PLAYERS - roster.size())
+		_publish_lobby()
+
+func set_difficulty(value: int) -> void:
+	if mode == Mode.HOST and not locked:
+		difficulty = clampi(value, 0, 2)
+		_publish_lobby()
+
+func can_start() -> bool:
+	if mode != Mode.HOST or locked or roster.size() + bots < 2:
+		return false
+	for row: Dictionary in roster.values():
+		if not row["ready"]:
+			return false
+	return true
+
+func start_race() -> void:
+	if not can_start():
+		return
+	locked = true
+	_racing = false
+	_results = false
+	_loaded = {}
+	_load_deadline = _now() + 15.0
+	var entries := roster.duplicate(true)
+	var free_slots := range(MAX_PLAYERS)
+	for row: Dictionary in roster.values():
+		free_slots.erase(row["slot"])
+	for index in range(bots):
+		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
+			"car": CarCatalog.CARS[0].id, "ready": true, "difficulty": difficulty}
+	_begin.rpc(entries)
+	race_opened.emit(entries)
+
+@rpc("authority", "call_remote", "reliable")
+func _begin(entries: Dictionary) -> void:
+	locked = true
+	race_opened.emit(entries)
+
+func loaded_track() -> void:
+	if mode == Mode.HOST and locked:
+		_loaded[1] = true
+	elif mode == Mode.CLIENT and locked:
+		_loaded_track.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _loaded_track() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode == Mode.HOST and locked and roster.has(id):
+		_loaded[id] = true
+
+func _all_loaded() -> bool:
+	for id: int in roster:
+		if not _loaded.has(id):
+			return false
+	return true
+
+@rpc("authority", "call_remote", "reliable")
+func _countdown() -> void:
+	_racing = true
+	countdown_started.emit()
+
+func report_input(sequence: int, command: Array) -> void:
+	if mode == Mode.CLIENT and locked and _racing:
+		_input_frame.rpc_id(1, sequence, command)
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
+func _input_frame(sequence: int, command: Array) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode != Mode.HOST or not roster.has(id) or not _racing or _results or command.size() != RacerSim.INPUT_SIZE:
+		return
+	if typeof(command[0]) != TYPE_FLOAT or not is_finite(command[0]) or typeof(command[6]) != TYPE_INT:
+		return
+	for i in range(1, 6):
+		if typeof(command[i]) != TYPE_BOOL:
+			return
+	if command[6] < 0 or typeof(command[7]) != TYPE_BOOL:
+		return
+	input_received.emit(id, sequence, command)
+
+func broadcast_snapshot(state: Dictionary) -> void:
+	if mode == Mode.HOST and _racing and not _results:
+		_snapshot.rpc(state)
+
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
+func _snapshot(state: Dictionary) -> void:
+	if locked and not _results:
+		snapshot_received.emit(state)
+
+func finish_race(order: Array) -> void:
+	if mode == Mode.HOST and not _results:
+		_results = true
+		_finish.rpc(order)
+		race_finished.emit(order)
+
+@rpc("authority", "call_remote", "reliable")
+func _finish(order: Array) -> void:
+	_results = true
+	race_finished.emit(order)
+
+func reopen_room() -> void:
+	if mode != Mode.HOST or not _results:
+		return
+	_locked_back(false)
+	_back.rpc(roster)
+	back_to_room.emit()
+
+func _locked_back(client: bool) -> void:
+	locked = false
+	_racing = false
+	_results = false
+	_loaded.clear()
+	if not client:
+		for id: int in roster:
+			roster[id]["ready"] = id == 1
+
+@rpc("authority", "call_remote", "reliable")
+func _back(entries: Dictionary) -> void:
+	_locked_back(true)
+	roster = entries
+	back_to_room.emit()
