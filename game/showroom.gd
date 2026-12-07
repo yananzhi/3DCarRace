@@ -13,6 +13,8 @@ var _target_zoom := 7.65
 var _anchor := Vector3(-1.46, 0.69, 0.1)
 var _dragging := false
 var _idle := 0.0
+var _spec: CarSpec
+var _contact_plane: PlaneMesh
 
 func setup(spec: CarSpec, quality: int) -> void:
 	if DisplayServer.get_name() == "headless":
@@ -35,7 +37,9 @@ func show_car(spec: CarSpec) -> void:
 		car.queue_free()
 	car = RoadCarVisual.new()
 	add_child(car)
-	car.configure(spec, CarCatalog.paint(0))
+	car.configure(spec, spec.default_paint)
+	_spec = spec
+	_contact_plane.size = spec.showroom_shadow_size
 
 func set_garage(is_garage: bool) -> void:
 	if garage == is_garage:
@@ -62,9 +66,9 @@ func _place_camera(weight: float) -> void:
 	var sway := sin(_idle * 0.22) * 0.10 if not garage else 0.0
 	orbit_yaw = lerp_angle(orbit_yaw, _target_yaw + sway, weight)
 	var offset := Vector3(sin(orbit_yaw) * cos(orbit_elevation), sin(orbit_elevation),
-		-cos(orbit_yaw) * cos(orbit_elevation)) * orbit_zoom
+		-cos(orbit_yaw) * cos(orbit_elevation)) * orbit_zoom * _spec.showroom_camera_scale
 	var horizontal_right := Vector3(-cos(orbit_yaw), 0.0, -sin(orbit_yaw))
-	var framing := -1.68 if not garage else 1.22
+	var framing := _spec.showroom_framing.y if garage else _spec.showroom_framing.x
 	_anchor = _anchor.lerp(Vector3(0, 0.62, 0) + horizontal_right * framing, weight)
 	camera.position = _anchor + offset
 	camera.look_at(_anchor)
@@ -116,9 +120,8 @@ func _build_studio() -> void:
 			DuskLighting.box(self, Vector3(0.53, 0.006, 0.035), Vector3(side * 1.97, -0.047, z + signf(z) * 0.56), warm_white)
 	# Broad dark mesh beneath the tires supplies contact shading in Compatibility.
 	var shadow := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(4.7, 7.0)
-	shadow.mesh = plane
+	_contact_plane = PlaneMesh.new()
+	shadow.mesh = _contact_plane
 	shadow.position.y = -0.044
 	var contact := ShaderMaterial.new()
 	contact.shader = preload("res://game/contact_shadow.gdshader")

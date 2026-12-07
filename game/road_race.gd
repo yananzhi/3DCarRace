@@ -5,7 +5,8 @@ signal action(name: String)
 
 enum Stage { WAITING, COUNTDOWN, RUNNING, RESULTS }
 const START_DELAY := 3.0
-const SNAPSHOT_TICKS := 3
+const SNAPSHOT_TICKS := 2
+const REMOTE_HORIZON := 0.05
 
 var track: TwilightTrack
 var sim: RacerSim
@@ -13,13 +14,15 @@ var roster: Dictionary
 var cars: Dictionary = {}
 var ai: Dictionary = {}
 var visuals: Dictionary = {}
+var paints: Dictionary
+var _contact_proxies: Dictionary = {}
+var _commands: Dictionary = {}
 var driving_input: Dictionary = {}
 var latest_sequence: Dictionary = {}
 var last_input: Dictionary = {}
 var input_history: Array = []
 var prediction_offset := Vector3.ZERO
 var server_time := 0.0
-var snap_age := 0.0
 var last_snapshot_tick := -1
 var local_sequence := 0
 var tick := 0
@@ -50,9 +53,15 @@ var _camera_facing := Vector3.FORWARD
 var _frame_sample_seconds := 0.0
 var _frame_sample_count := 0
 var _steering_input := 0.0
+var _observed_impact := 0
+var _server_impact_count := 0
+var _server_impact_strength := 0.0
+var _camera_tremor := 0.0
+var _tremor_phase := 0.0
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer) -> void:
 	roster = entries
+	paints = CarCatalog.race_paints(roster)
 	connection = network
 	profile = driver
 	is_practice = network == null
@@ -75,8 +84,10 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		last_input[peer] = -100.0
 		if peer < 0 and authority_game:
 			ai[peer] = RaceAI.new(int(row["difficulty"]), int(row["slot"]))
+		if peer != id and not authority_game:
+			_contact_proxies[peer] = sim.spawn(spec, int(row["slot"]))
 		if has_graphics:
-			_spawn_visual(peer, car, int(row["slot"]))
+			_spawn_visual(peer, car)
 	if has_graphics:
 		camera = Camera3D.new()
 		camera.current = true
@@ -94,7 +105,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud.setup(track, is_practice)
+	hud.setup(track, is_practice, profile.keys)
 	hud.action.connect(_hud_action)
 	ready_to_render = true
 	if is_practice:
@@ -102,17 +113,17 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	else:
 		connection.loaded_track()
 
-func _spawn_visual(peer: int, car: RacerSim.Car, slot: int) -> void:
+func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	var rig := RoadCarVisual.new()
 	rig.name = "Driver_" + str(peer).replace("-", "AI")
 	add_child(rig)
-	rig.configure(car.spec, CarCatalog.paint(slot), peer == id and profile.quality > 0, peer == id, peer == id and profile.quality > 0)
+	rig.configure(car.spec, paints[peer], peer == id and profile.quality > 0, peer == id, peer == id and profile.quality > 0)
 	rig.position = car.position
 	rig.rotation.y = car.yaw
 	visuals[peer] = rig
 	var shadow := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(3.2, 5.3)
+	plane.size = car.spec.collision_half_size * Vector2(3.33, 2.32)
 	shadow.mesh = plane
 	var ground_shadow := ShaderMaterial.new()
 	ground_shadow.shader = preload("res://game/contact_shadow.gdshader")
@@ -173,8 +184,8 @@ func _step_authority() -> void:
 			cmd = driving_input[peer]
 		else:
 			cmd = RacerSim.neutral(cars[peer].lamps, cars[peer].reset_seen)
-		sim.step(cars[peer], cmd, elapsed)
-	sim.resolve_contacts(cars)
+		_commands[peer] = cmd
+	sim.step_field(cars, _commands, elapsed)
 	if is_practice:
 		var me: RacerSim.Car = cars[id]
 		if me.best_lap > 0.0 and me.best_lap != _saved_best:
@@ -187,28 +198,49 @@ func gather_input() -> Array:
 	if paused_menu:
 		_steering_input = 0.0
 		return RacerSim.neutral(lamps, reset_token)
-	var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
-	var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
-	var throttle := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
-	var brake := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
-	var drift := Input.is_physical_key_pressed(KEY_SHIFT)
-	var nos := Input.is_physical_key_pressed(KEY_SPACE)
-	var service_brake := Input.is_physical_key_pressed(KEY_K)
+	var keys := profile.keys
+	var left := keys.held(RaceKeyBindings.Action.LEFT)
+	var right := keys.held(RaceKeyBindings.Action.RIGHT)
+	var throttle := keys.held(RaceKeyBindings.Action.THROTTLE)
+	var brake := keys.held(RaceKeyBindings.Action.REVERSE)
+	var drift := keys.held(RaceKeyBindings.Action.HANDBRAKE)
+	var nos := keys.held(RaceKeyBindings.Action.BOOST)
+	var service_brake := keys.held(RaceKeyBindings.Action.BRAKE)
 	var sensitivity := profile.steering_sensitivity
 	var steering_target := (float(right) - float(left)) * sensitivity
-	_steering_input = move_toward(_steering_input, steering_target, 7.0 * sensitivity * RacerSim.STEP)
+	var steering_response := 10.0 if cars[id].slide_amount > 0.22 else 7.0
+	_steering_input = move_toward(_steering_input, steering_target, steering_response * sensitivity * RacerSim.STEP)
 	return [_steering_input, throttle, brake, drift, nos, lamps, reset_token, service_brake]
 
 func _predict() -> void:
 	local_sequence += 1
-	snap_age += RacerSim.STEP
 	var cmd := gather_input()
-	var car: RacerSim.Car = cars[id]
-	sim.step(car, cmd, elapsed)
+	_simulate_local(cmd, elapsed)
 	input_history.append([local_sequence, cmd])
 	if input_history.size() > 90:
 		input_history.pop_front()
 	connection.report_input(local_sequence, cmd)
+
+func _simulate_local(command: Array, at_time: float) -> void:
+	var car: RacerSim.Car = cars[id]
+	var ahead := clampf(at_time - server_time - RacerSim.STEP, 0.0, REMOTE_HORIZON)
+	var nearby: Array[RacerSim.Car] = []
+	for peer: int in _contact_proxies:
+		var remote: RacerSim.Car = cars[peer]
+		if remote.retired or remote.finished_at > 0.0:
+			continue
+		var forecast := remote.position + remote.velocity * ahead
+		if forecast.distance_squared_to(car.position) > 64.0:
+			continue
+		var proxy: RacerSim.Car = _contact_proxies[peer]
+		proxy.position = forecast
+		proxy.velocity = remote.velocity if ahead < REMOTE_HORIZON else Vector3.ZERO
+		proxy.yaw = remote.yaw + (remote.impact_spin - remote.tire_yaw_rate) * ahead
+		proxy.track_s = remote.track_s
+		proxy.impact_spin = remote.impact_spin
+		proxy.impact_strength = 0.0
+		nearby.append(proxy)
+	sim.step(car, command, at_time, true, nearby)
 
 func accept_input(peer: int, sequence: int, command: Array) -> void:
 	if not cars.has(peer) or sequence <= int(latest_sequence[peer]):
@@ -234,7 +266,6 @@ func accept_snapshot(state: Dictionary) -> void:
 	starts_in = state["countdown"]
 	server_time = state["time"]
 	finish_deadline = state["deadline"]
-	snap_age = 0.0
 	var ack: int = state["ack"].get(id, 0)
 	while not input_history.is_empty() and int(input_history.front()[0]) <= ack:
 		input_history.pop_front()
@@ -244,14 +275,22 @@ func accept_snapshot(state: Dictionary) -> void:
 		var car: RacerSim.Car = cars[peer]
 		var before := car.position
 		car.apply_snapshot(state["cars"][peer])
-		if peer == id and stage == Stage.RUNNING:
-			var sample_at := server_time
-			for frame: Array in input_history:
-				sample_at += RacerSim.STEP
-				sim.step(car, frame[1], sample_at)
-			elapsed = sample_at
-			var correction := before - car.position
-			prediction_offset = (prediction_offset + correction).limit_length(1.25) if correction.length() < 4.0 else Vector3.ZERO
+		if peer == id:
+			_server_impact_count = car.impact_count
+			_server_impact_strength = car.impact_strength
+			prediction_offset += before - car.position
+	if cars.has(id) and stage == Stage.RUNNING:
+		elapsed = server_time
+		var me: RacerSim.Car = cars[id]
+		var before_replay := me.position
+		for frame: Array in input_history:
+			elapsed += RacerSim.STEP
+			_simulate_local(frame[1], elapsed)
+		prediction_offset -= me.position - before_replay
+		if _server_impact_strength > 0.10:
+			prediction_offset = prediction_offset.limit_length(0.16)
+		else:
+			prediction_offset = prediction_offset.limit_length(1.25) if prediction_offset.length() < 4.0 else Vector3.ZERO
 
 func _advance_finish() -> void:
 	var all_done := true
@@ -303,21 +342,28 @@ func _process(delta: float) -> void:
 			rig.visible = false
 			continue
 		var goal := car.position
+		var heading := car.yaw
 		if peer == id:
 			goal += prediction_offset
 		elif not authority_game:
-			goal += car.velocity * minf(snap_age, 0.055)
-		var weight := 1.0 - exp(-delta * (28.0 if peer == id else 17.0))
+			var ahead := clampf(elapsed - server_time, 0.0, REMOTE_HORIZON)
+			goal += car.velocity * ahead
+			heading += (car.impact_spin - car.tire_yaw_rate) * ahead
+		var follow_rate := 28.0 if peer == id else 22.0
+		if car.impact_strength > 0.1:
+			follow_rate = 50.0
+		var weight := 1.0 - exp(-delta * follow_rate)
 		if goal.distance_squared_to(rig.position) > 30.0:
 			weight = 1.0
 		rig.position = rig.position.lerp(goal, weight)
-		rig.rotation.y = lerp_angle(rig.rotation.y, car.yaw, weight)
+		rig.rotation.y = lerp_angle(rig.rotation.y, heading, weight)
 		rig.animate_drive(delta, car.wheel_speed, car.turn, car.brake, car.lamps, car.boost)
 	if camera:
+		_update_impact_feedback(me, delta)
 		_update_camera(me, delta)
 		_adjust_render_scale(delta)
 		effects.update_drive(delta, me)
-		audio.drive(me, delta, stage == Stage.RUNNING)
+		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
 		var seconds := ceili(starts_in)
 		if stage == Stage.COUNTDOWN and seconds != _prev_seconds:
 			audio.countdown(false)
@@ -332,10 +378,22 @@ func _process(delta: float) -> void:
 	var marks: Array = []
 	for peer: int in cars:
 		if not cars[peer].retired:
-			marks.append([cars[peer].position, CarCatalog.paint(roster[peer]["slot"]), peer == id])
+			marks.append([cars[peer].position, paints[peer], peer == id])
 	var remaining := maxf(0.0, finish_deadline - elapsed)
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
 		marks, profile.best_lap(me.spec.id) if is_practice else 0.0, remaining)
+
+func _update_impact_feedback(car: RacerSim.Car, delta: float) -> void:
+	_camera_tremor = move_toward(_camera_tremor, 0.0, delta * 3.6)
+	_tremor_phase += delta * 48.0
+	var impact_count := car.impact_count if authority_game else _server_impact_count
+	if impact_count <= _observed_impact:
+		return
+	_observed_impact = impact_count
+	var strength := car.impact_strength if authority_game else _server_impact_strength
+	_camera_tremor = maxf(_camera_tremor, strength)
+	_tremor_phase = 0.0
+	audio.bump(strength)
 
 func _adjust_render_scale(delta: float) -> void:
 	if stage != Stage.RUNNING or paused_menu:
@@ -370,34 +428,48 @@ func _update_camera(car: RacerSim.Car, delta: float, snap := false) -> void:
 	var distance := 6.5 + minf(speed * 0.033, 1.75)
 	var boom := -_camera_facing * distance + Vector3.UP * (2.8 + speed * 0.009)
 	_camera_boom = boom if snap else _camera_boom.lerp(boom, camera_lerp)
-	camera.position = pivot + _camera_boom
+	var shake := (_camera_facing.cross(Vector3.UP) * sin(_tremor_phase) * 0.15
+		+ Vector3.UP * cos(_tremor_phase * 0.73) * 0.095) * _camera_tremor
+	camera.position = pivot + _camera_boom + shake
 	camera.look_at(pivot + _camera_facing * (3.8 + minf(speed * 0.075, 4.0)) + Vector3.UP * 1.05)
 
-func key(event: InputEventKey) -> void:
-	if not event.pressed or event.echo or not ready_to_render:
-		return
-	match event.physical_keycode:
-		KEY_ESCAPE:
-			if stage != Stage.RESULTS:
-				paused_menu = not paused_menu
-				if paused_menu:
-					hud.show_pause(not is_practice, profile.steering_sensitivity, profile.set_steering_sensitivity)
-				else:
-					hud.clear_overlay()
-		KEY_L:
-			if not paused_menu:
-				lamps = not lamps
-				if stage != Stage.RUNNING:
-					cars[id].lamps = lamps
-		KEY_R:
-			if not paused_menu and stage == Stage.RUNNING:
-				reset_token += 1
+func key(event: InputEventKey) -> bool:
+	if not event.pressed or event.echo or not ready_to_render or hud.overlay is RaceKeyEditor:
+		return false
+	var code := RaceKeyBindings.event_code(event)
+	var keys := profile.keys
+	if keys.matches(RaceKeyBindings.Action.PAUSE, code) and stage != Stage.RESULTS:
+		paused_menu = not paused_menu
+		if paused_menu:
+			_show_pause()
+		else:
+			hud.clear_overlay()
+		return true
+	if paused_menu:
+		return false
+	if keys.matches(RaceKeyBindings.Action.LIGHTS, code):
+		lamps = not lamps
+		if stage != Stage.RUNNING:
+			cars[id].lamps = lamps
+		return true
+	if keys.matches(RaceKeyBindings.Action.RESET, code) and stage == Stage.RUNNING:
+		reset_token += 1
+		return true
+	return false
+
+func _show_pause() -> void:
+	hud.update_key_labels(profile.keys)
+	hud.show_pause(not is_practice, profile.steering_sensitivity, profile.set_steering_sensitivity)
 
 func _hud_action(event: String) -> void:
 	match event:
 		"continue":
 			paused_menu = false
 			hud.clear_overlay()
+		"key_settings":
+			hud.show_key_settings(profile)
+		"pause":
+			_show_pause()
 		"room":
 			if not is_practice:
 				connection.reopen_room()

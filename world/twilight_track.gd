@@ -118,7 +118,7 @@ func grid_position(slot: int) -> Vector2:
 	return Vector2(distance, lateral)
 
 
-func project(where: Vector3, hint: float = -1.0) -> Vector2:
+func project(where: Vector3, hint: float = -1.0, search_steps: int = 18) -> Vector2:
 	var target := Vector3(where.x, 0.0, where.z)
 	var count := points.size()
 	var best_sq := INF
@@ -127,7 +127,7 @@ func project(where: Vector3, hint: float = -1.0) -> Vector2:
 
 	if hint >= 0.0:
 		var center := floori(fposmod(hint, length) / _step)
-		for delta in range(-18, 19):
+		for delta in range(-search_steps, search_steps + 1):
 			var index := posmod(center + delta, count)
 			var projection := _project_segment(target, index)
 			if projection.y < best_sq:
@@ -138,7 +138,7 @@ func project(where: Vector3, hint: float = -1.0) -> Vector2:
 		var offset := mini(posmod(best_index - center, count), posmod(center - best_index, count))
 		# Include the wider shoulder in the local search envelope.
 		var reach := half_width_at(hint) + shoulder_width_at(hint) + 1.5
-		if best_sq < reach * reach and offset < 17:
+		if best_sq < reach * reach and offset < search_steps - 1:
 			return _projection_result(target, best_index, best_fraction)
 
 	var key := _cell_for(target)

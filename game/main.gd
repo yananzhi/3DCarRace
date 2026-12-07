@@ -78,13 +78,14 @@ func _show_page(where: String) -> void:
 		"preview_car": preview_car,
 		"roster": network.roster,
 		"host": network.mode == RaceLan.Mode.HOST,
-		"bots": network.bots,
-		"difficulty": network.difficulty,
+		"bot_levels": network.bot_levels,
+		"default_bot_level": network.default_bot_level,
 		"can_start": network.can_start(),
 		"me": network.local_id(),
 		"quality": profile.quality,
 		"volume": profile.volume,
 		"steering": profile.steering_sensitivity,
+		"profile": profile,
 		"fullscreen": profile.fullscreen,
 		"notice": message,
 	})
@@ -133,6 +134,8 @@ func choose(event: String, value: Variant = null) -> void:
 			_back()
 		"settings":
 			_show_page("settings")
+		"key_settings":
+			_show_page("key_settings")
 		"quality":
 			profile.quality = int(value)
 			profile.save_local()
@@ -158,6 +161,9 @@ func choose(event: String, value: Variant = null) -> void:
 			network.adjust_bots(int(value))
 		"difficulty":
 			network.set_difficulty(int(value))
+		"bot_difficulty":
+			var selection: Vector2i = value
+			network.set_bot_difficulty(selection.x, selection.y)
 		"leave":
 			message = ""
 			network.close_room(false)
@@ -170,6 +176,8 @@ func _back() -> void:
 			_show_page(garage_from)
 		"settings":
 			_show_page("home")
+		"key_settings":
+			_show_page("settings")
 		"room", "find":
 			choose("leave")
 
@@ -225,10 +233,11 @@ func _apply_quality() -> void:
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	viewport.scaling_3d_scale = 1.0 if page != "race" or profile.quality > 0 else 0.75
 
+func _input(event: InputEvent) -> void:
+	if race and event is InputEventKey and race.key(event):
+		get_viewport().set_input_as_handled()
+
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or event.echo or not event.pressed:
-		return
-	if race:
-		race.key(event)
-	elif event.physical_keycode == KEY_ESCAPE:
+	if not race and event is InputEventKey and event.pressed and not event.echo \
+			and RaceKeyBindings.event_code(event) == KEY_ESCAPE:
 		_back()

@@ -17,8 +17,11 @@ var overlay: Control
 var early_hint: Label
 var fps: Label
 var _practice := false
+var _boost_hint := ""
+var _drift_hint := ""
+var _reset_hint := ""
 
-func setup(track: TwilightTrack, practice: bool) -> void:
+func setup(track: TwilightTrack, practice: bool, keys: RaceKeyBindings) -> void:
 	_practice = practice
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var timing := RaceUI.card(self, Rect2(0.032, 0.052, 0.23, 0.0), Vector4.ZERO, 0.82, 3)
@@ -53,7 +56,7 @@ func setup(track: TwilightTrack, practice: bool) -> void:
 	var unit := RaceUI.label("km/h", 17, RaceUI.SUBTLE, true)
 	unit.size_flags_vertical = Control.SIZE_SHRINK_END
 	speed_row.add_child(unit)
-	nitro_title = RaceUI.label("氮气  /  SPACE", 14, RaceUI.ICE)
+	nitro_title = RaceUI.label("", 14, RaceUI.ICE)
 	dash.add_child(nitro_title)
 	nitro = ProgressBar.new()
 	nitro.max_value = 1.0
@@ -79,17 +82,33 @@ func setup(track: TwilightTrack, practice: bool) -> void:
 	add_child(notice)
 	RaceUI.anchors(notice, Rect2(0.24, 0.15, 0.52, 0.095))
 
-	early_hint = RaceUI.label("方向键驾驶    K 刹车    SHIFT 手刹    SPACE 氮气    ESC 菜单", 15)
+	early_hint = RaceUI.label("", 15)
+	early_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	early_hint.add_theme_color_override("font_outline_color", RaceUI.INK)
 	early_hint.add_theme_constant_override("outline_size", 6)
 	add_child(early_hint)
 	RaceUI.anchors(early_hint, Rect2(0.033, 0.91, 0.63, 0.05))
+	update_key_labels(keys)
+
+func update_key_labels(keys: RaceKeyBindings) -> void:
+	var boost_key := keys.main_label(RaceKeyBindings.Action.BOOST)
+	_boost_hint = "氮气  /  " + boost_key
+	_drift_hint = "漂移蓄能  ·  %s 收漂" % boost_key
+	_reset_hint = "逆行   ·   按 %s 回检查点" % keys.main_label(RaceKeyBindings.Action.RESET)
+	early_hint.text = "%s 加速    %s/%s 转向    %s 刹车    %s 手刹    %s 菜单" % [
+		keys.main_label(RaceKeyBindings.Action.THROTTLE), keys.main_label(RaceKeyBindings.Action.LEFT),
+		keys.main_label(RaceKeyBindings.Action.RIGHT), keys.main_label(RaceKeyBindings.Action.BRAKE),
+		keys.main_label(RaceKeyBindings.Action.HANDBRAKE), keys.main_label(RaceKeyBindings.Action.PAUSE),
+	]
+	nitro_title.text = _boost_hint
 
 func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int, position: int,
 		count: int, marks: Array, record: float, finish_remaining: float) -> void:
 	speed.text = "%03d" % roundi(car.velocity.length() * 3.6)
 	nitro.value = car.nitro
-	nitro_title.text = "正在加速" if car.boost else ("漂移蓄能" if car.drifting else "氮气  /  SPACE")
+	nitro_title.text = "正在加速" if car.boost else _boost_hint
+	if car.drifting and car.drift_hold > 0.0:
+		nitro_title.text = _drift_hint if car.nitro > RacerSim.NITRO_MIN else "漂移蓄能"
 	lap.text = "计时赛  ·  第 %d 圈" % (car.laps + 1) if _practice else "第 %d / 3 圈" % mini(3, car.laps + 1)
 	place.text = "" if _practice else "P%d / %d" % [position, count]
 	time.text = RaceUI.clock_label(maxf(0.0, elapsed - car.lap_started_at) + car.penalty) if car.started_lap else "00:00.00"
@@ -107,7 +126,7 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 	elif phase == RoadRace.Stage.RUNNING:
 		counter.text = "GO" if elapsed < 0.8 else ""
 		if car.wrong_way:
-			notice.text = "逆行   ·   按 R 回检查点"
+			notice.text = _reset_hint
 		elif car.finished_at > 0.0:
 			notice.text = "已完赛   ·   等待其他车手"
 		elif finish_remaining > 0.0:
@@ -126,7 +145,17 @@ func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
 	content.add_child(RaceUI.steering_slider(steering, on_steering))
 	_overlay_button(content, "继续比赛", "continue", true)
+	_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
+
+func show_key_settings(profile: DriverProfile) -> void:
+	clear_overlay()
+	var editor := RaceKeyEditor.new()
+	add_child(editor)
+	editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	editor.setup(profile, true)
+	editor.closed.connect(func() -> void: action.emit("pause"))
+	overlay = editor
 
 func show_results(order: Array, id: int, host: bool) -> void:
 	if overlay:

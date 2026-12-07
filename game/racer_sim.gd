@@ -4,8 +4,14 @@ extends RefCounted
 const STEP := 1.0 / 60.0
 const MAX_REVERSE := 7.5
 const INPUT_SIZE := 8
+const CONTACT_STEPS := 3
+const CONTACT_SKIN := 0.005
 const NITRO_MIN := 0.01
 const DRIFT_MIN := 55.0 / 3.6
+const DRIFT_STEER_GRACE := 0.50
+const DRIFT_SWITCH_TIME := 0.16
+const DRIFT_COAST_STEER := 0.04
+const DRIFT_TURN_SCALE := 0.78
 const RESPAWN_PENALTY := 1.0
 
 class Car extends RefCounted:
@@ -38,6 +44,15 @@ class Car extends RefCounted:
 	var reset_seen := 0
 	var reset_until := 0.0
 	var penalty := 0.0
+	var slide_amount := 0.0
+	var drift_direction := 0.0
+	var drift_hold := 0.0
+	var drift_steer := 0.0
+	var drift_reverse_time := 0.0
+	var impact_spin := 0.0
+	var impact_strength := 0.0
+	var impact_count := 0
+	var tire_yaw_rate := 0.0
 
 	func serialize() -> Array:
 		var flags := (1 if drifting else 0) | (2 if boost else 0) | (4 if brake else 0) \
@@ -45,7 +60,8 @@ class Car extends RefCounted:
 			| (64 if retired else 0) | (128 if started_lap else 0)
 		return [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
 			progress, laps, next_gate, safe_s, safe_lane, lap_started_at, last_lap, best_lap,
-			finished_at, reset_seen, reset_until, penalty]
+			finished_at, reset_seen, reset_until, penalty, slide_amount, impact_spin, impact_strength, impact_count,
+			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time]
 
 	func apply_snapshot(data: Array) -> void:
 		position = data[0]
@@ -77,6 +93,15 @@ class Car extends RefCounted:
 		reset_seen = data[18]
 		reset_until = data[19]
 		penalty = data[20]
+		slide_amount = data[21]
+		impact_spin = data[22]
+		impact_strength = data[23]
+		impact_count = data[24]
+		tire_yaw_rate = data[25]
+		drift_direction = data[26]
+		drift_hold = data[27]
+		drift_steer = data[28]
+		drift_reverse_time = data[29]
 
 var track: TwilightTrack
 var target_laps := 3
@@ -107,6 +132,9 @@ static func _gas_acceleration(spec: CarSpec, speed: float) -> float:
 	var fraction := clampf(speed / spec.top_speed, 0.0, 1.0)
 	return spec.acceleration * (1.0 - 0.68 * pow(fraction, 1.3)) - 0.45 - 0.00045 * speed * speed
 
+static func _turn_rate(spec: CarSpec, speed: float, wheel_angle: float) -> float:
+	return clampf(speed * tan(wheel_angle) / spec.wheelbase * 0.87, -2.15, 2.15)
+
 func spawn(spec: CarSpec, slot: int) -> Car:
 	var car := Car.new()
 	car.spec = spec
@@ -131,23 +159,66 @@ func _place(car: Car, distance: float, lane: float) -> void:
 	car.boost = false
 	car.brake = false
 	car.wrong_way = false
+	car.slide_amount = 0.0
+	car.drift_direction = 0.0
+	car.drift_hold = 0.0
+	car.drift_steer = 0.0
+	car.drift_reverse_time = 0.0
+	car.impact_spin = 0.0
+	car.impact_strength = 0.0
+	car.tire_yaw_rate = 0.0
 
-func step(car: Car, command: Array, elapsed: float, count_gates := true) -> void:
+func step(car: Car, command: Array, elapsed: float, count_gates := true, nearby: Array[Car] = []) -> void:
+	var previous := car.track_s
+	if not _drive(car, command, elapsed):
+		return
+	for substep in CONTACT_STEPS:
+		_travel(car)
+		if car.finished_at == 0.0:
+			for other in nearby:
+				_travel(other)
+				_contact(car, other)
+	_finish_step(car, previous, elapsed, count_gates)
+
+func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
+	var moving: Array[Car] = []
+	var previous := PackedFloat32Array()
+	for peer: int in cars:
+		var car: Car = cars[peer]
+		var start := car.track_s
+		if _drive(car, commands[peer], elapsed):
+			moving.append(car)
+			previous.append(start)
+	for substep in CONTACT_STEPS:
+		for car in moving:
+			_travel(car)
+		if _solve_contacts(moving):
+			_solve_contacts(moving)
+	for i in moving.size():
+		_finish_step(moving[i], previous[i], elapsed, true)
+
+func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	car.lamps = command[5]
-	if car.retired or car.finished_at > 0.0:
+	car.impact_spin *= exp(-4.5 * STEP)
+	car.impact_strength = move_toward(car.impact_strength, 0.0, 2.9 * STEP)
+	if car.retired:
+		return false
+	if car.finished_at > 0.0:
 		car.velocity = car.velocity.move_toward(Vector3.ZERO, 8.0 * STEP)
 		var coast := track.forward_at(car.track_s)
 		car.velocity = car.velocity.lerp(coast * car.velocity.length(), 0.08)
 		if car.velocity.length_squared() > 1.0:
 			car.yaw = lerp_angle(car.yaw, atan2(-coast.x, -coast.z), 0.06)
-		car.position += car.velocity * STEP
-		car.wheel_speed = car.velocity.dot(forward(car.yaw))
 		car.boost = false
 		car.drifting = false
+		car.slide_amount = 0.0
+		car.drift_direction = 0.0
+		car.drift_hold = 0.0
+		car.drift_steer = 0.0
+		car.drift_reverse_time = 0.0
+		car.tire_yaw_rate = 0.0
 		car.brake = true
-		if not car.retired:
-			_keep_on_course(car)
-		return
+		return true
 	var reset_token: int = command[6]
 	if reset_token > car.reset_seen:
 		car.reset_seen = reset_token
@@ -155,7 +226,7 @@ func step(car: Car, command: Array, elapsed: float, count_gates := true) -> void
 			_place(car, car.safe_s, car.safe_lane)
 			car.reset_until = elapsed + 1.2
 			car.penalty += RESPAWN_PENALTY
-			return
+			return false
 
 	var spec := car.spec
 	var old_s := car.track_s
@@ -163,36 +234,32 @@ func step(car: Car, command: Array, elapsed: float, count_gates := true) -> void
 	var steer := clampf(float(command[0]), -1.0, 1.0)
 	var gas: bool = command[1]
 	var reverse_brake: bool = command[2]
-	var hand: bool = command[3]
 	var service_brake: bool = command[7]
 	var foot_brake := reverse_brake or service_brake
-	var was_drifting := car.drifting
-
 	var facing := forward(car.yaw)
 	var lateral_axis := facing.cross(Vector3.UP)
-	var longitudinal := car.velocity.dot(facing)
-	var side_speed := car.velocity.dot(lateral_axis)
+	var initial_longitudinal := car.velocity.dot(facing)
+	var longitudinal := initial_longitudinal
+	var initial_lateral := car.velocity.dot(lateral_axis)
 	car.dirt = absf(car.lateral) > track.half_width_at(old_s) - 0.25
-	car.drifting = (hand or service_brake) and not car.dirt \
-		and longitudinal > (DRIFT_MIN - (3.0 if was_drifting else 0.0)) \
-		and absf(steer) > (0.06 if was_drifting else 0.18)
-	var brake_drift := service_brake and car.drifting and not reverse_brake and not hand
+	car.boost = bool(command[4]) and longitudinal >= -0.3 and not foot_brake \
+		and not car.dirt and car.nitro > NITRO_MIN
+	var hand := bool(command[3]) and not car.boost
+	var can_drift := not car.boost and not car.dirt \
+		and car.impact_strength < 0.36 and longitudinal > DRIFT_MIN - 3.0
+	var drift_entry := not reverse_brake and (hand or service_brake) and longitudinal > DRIFT_MIN and absf(steer) > 0.035
+	_update_slide(car, steer, can_drift, drift_entry)
+	var brake_drift := service_brake and car.drift_hold > 0.0 and not hand
+
 	var speed_factor := clampf(speed / spec.top_speed, 0.0, 1.0)
 	var steering_limit := spec.steer_lock * lerpf(1.0, 0.20, pow(speed_factor, 0.78))
-	var response := 3.8 if not car.drifting else 5.6
+	var response := lerpf(4.1, 2.4, speed_factor) if car.slide_amount < 0.2 else 5.15
 	car.turn = move_toward(car.turn, steer * steering_limit, response * STEP)
-	var yaw_rate := longitudinal * tan(car.turn) / spec.wheelbase
-	yaw_rate = clampf(yaw_rate * (1.20 if car.drifting else 0.87), -2.15, 2.15)
-	car.yaw = wrapf(car.yaw - yaw_rate * STEP, -PI, PI)
+	var steering_yaw := _turn_rate(spec, initial_longitudinal, car.turn)
 
 	car.brake = service_brake or (reverse_brake and longitudinal > 0.7) or hand
-	car.boost = bool(command[4]) and longitudinal >= -0.3 and not foot_brake and not car.dirt and car.nitro > NITRO_MIN
-	var slip := absf(side_speed) / maxf(speed, 1.0)
 	if car.boost:
 		car.nitro = maxf(0.0, car.nitro - STEP / spec.nitro_seconds)
-	elif car.drifting and slip > 0.13 and longitudinal > DRIFT_MIN - 4.0:
-		car.nitro = minf(1.0, car.nitro + (0.14 + minf(slip, 0.6) * 0.23) * STEP)
-
 	var force := 0.0
 	if service_brake:
 		var braking := spec.braking * (0.68 if brake_drift else 1.0)
@@ -207,7 +274,7 @@ func step(car: Car, command: Array, elapsed: float, count_gates := true) -> void
 	else:
 		longitudinal = move_toward(longitudinal, 0.0, (1.22 + speed * speed * 0.0007) * STEP)
 	if hand and not foot_brake:
-		force -= 1.4 if car.drifting else 3.0
+		force = -4.6 if car.drift_hold > 0.0 else minf(force, 0.0) - 3.0
 	if car.dirt:
 		longitudinal = move_toward(longitudinal, 0.0, (4.0 + speed * 0.24) * STEP)
 	if car.boost:
@@ -215,38 +282,121 @@ func step(car: Car, command: Array, elapsed: float, count_gates := true) -> void
 	var limit := spec.top_speed + (spec.nitro_extra_speed if car.boost else 0.0)
 	if longitudinal > limit:
 		longitudinal = move_toward(longitudinal, limit, 10.0 * STEP)
+	elif longitudinal < -MAX_REVERSE:
+		longitudinal = move_toward(longitudinal, -MAX_REVERSE, 7.0 * STEP)
 	else:
 		longitudinal = clampf(longitudinal + force * STEP, -MAX_REVERSE, limit)
 
-	var grip := spec.slide_grip if car.drifting else spec.grip
-	if brake_drift:
-		grip = lerpf(grip, spec.grip, 0.09)
+	var grip := spec.grip * lerpf(1.0, 0.52, car.impact_strength)
 	if car.dirt:
 		grip *= 0.6
-	side_speed *= exp(-grip * STEP)
-	side_speed = clampf(side_speed, -maxf(2.0, absf(longitudinal) * 0.78), maxf(2.0, absf(longitudinal) * 0.78))
+	else:
+		var fast_turn := smoothstep(14.0, 30.0, speed) * smoothstep(0.035, 0.16, absf(car.turn))
+		grip *= 1.0 - 0.25 * fast_turn
+	var side_speed := initial_lateral * exp(-grip * STEP)
+	var travel_turn := 0.0
+	if car.slide_amount > 0.0 and initial_longitudinal > 8.0 and not car.dirt:
+		var slip_angle := atan2(-initial_lateral, initial_longitudinal)
+		var rear_slide_grip := clampf(0.36 + spec.slide_grip * 0.065, 0.44, 0.62)
+		var rear_grip := lerpf(1.0, rear_slide_grip, car.slide_amount)
+		var tire_acceleration := DriftDynamics.acceleration(spec, initial_longitudinal, initial_lateral,
+			car.tire_yaw_rate, car.turn, (longitudinal - initial_longitudinal) / STEP, rear_grip)
+		longitudinal = lerpf(longitudinal, initial_longitudinal + tire_acceleration.x * STEP, car.slide_amount)
+		side_speed = lerpf(side_speed, initial_lateral + tire_acceleration.y * STEP, car.slide_amount)
+		# Steer the path of the car, then set the angle of the body relative to that path.
+		var tire_path_rate := (atan2(side_speed, longitudinal) + slip_angle) / STEP
+		var drift_path_rate := _turn_rate(spec, speed, car.drift_steer * steering_limit) * DRIFT_TURN_SCALE
+		var path_rate := lerpf(tire_path_rate, drift_path_rate, car.slide_amount)
+		travel_turn = (tire_path_rate - path_rate) * STEP
+		var wanted_angle := 0.0
+		if car.drift_hold > 0.0:
+			var turn_into_slide := steer * car.drift_direction
+			wanted_angle = car.drift_direction * clampf(0.26 + turn_into_slide * 0.36, 0.035, 0.52)
+		var slip_correction := clampf((wanted_angle - slip_angle) * 7.0, -1.8, 1.8)
+		var drift_yaw := path_rate + slip_correction
+		var next_yaw_rate := clampf(lerpf(steering_yaw, drift_yaw, car.slide_amount), -2.7, 2.7)
+		car.tire_yaw_rate = move_toward(car.tire_yaw_rate, next_yaw_rate, 22.0 * STEP)
+	else:
+		car.tire_yaw_rate = steering_yaw
+	car.yaw = wrapf(car.yaw + (car.impact_spin - car.tire_yaw_rate) * STEP, -PI, PI)
 	car.velocity = facing * longitudinal + lateral_axis * side_speed
-	car.position += car.velocity * STEP
-	car.wheel_speed = longitudinal
+	if travel_turn != 0.0:
+		car.velocity = car.velocity.rotated(Vector3.UP, travel_turn)
+	car.drifting = false
+	if car.slide_amount > 0.18 and not car.dirt:
+		var slip := absf(car.velocity.normalized().dot(forward(car.yaw).cross(Vector3.UP)))
+		car.drifting = slip > 0.10 or (car.drift_hold > 0.0 and car.slide_amount >= 0.55)
+		if car.drift_hold > 0.0 and slip > 0.13:
+			car.nitro = minf(1.0, car.nitro + (0.14 + minf(slip, 0.6) * 0.23) * STEP)
+	return true
+
+func _update_slide(car: Car, steer: float, can_drift: bool, drift_entry: bool) -> void:
+	if not can_drift:
+		car.drift_hold = 0.0
+	elif drift_entry and car.drift_hold == 0.0:
+		car.drift_direction = signf(steer)
+		car.drift_hold = DRIFT_STEER_GRACE
+	elif car.drift_hold > 0.0:
+		if absf(steer) > 0.075:
+			car.drift_hold = DRIFT_STEER_GRACE
+		else:
+			car.drift_hold = move_toward(car.drift_hold, 0.0, STEP)
+	if car.drift_hold > 0.0:
+		if steer * car.drift_direction < -0.26:
+			car.drift_reverse_time += STEP
+			if car.drift_reverse_time >= DRIFT_SWITCH_TIME:
+				car.drift_direction = signf(steer)
+				car.drift_reverse_time = 0.0
+		else:
+			car.drift_reverse_time = 0.0
+		var coasting_steer := DRIFT_COAST_STEER * (0.5 if steer * car.drift_direction < -0.075 else 1.0)
+		var path_steer := car.drift_direction * maxf(coasting_steer, steer * car.drift_direction)
+		car.drift_steer = move_toward(car.drift_steer, path_steer, 4.2 * STEP)
+		car.slide_amount = move_toward(car.slide_amount, 1.0, 6.0 * STEP)
+	else:
+		car.drift_reverse_time = 0.0
+		car.drift_steer = move_toward(car.drift_steer, 0.0, 5.5 * STEP)
+		car.slide_amount = move_toward(car.slide_amount, 0.0, 3.8 * STEP)
+		if car.slide_amount == 0.0:
+			car.drift_direction = 0.0
+
+func _travel(car: Car) -> void:
+	car.position += car.velocity * (STEP / CONTACT_STEPS)
 	_keep_on_course(car)
+
+func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) -> void:
+	car.wheel_speed = car.velocity.dot(forward(car.yaw))
 	car.wrong_way = car.velocity.dot(track.forward_at(car.track_s)) < -5.0
-	if count_gates:
-		_update_progress(car, old_s, elapsed)
+	if count_gates and car.finished_at == 0.0:
+		_update_progress(car, previous, elapsed)
 
 func _keep_on_course(car: Car) -> void:
-	var projection := track.project(car.position, car.track_s)
+	var projection := track.project(car.position, car.track_s, 6)
 	car.track_s = projection.x
 	car.lateral = projection.y
-	var boundary := track.half_width_at(car.track_s) + track.shoulder_width_at(car.track_s) - 0.85
-	if absf(car.lateral) > boundary:
-		var tangent := track.forward_at(car.track_s)
-		var outside := tangent.cross(Vector3.UP) * signf(car.lateral)
-		car.position -= outside * (absf(car.lateral) - boundary)
-		var outward_speed := car.velocity.dot(outside)
-		if outward_speed > 0.0:
-			car.velocity -= outside * outward_speed * 1.12
-			car.velocity *= 0.88
-		car.lateral = clampf(car.lateral, -boundary, boundary)
+	var road_right := track.forward_at(car.track_s).cross(Vector3.UP)
+	var car_forward := forward(car.yaw)
+	var car_right := car_forward.cross(Vector3.UP)
+	var half_size := car.spec.collision_half_size
+	var boundary := track.half_width_at(car.track_s) + track.shoulder_width_at(car.track_s) \
+		- _extent(half_size, car_forward, car_right, road_right)
+	if absf(car.lateral) <= boundary:
+		return
+	var outside := road_right * signf(car.lateral)
+	car.position -= outside * (absf(car.lateral) - boundary)
+	car.lateral = clampf(car.lateral, -boundary, boundary)
+	var arm := car_right * (half_size.x * clampf(car_right.dot(outside) * 5.0, -1.0, 1.0)) \
+		+ car_forward * (half_size.y * clampf(car_forward.dot(outside) * 5.0, -1.0, 1.0))
+	var contact_velocity := _contact_velocity(car, arm)
+	var closing := contact_velocity.dot(outside)
+	if closing <= 0.0:
+		return
+	var restitution := 0.14 * smoothstep(0.7, 14.0, closing)
+	var impulse := (1.0 + restitution) * closing / _impulse_denominator(car, arm, outside)
+	_apply_impulse(car, -outside * impulse, arm)
+	var tangent := road_right.cross(Vector3.UP)
+	_apply_friction(car, arm, null, Vector3.ZERO, tangent, impulse * 0.095)
+	_record_impact(car, impulse)
 
 func _update_progress(car: Car, previous: float, elapsed: float) -> void:
 	var checkpoints := track.checkpoints
@@ -287,41 +437,106 @@ func _update_progress(car: Car, previous: float, elapsed: float) -> void:
 		actual_s -= track.length
 	car.progress = car.laps * track.length + clampf(actual_s, previous_gate, next_gate - 0.001)
 
-func resolve_contacts(cars: Dictionary) -> void:
-	var active := cars.values()
-	for i in range(active.size()):
-		var a: Car = active[i]
-		if a.retired or a.finished_at > 0.0:
+func _solve_contacts(active: Array[Car]) -> bool:
+	var found := false
+	for i in active.size():
+		var a := active[i]
+		if a.finished_at > 0.0:
 			continue
 		for j in range(i + 1, active.size()):
-			var b: Car = active[j]
-			if b.retired or b.finished_at > 0.0:
-				continue
-			_contact(a, b)
+			var b := active[j]
+			if b.finished_at == 0.0 and _contact(a, b):
+				found = true
+	return found
 
-func _contact(a: Car, b: Car) -> void:
-	if a.position.distance_squared_to(b.position) > 21.0:
-		return
-	var a_axis := forward(a.yaw) * 1.18
-	var b_axis := forward(b.yaw) * 1.18
-	var minimum := 1.9
+func _contact(a: Car, b: Car) -> bool:
+	var offset := b.position - a.position
+	var size_a := a.spec.collision_half_size
+	var size_b := b.spec.collision_half_size
+	var reach := size_a.length() + size_b.length()
+	if offset.length_squared() >= reach * reach:
+		return false
+	var forward_a := forward(a.yaw)
+	var forward_b := forward(b.yaw)
+	var right_a := forward_a.cross(Vector3.UP)
+	var right_b := forward_b.cross(Vector3.UP)
+	var depth := INF
 	var normal := Vector3.ZERO
-	for a_end: float in [-1.0, 1.0]:
-		for b_end: float in [-1.0, 1.0]:
-			var offset := b.position + b_axis * b_end - a.position - a_axis * a_end
-			var distance := offset.length()
-			if distance < minimum:
-				minimum = distance
-				normal = offset.normalized() if distance > 0.01 else a_axis.cross(Vector3.UP).normalized()
-	if normal == Vector3.ZERO:
-		return
-	var separation := normal * ((1.9 - minimum) * 0.52)
-	a.position -= separation
-	b.position += separation
-	var relative := (a.velocity - b.velocity).dot(normal)
-	if relative > 0.0:
-		var impulse := normal * relative * 0.57
-		a.velocity -= impulse
-		b.velocity += impulse
+	for axis: Vector3 in [right_a, forward_a, right_b, forward_b]:
+		var separation := offset.dot(axis)
+		var overlap := _extent(size_a, forward_a, right_a, axis) \
+			+ _extent(size_b, forward_b, right_b, axis) - absf(separation)
+		if overlap <= 0.0:
+			return false
+		if overlap < depth:
+			depth = overlap
+			normal = axis if separation >= 0.0 else -axis
+
+	# Use the middle of the overlap so a centered bumper hit does not add spin.
+	var tangent := Vector3.UP.cross(normal)
+	var a_edge := a.position.dot(normal) + _extent(size_a, forward_a, right_a, normal)
+	var b_edge := b.position.dot(normal) - _extent(size_b, forward_b, right_b, normal)
+	var a_span := _extent(size_a, forward_a, right_a, tangent)
+	var b_span := _extent(size_b, forward_b, right_b, tangent)
+	var a_center := a.position.dot(tangent)
+	var b_center := b.position.dot(tangent)
+	var patch_low := maxf(a_center - a_span, b_center - b_span)
+	var patch_high := minf(a_center + a_span, b_center + b_span)
+	var point := normal * ((a_edge + b_edge) * 0.5) + tangent * ((patch_low + patch_high) * 0.5)
+	var arm_a := point - a.position
+	var arm_b := point - b.position
+	var inverse_a := 1.0 / a.spec.mass_kg
+	var inverse_b := 1.0 / b.spec.mass_kg
+	var correction := normal * maxf(depth - CONTACT_SKIN, 0.0) / (inverse_a + inverse_b)
+	a.position -= correction * inverse_a
+	b.position += correction * inverse_b
+
+	var relative := _contact_velocity(a, arm_a) - _contact_velocity(b, arm_b)
+	var closing := relative.dot(normal)
+	if closing > 0.0:
+		var denominator := _impulse_denominator(a, arm_a, normal) + _impulse_denominator(b, arm_b, normal)
+		var restitution := 0.17 * smoothstep(0.6, 16.0, closing)
+		var impulse := (1.0 + restitution) * closing / denominator
+		_apply_impulse(a, -normal * impulse, arm_a)
+		_apply_impulse(b, normal * impulse, arm_b)
+		_apply_friction(a, arm_a, b, arm_b, tangent, impulse * 0.18)
+		_record_impact(a, impulse)
+		_record_impact(b, impulse)
 	_keep_on_course(a)
 	_keep_on_course(b)
+	return true
+
+static func _extent(size: Vector2, heading: Vector3, right: Vector3, axis: Vector3) -> float:
+	return absf(heading.dot(axis)) * size.y + absf(right.dot(axis)) * size.x
+
+static func _contact_velocity(car: Car, arm: Vector3) -> Vector3:
+	return car.velocity + Vector3.UP.cross(arm) * car.impact_spin
+
+static func _inverse_inertia(car: Car) -> float:
+	return 3.0 / (car.spec.mass_kg * car.spec.collision_half_size.length_squared())
+
+static func _impulse_denominator(car: Car, arm: Vector3, axis: Vector3) -> float:
+	var moment := arm.cross(axis).y
+	return 1.0 / car.spec.mass_kg + moment * moment * _inverse_inertia(car)
+
+static func _apply_impulse(car: Car, impulse: Vector3, arm: Vector3) -> void:
+	car.velocity += impulse / car.spec.mass_kg
+	car.impact_spin = clampf(car.impact_spin + arm.cross(impulse).y * _inverse_inertia(car), -2.15, 2.15)
+
+static func _apply_friction(a: Car, arm_a: Vector3, b: Car, arm_b: Vector3, tangent: Vector3, cap: float) -> void:
+	var relative := _contact_velocity(a, arm_a)
+	var denominator := _impulse_denominator(a, arm_a, tangent)
+	if b != null:
+		relative -= _contact_velocity(b, arm_b)
+		denominator += _impulse_denominator(b, arm_b, tangent)
+	var friction := tangent * clampf(relative.dot(tangent) / denominator, -cap, cap)
+	_apply_impulse(a, -friction, arm_a)
+	if b != null:
+		_apply_impulse(b, friction, arm_b)
+
+static func _record_impact(car: Car, normal_impulse: float) -> void:
+	var change_in_speed := normal_impulse / car.spec.mass_kg
+	if change_in_speed >= 1.65:
+		var strength := clampf(change_in_speed / 14.0, 0.0, 1.0)
+		car.impact_strength = maxf(car.impact_strength, strength)
+		car.impact_count += 1

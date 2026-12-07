@@ -22,6 +22,8 @@ func show_page(page: String, data: Dictionary) -> void:
 			_room(true)
 		"settings":
 			_settings()
+		"key_settings":
+			_key_settings()
 		_:
 			_home()
 	_build_toast(str(data.get("notice", "")))
@@ -135,31 +137,50 @@ func _room(finding: bool) -> void:
 		_small_button(pane, "取消搜索", "leave")
 		return
 	var roster: Dictionary = options["roster"]
-	var players: Array = roster.values()
-	players.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["slot"] < b["slot"])
+	var bot_levels: PackedInt32Array = options["bot_levels"]
+	var host := bool(options["host"])
+	var seats := roster.size() + bot_levels.size()
 	var status := RaceUI.box_horizontal()
 	pane.add_child(status)
-	status.add_child(RaceUI.label("%d / 6 名车手" % (roster.size() + int(options["bots"])), 17, RaceUI.AMBER))
+	status.add_child(RaceUI.label("%d / %d 名车手" % [seats, RaceLan.MAX_PLAYERS], 17, RaceUI.AMBER))
 	RaceUI.space(status, 0, true, true)
 	status.add_child(RaceUI.label("暮光公路   ·   3 圈", 17, RaceUI.SUBTLE))
-	for row: Dictionary in players:
-		var text := "房主" if row["slot"] == 0 else "玩家"
-		_room_driver(pane, row["name"], text, "已准备" if row["ready"] else "未准备", CarCatalog.paint(row["slot"]))
-	for i in range(int(options["bots"])):
-		_room_driver(pane, "AI 车手 %02d" % (i + 1), GameMenu.difficulty_name(options["difficulty"]), "已准备", RaceUI.MUTED)
+	var paints := CarCatalog.race_paints(roster)
+	var drivers := roster.keys()
+	drivers.sort_custom(func(a: int, b: int) -> bool: return roster[a]["slot"] < roster[b]["slot"])
+	for peer: int in drivers:
+		var row: Dictionary = roster[peer]
+		var kind := RaceUI.label("房主" if row["slot"] == 0 else "玩家", 14, RaceUI.MUTED)
+		_room_driver(pane, row["name"], kind, "已准备" if row["ready"] else "未准备", paints[peer])
+	for i in bot_levels.size():
+		var detail: Control
+		if host:
+			var pace := _difficulty_picker(bot_levels[i], true)
+			pace.item_selected.connect(func(level: int) -> void: action.emit("bot_difficulty", Vector2i(i, level)))
+			detail = pace
+		else:
+			detail = RaceUI.label(difficulty_name(bot_levels[i]), 14, RaceUI.MUTED)
+		_room_driver(pane, "AI 车手 %02d" % (i + 1), detail, "已准备", RaceUI.MUTED)
 	RaceUI.space(pane, 1, false, true)
 	RaceUI.line(pane)
-	if bool(options["host"]):
+	if host:
 		var ai_options := RaceUI.box_horizontal(7)
 		pane.add_child(ai_options)
 		ai_options.add_child(RaceUI.label("AI", 18, RaceUI.TEXT))
-		_small_button(ai_options, "−", "bots", -1, false, 38).disabled = options["bots"] <= 0
-		ai_options.add_child(RaceUI.label(str(options["bots"]), 24, RaceUI.AMBER, true))
-		_small_button(ai_options, "+", "bots", 1, false, 38).disabled = roster.size() + options["bots"] >= 6
-		RaceUI.space(ai_options, 1, true, true)
-		for i in range(3):
-			var choice := _small_button(ai_options, GameMenu.difficulty_name(i), "difficulty", i, i == int(options["difficulty"]), 38)
-			choice.disabled = options["bots"] == 0
+		_small_button(ai_options, "−", "bots", -1, false, 38).disabled = bot_levels.is_empty()
+		ai_options.add_child(RaceUI.label(str(bot_levels.size()), 24, RaceUI.AMBER, true))
+		_small_button(ai_options, "+", "bots", 1, false, 38).disabled = seats >= RaceLan.MAX_PLAYERS
+		ai_options.add_child(RaceUI.label("统一难度", 16, RaceUI.SUBTLE))
+		var shared_level := int(options["default_bot_level"]) if bot_levels.is_empty() else bot_levels[0]
+		for level in bot_levels:
+			if level != shared_level:
+				shared_level = -1
+				break
+		var all_bots := _difficulty_picker(shared_level)
+		all_bots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		all_bots.allow_reselect = true
+		all_bots.item_selected.connect(func(level: int) -> void: action.emit("difficulty", level))
+		ai_options.add_child(all_bots)
 	else:
 		pane.add_child(RaceUI.label("等房主发车", 16, RaceUI.SUBTLE))
 	var buttons := RaceUI.box_horizontal(7)
@@ -168,17 +189,44 @@ func _room(finding: bool) -> void:
 	_small_button(buttons, "换车", "garage")
 	var me: Dictionary = roster.get(options["me"], {})
 	_small_button(buttons, "取消准备" if me.get("ready", false) else "准备", "ready",
-		null, not bool(options["host"])).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if bool(options["host"]):
+		null, not host).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if host:
 		var can := _small_button(buttons, "发车", "start", null, true)
 		can.disabled = not bool(options["can_start"])
 		if not bool(options["can_start"]):
 			can.tooltip_text = "至少两辆车且所有玩家已准备"
 
 static func difficulty_name(index: int) -> String:
-	return ["轻松", "标准", "高手"][clampi(index, 0, 2)]
+	return RaceAI.LEVEL_NAMES[RaceAI.clamp_level(index)]
 
-func _room_driver(pane: VBoxContainer, title: String, kind: String, ready: String, paint: Color) -> void:
+func _difficulty_picker(selection: int, compact := false) -> OptionButton:
+	var pace := OptionButton.new()
+	pace.custom_minimum_size = Vector2(165, 30 if compact else 38)
+	pace.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	pace.add_theme_font_override("font", RaceUI.body_font())
+	pace.add_theme_font_size_override("font_size", 16 if compact else 18)
+	pace.add_theme_color_override("font_color", RaceUI.TEXT)
+	var normal := RaceUI.flat(Color("#e01c1a22"), Color("#735260"))
+	var hover := RaceUI.flat(Color("#553d44"), RaceUI.AMBER)
+	for box: StyleBoxFlat in [normal, hover]:
+		box.content_margin_top = 4.0 if compact else 8.0
+		box.content_margin_bottom = box.content_margin_top
+	pace.add_theme_stylebox_override("normal", normal)
+	pace.add_theme_stylebox_override("hover", hover)
+	var popup := pace.get_popup()
+	popup.add_theme_font_override("font", RaceUI.body_font())
+	popup.add_theme_font_size_override("font_size", 18)
+	for i in RaceAI.LEVEL_NAMES.size():
+		var caption := difficulty_name(i)
+		if not compact and RaceAI.TARGET_LAP[i] > 0.0:
+			caption += "  ·  约 %s 秒" % str(RaceAI.TARGET_LAP[i]).trim_suffix(".0")
+		pace.add_item(caption)
+	pace.select(selection)
+	if selection < 0:
+		pace.text = "混合难度"
+	return pace
+
+func _room_driver(pane: VBoxContainer, title: String, detail: Control, ready: String, paint: Color) -> void:
 	var line := RaceUI.box_horizontal(11)
 	pane.add_child(line)
 	var dot := ColorRect.new()
@@ -187,7 +235,7 @@ func _room_driver(pane: VBoxContainer, title: String, kind: String, ready: Strin
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(dot)
 	line.add_child(RaceUI.label(title, 18))
-	line.add_child(RaceUI.label(kind, 14, RaceUI.MUTED))
+	line.add_child(detail)
 	RaceUI.space(line, 1, true, true)
 	line.add_child(RaceUI.label(ready, 15, RaceUI.AMBER if ready == "已准备" else RaceUI.MUTED))
 
@@ -214,11 +262,17 @@ func _settings() -> void:
 	_small_button(row, "流畅", "quality", 0, options["quality"] == 0).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(pane, "切换为窗口" if options["fullscreen"] else "切换为全屏", "fullscreen")
 	RaceUI.line(pane)
-	pane.add_child(RaceUI.label("WASD / 方向键   驾驶", 16, RaceUI.SUBTLE))
-	pane.add_child(RaceUI.label("K  刹车      K + 转向  刹车漂移      Shift  手刹", 16, RaceUI.SUBTLE))
-	pane.add_child(RaceUI.label("Space  氮气     L  车灯     R  回检查点     Esc  菜单", 16, RaceUI.SUBTLE))
+	_small_button(pane, "键位设置    →", "key_settings")
 	RaceUI.space(pane, 0, false, true)
 	_small_button(pane, "←   返回首页", "back")
+
+func _key_settings() -> void:
+	RaceUI.shade(self, 2)
+	var editor := RaceKeyEditor.new()
+	add_child(editor)
+	editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	editor.setup(options["profile"])
+	editor.closed.connect(func() -> void: action.emit("back", null))
 
 func _build_toast(message: String) -> void:
 	if message.is_empty():

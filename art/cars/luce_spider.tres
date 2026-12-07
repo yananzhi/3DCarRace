@@ -8,3 +8,11 @@
 script = ExtResource("1")
 model = ExtResource("2")
 race_model = ExtResource("3")
+top_speed = 83.333333
+acceleration = 12.65
+braking = 16.5
+grip = 12.3
+slide_grip = 2.85
+steer_lock = 0.50
+nitro_extra_speed = 2.777778
+handling_rating = 5

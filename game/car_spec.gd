@@ -13,9 +13,17 @@ extends Resource
 @export var steer_lock := 0.54
 @export var wheelbase := 2.72
 @export var wheel_radius := 0.355
+@export var collision_half_size := Vector2(0.96, 2.28)
+@export var mass_kg := 1450.0
+@export var engine_pitch := 1.0
 @export var nitro_seconds := 4.0
 @export var nitro_force := 9.0
 @export var nitro_extra_speed := 12.5
+@export var default_paint := Color("#c93736")
+@export var exhaust_offset := Vector3(0.59, 0.36, 2.54)
+@export var showroom_framing := Vector2(-1.68, 1.22)
+@export var showroom_shadow_size := Vector2(4.7, 7.0)
+@export var showroom_camera_scale := 1.0
 @export var paint_material_key := "rosso lacca"
 @export var headlight_material_key := "porcelain led"
 @export var taillight_material_key := "ruby light guide"

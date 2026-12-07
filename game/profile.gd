@@ -12,6 +12,7 @@ var steering_sensitivity := STEERING_DEFAULT
 var quality := 0
 var fullscreen := false
 var laps: Dictionary = {}
+var keys := RaceKeyBindings.new()
 
 func load_local() -> void:
 	var config := ConfigFile.new()
@@ -23,6 +24,7 @@ func load_local() -> void:
 	quality = clampi(int(config.get_value("settings", "quality", quality)), 0, 1)
 	fullscreen = bool(config.get_value("settings", "fullscreen", fullscreen))
 	laps = config.get_value("records", "laps", {})
+	keys.load_config(config)
 
 func save_local() -> void:
 	var config := ConfigFile.new()
@@ -32,6 +34,7 @@ func save_local() -> void:
 	config.set_value("settings", "quality", quality)
 	config.set_value("settings", "fullscreen", fullscreen)
 	config.set_value("records", "laps", laps)
+	keys.write_config(config)
 	config.save(PATH)
 
 static func _clamp_steering(value: float) -> float:

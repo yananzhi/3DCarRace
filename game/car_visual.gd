@@ -16,6 +16,9 @@ var _casts_shadow := true
 var _lean := 0.0
 var _pitch := 0.0
 var _lamp_cache := -1
+var _shell_rest := Basis.IDENTITY
+var _shell_roll_axis := Vector3.FORWARD
+var _shell_pitch_axis := Vector3.RIGHT
 
 func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true) -> void:
 	spec = car
@@ -23,6 +26,11 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 	model = (car.model if close_view or car.race_model == null else car.race_model).instantiate()
 	add_child(model)
 	shell = model.find_child("Shell", true, false) as Node3D
+	if shell:
+		_shell_rest = shell.basis
+		var into_parent := shell.get_parent_node_3d().global_basis.inverse() * global_basis
+		_shell_roll_axis = (into_parent * Vector3.FORWARD).normalized()
+		_shell_pitch_axis = (into_parent * Vector3.RIGHT).normalized()
 	for corner in ["FL", "FR", "RL", "RR"]:
 		var hub := model.find_child("Steer_" + corner, true, false) as Node3D
 		var wheel := model.find_child("Wheel_" + corner, true, false) as Node3D
@@ -51,7 +59,7 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		cone.radial_segments = 7
 		cone.rings = 1
 		jet.mesh = cone
-		jet.position = Vector3(side * 0.59, 0.36, 2.54)
+		jet.position = Vector3(side * spec.exhaust_offset.x, spec.exhaust_offset.y, spec.exhaust_offset.z)
 		jet.rotation.x = -PI / 2
 		var glow := StandardMaterial3D.new()
 		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -119,8 +127,7 @@ func animate_drive(delta: float, speed: float, turn: float, braking: bool, lamps
 	_lean = lerpf(_lean, clampf(turn * absf(speed) * 0.005, -0.08, 0.08), minf(delta * 8.0, 1.0))
 	_pitch = lerpf(_pitch, -0.03 if braking else (0.025 if boost else 0.0), minf(delta * 7.0, 1.0))
 	if shell:
-		shell.rotation.x = _lean
-		shell.rotation.z = _pitch
+		shell.basis = Basis(_shell_roll_axis, _lean) * Basis(_shell_pitch_axis, _pitch) * _shell_rest
 	for i in range(jets.size()):
 		jets[i].visible = boost
 		jets[i].scale.y = 0.85 + sin(Time.get_ticks_msec() * 0.047 + i) * 0.19

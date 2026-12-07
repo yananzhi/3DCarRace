@@ -14,18 +14,21 @@ signal back_to_room
 enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
 const RACE_PORT := 28647
 const DISCOVERY_PORT := 28648
-const VERSION := 2
+const VERSION := 9
 const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
-const DISCOVER := "DUSKRIDGE/2:"
-const OFFER := "DUSKRIDGE_ROOM/2:"
+const DISCOVER := "DUSKRIDGE/9:"
+const OFFER := "DUSKRIDGE_ROOM/9:"
 
 var mode := Mode.IDLE
 var roster: Dictionary = {}
 var locked := false
 var selected := "luce_spider"
-var bots := 0
-var difficulty := 1
+var bot_levels := PackedInt32Array()
+var default_bot_level: int = RaceAI.Level.STANDARD
+var bots: int:
+	get:
+		return bot_levels.size()
 var _game_peer: ENetMultiplayerPeer
 var _finder: PacketPeerUDP
 var _destinations := PackedStringArray()
@@ -104,8 +107,8 @@ func close_room(update_ui := true) -> void:
 	_close_finder()
 	_close_peer()
 	roster.clear()
-	bots = 0
-	difficulty = 1
+	bot_levels.clear()
+	default_bot_level = RaceAI.Level.STANDARD
 	_candidate_list.clear()
 	_queried.clear()
 	_seen_addresses.clear()
@@ -309,7 +312,7 @@ func _hello(version: int, car_id: String) -> void:
 	for row: Dictionary in roster.values():
 		open_slots.erase(row["slot"])
 	roster[id] = _driver(open_slots[0], car_id, false)
-	bots = mini(bots, MAX_PLAYERS - roster.size())
+	bot_levels.resize(mini(bots, MAX_PLAYERS - roster.size()))
 	_publish_lobby()
 
 func select_car(car_id: String) -> void:
@@ -352,11 +355,11 @@ func _toggle_driver(id: int) -> void:
 		_publish_lobby()
 
 func _publish_lobby() -> void:
-	_receive_lobby.rpc(roster, bots, difficulty)
+	_receive_lobby.rpc(roster, bot_levels, default_bot_level)
 	lobby_changed.emit()
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_lobby(entries: Dictionary, bot_count: int, bot_difficulty: int) -> void:
+func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int) -> void:
 	if mode == Mode.CONNECTING and _attempt_session and entries.has(multiplayer.get_unique_id()):
 		mode = Mode.CLIENT
 		_close_finder()
@@ -364,18 +367,33 @@ func _receive_lobby(entries: Dictionary, bot_count: int, bot_difficulty: int) ->
 		_queried.clear()
 	if mode == Mode.CLIENT:
 		roster = entries
-		bots = bot_count
-		difficulty = bot_difficulty
+		bot_levels = levels
+		bot_levels.resize(mini(bots, maxi(0, MAX_PLAYERS - roster.size())))
+		for i in bots:
+			bot_levels[i] = RaceAI.clamp_level(bot_levels[i])
+		default_bot_level = RaceAI.clamp_level(default_level)
 		lobby_changed.emit()
 
 func adjust_bots(change: int) -> void:
 	if mode == Mode.HOST and not locked:
-		bots = clampi(bots + change, 0, MAX_PLAYERS - roster.size())
+		var previous := bots
+		var count := clampi(previous + change, 0, MAX_PLAYERS - roster.size())
+		if count == previous:
+			return
+		bot_levels.resize(count)
+		for i in range(previous, count):
+			bot_levels[i] = default_bot_level
 		_publish_lobby()
 
 func set_difficulty(value: int) -> void:
 	if mode == Mode.HOST and not locked:
-		difficulty = clampi(value, 0, 2)
+		default_bot_level = RaceAI.clamp_level(value)
+		bot_levels.fill(default_bot_level)
+		_publish_lobby()
+
+func set_bot_difficulty(index: int, value: int) -> void:
+	if mode == Mode.HOST and not locked and index >= 0 and index < bots:
+		bot_levels[index] = RaceAI.clamp_level(value)
 		_publish_lobby()
 
 func can_start() -> bool:
@@ -400,7 +418,7 @@ func start_race() -> void:
 		free_slots.erase(row["slot"])
 	for index in range(bots):
 		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
-			"car": CarCatalog.CARS[0].id, "ready": true, "difficulty": difficulty}
+			"car": CarCatalog.CARS[(index + 1) % CarCatalog.CARS.size()].id, "ready": true, "difficulty": bot_levels[index]}
 	_begin.rpc(entries)
 	race_opened.emit(entries)
 
