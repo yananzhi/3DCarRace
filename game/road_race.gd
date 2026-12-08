@@ -397,7 +397,7 @@ func _process(delta: float) -> void:
 			weight = 1.0
 		rig.position = rig.position.lerp(goal, weight)
 		rig.rotation.y = lerp_angle(rig.rotation.y, heading, weight)
-		rig.animate_drive(delta, car.wheel_speed, car.turn, car.brake, car.lamps, car.boost)
+		rig.animate_drive(delta, car)
 	if camera:
 		_update_impact_feedback(me, delta)
 		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))

@@ -25,7 +25,7 @@ Godot 4.6.3、GL Compatibility 渲染器的局域网赛车游戏。当前**只�
 ├── ui/                            # 界面（.gd + .gdshader）
 ├── net/                           # 局域网联机（net/lan.gd）
 ├── world/                         # 赛道与场景（.gd + .gdshader）
-├── tools/                         # 离线脚本（prepare_car.py 等，Blender/Python）与编译脚本（build_windows.ps1 / build_linux.sh）
+├── tools/                         # 建模工具及 Windows、Linux、macOS 编译脚本
 ├── builds/                        # 导出产物（已 gitignore）
 ├── DEPS/                          # 本机工具链（Godot 编辑器，已 gitignore，不入库，见 README 构建一节）
 ├── Luce-Spider.blend / .glb       # ★ 原作源文件，暂留在根目录（见 §6.3）
@@ -271,7 +271,8 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 - **引擎**：Godot 4.6.3，`gl_compatibility` 渲染器；不要引入 Forward+/Vulkan 专有特性。
 - **语言**：GDScript 用 TAB 缩进（与现有代码一致）；Python 工具用 4 空格。
 - **不改动无关格式**：不要顺手重排没改动的代码、不要批量替换引号风格。
-- **构建**：唯一的编译入口是 `tools/build_windows.ps1`（Windows）与 `tools/build_linux.sh`（Linux），
+- **构建**：唯一的编译入口是 `tools/build_windows.ps1`（Windows）、`tools/build_linux.sh`（Linux）与
+  `tools/build_macos.sh`（macOS），
   不许用自己现拼的命令行导出。工具链（Godot 4.6.3 编辑器）收归在仓库 `DEPS/` 下（已 gitignore），
   缺依赖脚本会自动下载。`builds/` 与 `DEPS/` 都是导出产物/工具链，不要让它们进 git，
   也不要在任务中无必要地重新导出。新增导出预设时必须同步更新对应脚本与本条。详见 `README.md` 的构建一节。

@@ -3,6 +3,9 @@ extends Node3D
 
 const NITRO_FLAME := preload("res://game/nitro_flame.gdshader")
 const FLAME_LENGTH := 2.30
+const NORMAL_STEER_GAIN := 1.25
+const COUNTERSTEER_GAIN := 0.80
+const STEERING_RESPONSE := 18.0
 static var _flame_mesh: ArrayMesh
 
 var spec: CarSpec
@@ -19,6 +22,7 @@ var shell: Node3D
 var beam: SpotLight3D
 var jets: Array[MeshInstance3D] = []
 var _roll := 0.0
+var _wheel_turn := 0.0
 var _casts_shadow := true
 var _lean := 0.0
 var _pitch := 0.0
@@ -163,23 +167,40 @@ func apply_lights(lamps: bool, brake: bool) -> void:
 	if beam != null:
 		beam.visible = lamps
 
-func animate_drive(delta: float, speed: float, turn: float, braking: bool, lamps: bool, boost: bool) -> void:
+func _steering_target(car: RacerSim.Car) -> float:
+	var normal_turn := clampf(car.turn * NORMAL_STEER_GAIN, -spec.steer_lock, spec.steer_lock)
+	if car.slide_amount <= 0.0:
+		return normal_turn
+	var facing := RacerSim.forward(car.yaw)
+	var longitudinal := car.velocity.dot(facing)
+	var drift_weight := car.slide_amount * smoothstep(0.0, RacerSim.DRIFT_MIN, longitudinal)
+	if drift_weight <= 0.0:
+		return normal_turn
+	var lateral := car.velocity.dot(facing.cross(Vector3.UP))
+	var yaw_rate := car.tire_yaw_rate - car.impact_spin
+	var travel_angle := DriftDynamics.front_travel_angle(spec.wheelbase * 0.5, longitudinal, lateral, yaw_rate)
+	var countersteer := clampf(travel_angle * COUNTERSTEER_GAIN, -spec.steer_lock, spec.steer_lock)
+	return lerpf(normal_turn, countersteer, drift_weight)
+
+func animate_drive(delta: float, car: RacerSim.Car) -> void:
+	var speed := car.wheel_speed
 	_roll = wrapf(_roll - speed * delta / spec.wheel_radius, -PI, PI)
 	var spin := Basis(spec.wheel_spin_axis.normalized(), _roll)
 	for i in range(wheels.size()):
 		wheels[i].basis = wheel_rest[i] * spin
 	# Each front tire points along its own turning circle.
-	var tangent := tan(turn)
+	_wheel_turn = lerpf(_wheel_turn, _steering_target(car), 1.0 - exp(-delta * STEERING_RESPONSE))
+	var tangent := tan(_wheel_turn)
 	var turn_offset := _front_track * tangent / (2.0 * spec.wheelbase)
 	for i in steering.size():
 		var radius_scale := 1.0 + turn_offset if i == 0 else 1.0 - turn_offset
-		var angle := atan2(tangent, radius_scale)
+		var angle := clampf(atan2(tangent, radius_scale), -spec.steer_lock, spec.steer_lock)
 		steering[i].basis = Basis(_steering_axes[i], -angle) * _steering_rest[i]
-	_lean = lerpf(_lean, clampf(turn * absf(speed) * 0.005, -0.08, 0.08), minf(delta * 8.0, 1.0))
-	_pitch = lerpf(_pitch, -0.03 if braking else (0.025 if boost else 0.0), minf(delta * 7.0, 1.0))
+	_lean = lerpf(_lean, clampf(car.turn * absf(speed) * 0.005, -0.08, 0.08), minf(delta * 8.0, 1.0))
+	_pitch = lerpf(_pitch, -0.03 if car.brake else (0.025 if car.boost else 0.0), minf(delta * 7.0, 1.0))
 	if shell:
 		shell.basis = Basis(_shell_roll_axis, _lean) * Basis(_shell_pitch_axis, _pitch) * _shell_rest
 	for i in range(jets.size()):
-		jets[i].visible = boost
+		jets[i].visible = car.boost
 		jets[i].scale.y = 0.85 + sin(Time.get_ticks_msec() * 0.047 + i) * 0.19
-	apply_lights(lamps, braking)
+	apply_lights(car.lamps, car.brake)

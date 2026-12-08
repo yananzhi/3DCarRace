@@ -5,6 +5,9 @@ const GRAVITY := 9.81
 const CENTER_OF_MASS_HEIGHT := 0.50
 const TIRE_SHAPE := 1.40
 
+static func front_travel_angle(axle_distance: float, longitudinal: float, lateral: float, yaw_rate: float) -> float:
+	return atan2(lateral + axle_distance * yaw_rate, maxf(longitudinal, 2.0))
+
 # Returns longitudinal and lateral acceleration in the car's frame.
 static func acceleration(spec: CarSpec, longitudinal: float, lateral: float, yaw_rate: float,
 		steering: float, drive_acceleration: float, rear_grip: float) -> Vector2:
@@ -16,7 +19,7 @@ static func acceleration(spec: CarSpec, longitudinal: float, lateral: float, yaw
 	var front_load := weight * 0.5 - load_transfer
 	var rear_load := weight * 0.5 + load_transfer
 	var forward_speed := maxf(longitudinal, 2.0)
-	var front_slip := steering - atan2(lateral + axle_distance * yaw_rate, forward_speed)
+	var front_slip := steering - front_travel_angle(axle_distance, longitudinal, lateral, yaw_rate)
 	var rear_slip := -atan2(lateral - axle_distance * yaw_rate, forward_speed)
 	var friction := clampf(spec.grip * 0.10, 0.80, 1.42)
 	var drive_force := mass * drive_acceleration

@@ -49,10 +49,10 @@
 | --- | --- | --- |
 | `Windows` | `builds/DuskRidge-Windows.exe` | Windows x64，内嵌 PCK |
 | `Linux` | `builds/DuskRidge-Linux.x86_64` | Linux x86_64 |
-| `macOS` | `builds/Dusk Ridge 0.3.16.app` | 需在 Mac 上导出并签名，本仓库暂不提供自动脚本 |
+| `macOS` | `builds/Dusk Ridge <版本>.app` | macOS 通用版，产物名称取自 `project.godot` 的版本号 |
 
 依赖来源（全部可自动下载，无需手动装）：
-- 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip`
+- 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip` / `Godot_v4.6.3-stable_macos.universal.zip`
 - 导出模板：同一地址下的 `Godot_v4.6.3-stable_export_templates.tpz`
 - 本地落点：仓库的 `DEPS/` 目录（已 gitignore，不入库）：
   `DEPS/godot-4.6.3/` 放编辑器，导出模板放各系统的 Godot 用户目录
@@ -67,6 +67,12 @@ powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1
 ```bash
 # Linux
 bash tools/build_linux.sh
+
+# macOS
+bash tools/build_macos.sh
+
+# macOS 磁盘映像
+bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 ```
 
 需要走代理时设环境变量 `GODOT_PROXY`（或沿用 `HTTPS_PROXY` / `HTTP_PROXY`）：
