@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/twilight_ridge/course.tscn" id="2"]
+[ext_resource type="Texture2D" path="res://world/tracks/twilight_ridge/preview.jpg" id="3"]
+
+[resource]
+script = ExtResource("1")
+id = "twilight_ridge"
+display_name = "暮光公路"
+description = "穿过小镇、沙漠与峡谷，两段长直道适合拉开速度。"
+course = ExtResource("2")
+preview = ExtResource("3")
+nitro_pickups = PackedVector2Array(93, 0, 392, -3.7, 756, 2.25, 1090, -3.55, 1470, 3.6)

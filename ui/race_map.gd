@@ -7,7 +7,8 @@ var origin := Vector2.ZERO
 var extent := Vector2.ONE
 var start := Vector2.ZERO
 
-func set_route(track: TwilightTrack) -> void:
+func set_route(track: RaceTrack) -> void:
+	route.clear()
 	var low := Vector2(INF, INF)
 	var high := Vector2(-INF, -INF)
 	for distance in range(0, ceili(track.length), 8):
@@ -18,7 +19,7 @@ func set_route(track: TwilightTrack) -> void:
 		high = high.max(point)
 	route.append(route[0])
 	origin = low
-	extent = high - low
+	extent = (high - low).max(Vector2.ONE)
 	start = route[0]
 
 func _draw() -> void:

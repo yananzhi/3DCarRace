@@ -1,0 +1,13 @@
+Dusk Ridge · 暮光公路
+
+The three nitro clips adapt Racing Speed Boost Sound by Iwan Gabovitch (qubodup).
+Source: https://opengameart.org/content/racing-speed-boost-sound
+Licensed under Creative Commons Attribution 3.0 Unported.
+License: https://creativecommons.org/licenses/by/3.0/
+The source was resampled to mono, trimmed, equalized, and crossfaded for this game.
+
+The sustained nitro loop also includes a propane burner recording by NickPeeters.
+Source: https://freesound.org/people/NickPeeters/sounds/243763/
+Dedicated to the public domain under CC0 1.0.
+License: https://creativecommons.org/publicdomain/zero/1.0/
+An excerpt was equalized and layered under the sustained boost.

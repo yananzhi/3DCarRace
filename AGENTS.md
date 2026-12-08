@@ -96,6 +96,8 @@ art/cars/<car_id>/
 ├── body.glb.import             # ← Godot 生成，禁止手改
 ├── body_race.glb               # 比赛远景低模
 ├── body_race.glb.import        # ← Godot 生成，禁止手改
+├── cockpit.glb                 # 本车独立的车内视角模型
+├── cockpit.glb.import          # ← Godot 生成，禁止手改
 ├── paint_albedo.png            # 可选：贴图（albedo / normal / ORM 前缀命名）
 └── thumb.png                   # 可选：车库列表缩略图，512×512 透明底
 ```
@@ -105,13 +107,13 @@ art/cars/<car_id>/
 理由（需在迁移时一次性用上，见 §6）：
 1. 目录本身即命名空间，文件名不含车名也不会冲突；
 2. 每辆车「模型 + 贴图 + 缩略图 + 规格」聚合在一处，删除/复制一辆车 = 删除/复制一个目录；
-3. `body.glb` / `body_race.glb` 两个固定文件名，便于 `prepare_car.py` 与导入脚本统一处理。
+3. `body.glb`、`body_race.glb`、`cockpit.glb` 使用固定文件名，便于导入脚本统一处理。
 
 > 如果你正在建的车**尚未迁移**，请按 §6.2 的「迁移完成前」占位规则操作，不要自创结构。
 
 ---
 
-## 4. 模型资产规范（三条都不能漏）
+## 4. 模型资产规范
 
 ### 4.1 场景节点名（运行时按名字 `find_child` 查找，见 `game/car_visual.gd:25-28`）
 
@@ -141,6 +143,18 @@ Body 或任意根节点
 - 前轮毂位置 X ≈ ±0.845（侧向），Z ≈ ±1.36（纵向）。
 
 新车尺寸偏离上述值 >20% 时，必须**在交付说明里注明**，因为车库取景与接地阴影仍是按当前车写死的（见 §5）。
+
+### 4.4 独立驾驶舱
+
+每辆车必须提供自己的 `cockpit.glb`，表现本车型的仪表台、方向盘、挡风玻璃、A 柱和机盖轮廓。`car.tres` 的 `cockpit_model` 指向该车型目录里的模型，`driver_eye` 填实车坐姿对应的车身局部坐标。
+
+- 驾驶舱模型以左座驾驶员眼点为原点，Y 朝上，−Z 朝前，按米制导出。模型挂在车内相机下。以 16:9、约 64° 的竖直视野取景，并在 4:3 窗口检查一遍。方向盘和仪表从画面左下方进入，中控位于右侧，方向盘只露出上半部，不建驾驶员双手。
+- 封闭车型要建车顶内衬和风挡上沿，让上边缘遮住一部分天空。敞篷车型保留本车的风挡上框和敞开的车顶。A 柱两侧各留出可看到外后视镜的侧窗，风挡下方只露出少量机盖，前方道路要保留足够视野。
+- `SteeringWheel` 的原点在转轴上，本地 +Z 朝驾驶员。`SpeedDisplay` 放在数字速度显示区，+Y 朝上，+Z 朝驾驶员。需要动态指针时可另提供 `TachNeedle` 与 `SpeedNeedle`，零刻度取模型初始姿态，满刻度绕本地 Z 轴转 −240°，车速表满刻度为 240 km/h。
+- 露出机盖的网格使用名为 `Cockpit Hood Paint` 的材质，游戏会应用当前选择的车漆。
+- `MirrorCenter`、`MirrorLeft`、`MirrorRight` 是三个必填的独立镜面网格，分别放在车内、左门、右门。原点在镜面中心，镜面位于本地 XY 平面，+Z 是朝向驾驶员的法线。镜面 UV 覆盖 0–1，U 从左到右，导出时不翻转。镜壳和支架另建，避免被实时画面替换材质。
+- 镜面的摆角决定反射方向。游戏用眼点、镜面中心和 +Z 法线求反射方向，再把当前赛道画面贴进镜面并水平翻转。调镜时让中镜看正后方，左镜看左后方，右镜看右后方，并略向下照到路面。保持三面镜在画面内，新增车型无需修改镜头脚本。
+- 在比赛中按 C 切到车内，检查高速过弯时的道路范围、方向盘和仪表动画，以及三面镜能否跟随本车转向、显示正确一侧的后车。切离车内视角后，镜面停止刷新。
 
 ---
 
@@ -196,6 +210,7 @@ art/cars/
 art/cars/<new_car_id>/
 ├── body.glb
 ├── body_race.glb
+├── cockpit.glb
 └── car.tres
 ```
 
@@ -203,6 +218,7 @@ art/cars/<new_car_id>/
 ```gdscript
 [ext_resource type="PackedScene" path="res://art/cars/<new_car_id>/body.glb" id="2"]
 [ext_resource type="PackedScene" path="res://art/cars/<new_car_id>/body_race.glb" id="3"]
+[ext_resource type="PackedScene" path="res://art/cars/<new_car_id>/cockpit.glb" id="4"]
 ```
 这与迁移后的写法完全一致，因此迁移不需要改动您的 `car.tres`。
 
@@ -221,19 +237,19 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 ## 7. 新增一辆车的标准流程（Checklist）
 
 1. **确定 id**，例如 `kestrel_gt`，记入本文件的 §8 车辆登记表（只加行，不改别人行）。
-2. **建模**，按 §4 的节点名、轴向、尺寸规范导出 `body.glb` 与 `body_race.glb`。
-3. **放文件**到 `art/cars/<id>/body.glb`、`body_race.glb`，等 Godot 重新导入生成 `.import`。
-4. **写 `car.tres`**（复制 `art/cars/luce_spider.tres` 改路径），至少填齐：
+2. **建模**，按 §4 的节点名、轴向、尺寸规范导出 `body.glb`、`body_race.glb` 和独立的 `cockpit.glb`。
+3. **放文件**到 `art/cars/<id>/`，等 Godot 重新导入生成 `.import`。
+4. **写 `car.tres`**（复制 `art/cars/luce_spider/car.tres` 改路径），至少填齐：
    - `id` —— **必填**，`CarSpec` 默认值是 `"luce_spider"`，漏填会让这辆车「冒充」另一辆；
    - `display_name`；
-   - `model` / `race_model` 两个 `ext_resource`；
+   - `model`、`race_model`、`cockpit_model` 三个 `ext_resource` 及本车的 `driver_eye`；
    - `paint_material_key` / `headlight_material_key` / `taillight_material_key` ——
      按本车材质名调整（`car_visual.gd` 是**子串匹配**，不匹配就不喷漆/不亮灯）；
    - 手感字段与 `handling_rating` / `drift_rating`。
 5. **登记**：在交付说明中请 Agent C 在 `game/car_catalog.gd:4` 的 `CARS` 数组追加一行
    `preload("res://art/cars/<id>/car.tres")`。**自己不要改这个文件**。
 6. **自测**：运行游戏 → 车库左右切换能看到本车 → 轮子转动、前轮转向、车身侧倾、灯光/刹车灯、
-   车漆能随 PAINTS 变色。任一失效则回到 §4.1 查节点名。
+   车漆能随 PAINTS 变色。在比赛中用 C 按 §4.4 检查车内构图、速度表、机盖车漆和三面实时后视镜。缺座舱资源或任何必填节点的车型不得登记。
 7. **不要**修改 `net/lan.gd` 的 `selected` 默认值，也不要改 `game/profile.gd` 的默认 `car_id`。
 
 ---
@@ -245,6 +261,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 | `luce_spider` | `art/cars/`（平铺，待迁移） | 已存在、在售 | — | 原始车辆，稳固不动 |
 | `<car_b_id>` | `art/cars/<car_b_id>/` | 建模中 | Agent B | 待填 |
 | `<car_c_id>` | `art/cars/<car_c_id>/` | 建模中 | Agent A | 待填 |
+| `toyota_reiz` | `art/cars/toyota_reiz/` | 已接入 | — | 2013 款丰田锐志 |
 
 ---
 

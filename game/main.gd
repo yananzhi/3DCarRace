@@ -65,7 +65,7 @@ func _show_page(where: String) -> void:
 	if not showroom:
 		showroom = CarShowroom.new()
 		add_child(showroom)
-		showroom.setup(CarCatalog.get_car(profile.car_id), profile.quality)
+		showroom.setup(CarCatalog.get_car(profile.car_id), profile.quality, profile.paint_for(profile.car_id))
 	if not menu:
 		menu = GameMenu.new()
 		menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -80,6 +80,7 @@ func _show_page(where: String) -> void:
 		"host": network.mode == RaceLan.Mode.HOST,
 		"bot_levels": network.bot_levels,
 		"default_bot_level": network.default_bot_level,
+		"room_track": TrackCatalog.get_track(network.track_id),
 		"can_start": network.can_start(),
 		"me": network.local_id(),
 		"quality": profile.quality,
@@ -94,24 +95,31 @@ func choose(event: String, value: Variant = null) -> void:
 	match event:
 		"match":
 			message = ""
-			network.quick_match(profile.car_id)
+			network.quick_match(profile.car_id, profile.paint_for(profile.car_id))
 		"host":
 			message = ""
-			network.open_room(profile.car_id)
+			network.open_room(profile.car_id, profile.paint_for(profile.car_id))
 		"practice":
 			message = ""
-			_launch({1: {"slot": 0, "name": "车手 01", "car": profile.car_id}}, null)
+			_show_page("practice_tracks")
+		"practice_start":
+			var course := TrackCatalog.find_track(str(value))
+			if course:
+				profile.practice_track_id = course.id
+				profile.save_local()
+				_launch({1: {"slot": 0, "name": "车手 01", "car": profile.car_id,
+					"paint": profile.paint_for(profile.car_id)}}, null, course)
 		"garage":
 			garage_from = page
 			preview_car = CarCatalog.get_car(profile.car_id)
-			showroom.show_car(preview_car)
+			showroom.show_car(preview_car, profile.paint_for(preview_car.id))
 			garage_lamps = true
 			garage_brake = false
 			_show_page("garage")
 		"cycle_car":
 			var i := CarCatalog.CARS.find(preview_car)
 			preview_car = CarCatalog.CARS[posmod(i + int(value), CarCatalog.CARS.size())]
-			showroom.show_car(preview_car)
+			showroom.show_car(preview_car, profile.paint_for(preview_car.id))
 			garage_lamps = true
 			garage_brake = false
 			_show_page("garage")
@@ -125,10 +133,18 @@ func choose(event: String, value: Variant = null) -> void:
 				showroom.car.apply_lights(garage_lamps, garage_brake)
 			if garage_brake:
 				showroom.rear_view()
+		"garage_paint":
+			if page == "garage" and CarCatalog.has_paint(str(value)):
+				var paint := str(value)
+				profile.set_paint(preview_car.id, paint)
+				showroom.change_paint(paint)
+				if preview_car.id == profile.car_id:
+					network.select_car(profile.car_id, paint)
+				menu.refresh_paint(paint)
 		"confirm_car":
 			profile.car_id = str(value)
 			profile.save_local()
-			network.select_car(profile.car_id)
+			network.select_car(profile.car_id, profile.paint_for(profile.car_id))
 			_back()
 		"back":
 			_back()
@@ -157,6 +173,8 @@ func choose(event: String, value: Variant = null) -> void:
 			network.toggle_ready()
 		"start":
 			network.start_race()
+		"room_track":
+			network.select_track(str(value))
 		"bots":
 			network.adjust_bots(int(value))
 		"difficulty":
@@ -172,9 +190,9 @@ func choose(event: String, value: Variant = null) -> void:
 func _back() -> void:
 	match page:
 		"garage":
-			showroom.show_car(CarCatalog.get_car(profile.car_id))
+			showroom.show_car(CarCatalog.get_car(profile.car_id), profile.paint_for(profile.car_id))
 			_show_page(garage_from)
-		"settings":
+		"settings", "practice_tracks":
 			_show_page("home")
 		"key_settings":
 			_show_page("settings")
@@ -201,10 +219,10 @@ func _clear_notice() -> void:
 	if not race and page == "home":
 		_show_page("home")
 
-func _launch_online(entries: Dictionary) -> void:
-	_launch(entries, network)
+func _launch_online(entries: Dictionary, track_id: String) -> void:
+	_launch(entries, network, TrackCatalog.find_track(track_id))
 
-func _launch(entries: Dictionary, lan: RaceLan) -> void:
+func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec) -> void:
 	page = "race"
 	_apply_quality()
 	if menu:
@@ -218,7 +236,7 @@ func _launch(entries: Dictionary, lan: RaceLan) -> void:
 	race = RoadRace.new()
 	add_child(race)
 	race.action.connect(choose)
-	race.setup(entries, lan, profile, canvas)
+	race.setup(entries, lan, profile, canvas, course)
 
 func _back_to_room() -> void:
 	_show_page("room")

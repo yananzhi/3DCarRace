@@ -3,6 +3,8 @@ extends Control
 
 signal action(event: String)
 
+const NITRO_SEGMENTS := 3
+
 var map: RaceMap
 var speed: Label
 var lap: Label
@@ -10,24 +12,31 @@ var place: Label
 var time: Label
 var best: Label
 var notice: Label
-var nitro: ProgressBar
+var nitro_segments: Array[ProgressBar] = []
 var nitro_title: Label
+var nitro_level: Label
 var counter: Label
 var overlay: Control
 var early_hint: Label
 var fps: Label
 var _practice := false
+var _lap_count := 3
 var _boost_hint := ""
 var _drift_hint := ""
 var _reset_hint := ""
+var _reported_pickups := 0
+var _refill_until := 0.0
+var _view_hint: Label
+var _view_hint_until := 0
 
-func setup(track: TwilightTrack, practice: bool, keys: RaceKeyBindings) -> void:
+func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBindings) -> void:
 	_practice = practice
+	_lap_count = course.race_laps
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var timing := RaceUI.card(self, Rect2(0.032, 0.052, 0.23, 0.0), Vector4.ZERO, 0.82, 3)
 	var header := RaceUI.box_horizontal()
 	timing.add_child(header)
-	lap = RaceUI.label("计时赛" if practice else "圈数  1 / 3", 18, RaceUI.AMBER)
+	lap = RaceUI.label("计时赛" if practice else "圈数  1 / %d" % _lap_count, 18, RaceUI.AMBER)
 	place = RaceUI.label("　", 22, RaceUI.TEXT, true)
 	header.add_child(lap)
 	RaceUI.space(header, 1, true, true)
@@ -38,7 +47,7 @@ func setup(track: TwilightTrack, practice: bool, keys: RaceKeyBindings) -> void:
 	timing.add_child(best)
 
 	var route := RaceUI.card(self, Rect2(0.80, 0.052, 0.17, 0.0), Vector4.ZERO, 0.74, 3)
-	route.add_child(RaceUI.label("暮光公路", 16, RaceUI.AMBER))
+	route.add_child(RaceUI.label(course.display_name, 16, RaceUI.AMBER))
 	map = RaceMap.new()
 	map.custom_minimum_size = Vector2(125, 115)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -56,17 +65,29 @@ func setup(track: TwilightTrack, practice: bool, keys: RaceKeyBindings) -> void:
 	var unit := RaceUI.label("km/h", 17, RaceUI.SUBTLE, true)
 	unit.size_flags_vertical = Control.SIZE_SHRINK_END
 	speed_row.add_child(unit)
+	var nitro_heading := RaceUI.box_horizontal(6)
+	dash.add_child(nitro_heading)
 	nitro_title = RaceUI.label("", 14, RaceUI.ICE)
-	dash.add_child(nitro_title)
-	nitro = ProgressBar.new()
-	nitro.max_value = 1.0
-	nitro.fill_mode = ProgressBar.FILL_BEGIN_TO_END
-	nitro.show_percentage = false
-	nitro.custom_minimum_size.y = 8
-	nitro.add_theme_stylebox_override("background", RaceUI.flat(Color("#483953"), Color.TRANSPARENT, 1))
-	nitro.add_theme_stylebox_override("fill", RaceUI.flat(RaceUI.ICE, Color.TRANSPARENT, 1))
-	nitro.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dash.add_child(nitro)
+	nitro_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nitro_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nitro_heading.add_child(nitro_title)
+	nitro_level = RaceUI.label("", 17, RaceUI.ICE, true)
+	nitro_heading.add_child(nitro_level)
+	var reserve := RaceUI.box_horizontal(4)
+	dash.add_child(reserve)
+	var empty := RaceUI.flat(Color("#483953"), Color.TRANSPARENT, 1)
+	var full := RaceUI.flat(RaceUI.ICE, Color.TRANSPARENT, 1)
+	for i in NITRO_SEGMENTS:
+		var segment := ProgressBar.new()
+		segment.max_value = RacerSim.NITRO_CAPACITY / NITRO_SEGMENTS
+		segment.show_percentage = false
+		segment.custom_minimum_size.y = 8
+		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		segment.add_theme_stylebox_override("background", empty)
+		segment.add_theme_stylebox_override("fill", full)
+		segment.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		reserve.add_child(segment)
+		nitro_segments.append(segment)
 
 	counter = RaceUI.label("", 140, RaceUI.AMBER, true)
 	counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -88,28 +109,49 @@ func setup(track: TwilightTrack, practice: bool, keys: RaceKeyBindings) -> void:
 	early_hint.add_theme_constant_override("outline_size", 6)
 	add_child(early_hint)
 	RaceUI.anchors(early_hint, Rect2(0.033, 0.91, 0.63, 0.05))
+	_view_hint = RaceUI.label("", 18, RaceUI.ICE)
+	_view_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_view_hint.add_theme_color_override("font_outline_color", RaceUI.INK)
+	_view_hint.add_theme_constant_override("outline_size", 7)
+	add_child(_view_hint)
+	RaceUI.anchors(_view_hint, Rect2(0.33, 0.085, 0.34, 0.055))
 	update_key_labels(keys)
+
+func flash_view(title: String) -> void:
+	_view_hint.text = title
+	_view_hint.show()
+	_view_hint_until = Time.get_ticks_msec() + 1550
 
 func update_key_labels(keys: RaceKeyBindings) -> void:
 	var boost_key := keys.main_label(RaceKeyBindings.Action.BOOST)
 	_boost_hint = "氮气  /  " + boost_key
 	_drift_hint = "漂移蓄能  ·  %s 收漂" % boost_key
 	_reset_hint = "逆行   ·   按 %s 回检查点" % keys.main_label(RaceKeyBindings.Action.RESET)
-	early_hint.text = "%s 加速    %s/%s 转向    %s 刹车    %s 手刹    %s 菜单" % [
+	early_hint.text = "%s 加速    %s/%s 转向    %s 刹车    %s 手刹    %s 视角    %s 菜单" % [
 		keys.main_label(RaceKeyBindings.Action.THROTTLE), keys.main_label(RaceKeyBindings.Action.LEFT),
 		keys.main_label(RaceKeyBindings.Action.RIGHT), keys.main_label(RaceKeyBindings.Action.BRAKE),
-		keys.main_label(RaceKeyBindings.Action.HANDBRAKE), keys.main_label(RaceKeyBindings.Action.PAUSE),
+		keys.main_label(RaceKeyBindings.Action.HANDBRAKE), keys.main_label(RaceKeyBindings.Action.CAMERA),
+		keys.main_label(RaceKeyBindings.Action.PAUSE),
 	]
 	nitro_title.text = _boost_hint
 
 func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int, position: int,
 		count: int, marks: Array, record: float, finish_remaining: float) -> void:
 	speed.text = "%03d" % roundi(car.velocity.length() * 3.6)
-	nitro.value = car.nitro
+	for i in nitro_segments.size():
+		var segment := nitro_segments[i]
+		segment.value = car.nitro - i * segment.max_value
+	nitro_level.text = "%d%%" % floori(car.nitro / RacerSim.NITRO_CAPACITY * 100.0)
 	nitro_title.text = "正在加速" if car.boost else _boost_hint
 	if car.drifting and car.drift_hold > 0.0:
 		nitro_title.text = _drift_hint if car.nitro > RacerSim.NITRO_MIN else "漂移蓄能"
-	lap.text = "计时赛  ·  第 %d 圈" % (car.laps + 1) if _practice else "第 %d / 3 圈" % mini(3, car.laps + 1)
+	if car.nitro_pickups_collected > _reported_pickups:
+		_reported_pickups = car.nitro_pickups_collected
+		_refill_until = elapsed + 1.4
+	if elapsed < _refill_until:
+		nitro_title.text = "氮气已充满"
+	lap.text = "计时赛  ·  第 %d 圈" % (car.laps + 1) if _practice else \
+		"第 %d / %d 圈" % [mini(_lap_count, car.laps + 1), _lap_count]
 	place.text = "" if _practice else "P%d / %d" % [position, count]
 	time.text = RaceUI.clock_label(maxf(0.0, elapsed - car.lap_started_at) + car.penalty) if car.started_lap else "00:00.00"
 	var record_time := car.best_lap
@@ -117,6 +159,7 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 		record_time = record
 	best.text = "最快圈  " + (RaceUI.clock_label(record_time) if record_time > 0.0 else "—")
 	early_hint.visible = elapsed < 15.0
+	_view_hint.visible = Time.get_ticks_msec() < _view_hint_until
 	fps.text = "%d FPS" % Engine.get_frames_per_second()
 	notice.text = ""
 	if phase == RoadRace.Stage.WAITING:

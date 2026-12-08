@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/luce_spider/spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://art/cars/luce_spider/body.glb" id="2"]
+[ext_resource type="PackedScene" path="res://art/cars/luce_spider/body_race.glb" id="3"]
+[ext_resource type="PackedScene" path="res://art/cars/luce_spider/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1")
+id = "luce_spider"
+model = ExtResource("2")
+race_model = ExtResource("3")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 83.333333
+acceleration = 12.65
+braking = 16.5
+grip = 12.3
+slide_grip = 2.85
+steer_lock = 0.50
+nitro_extra_speed = 2.777778
+driver_eye = Vector3(-0.345, 1.12, -0.29)
+handling_rating = 5

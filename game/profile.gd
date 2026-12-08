@@ -7,6 +7,8 @@ const STEERING_MAX := 1.0
 const STEERING_DEFAULT := 0.65
 
 var car_id := "luce_spider"
+var paints: Dictionary = {}
+var practice_track_id := TrackCatalog.DEFAULT_ID
 var volume := 0.72
 var steering_sensitivity := STEERING_DEFAULT
 var quality := 0
@@ -19,6 +21,14 @@ func load_local() -> void:
 	if config.load(PATH) != OK:
 		return
 	car_id = str(config.get_value("garage", "car", car_id))
+	paints.clear()
+	var saved_paints: Variant = config.get_value("garage", "paints", {})
+	if saved_paints is Dictionary:
+		for model in CarCatalog.CARS:
+			var paint_id := str(saved_paints.get(model.id, CarCatalog.FACTORY_PAINT))
+			if CarCatalog.has_paint(paint_id) and paint_id != CarCatalog.FACTORY_PAINT:
+				paints[model.id] = paint_id
+	practice_track_id = TrackCatalog.get_track(str(config.get_value("practice", "track", practice_track_id))).id
 	volume = clampf(float(config.get_value("settings", "volume", volume)), 0, 1)
 	steering_sensitivity = _clamp_steering(float(config.get_value("settings", "steering", STEERING_DEFAULT)))
 	quality = clampi(int(config.get_value("settings", "quality", quality)), 0, 1)
@@ -29,6 +39,8 @@ func load_local() -> void:
 func save_local() -> void:
 	var config := ConfigFile.new()
 	config.set_value("garage", "car", car_id)
+	config.set_value("garage", "paints", paints)
+	config.set_value("practice", "track", practice_track_id)
 	config.set_value("settings", "volume", volume)
 	config.set_value("settings", "steering", steering_sensitivity)
 	config.set_value("settings", "quality", quality)
@@ -44,10 +56,27 @@ func set_steering_sensitivity(value: float) -> void:
 	steering_sensitivity = _clamp_steering(value)
 	save_local()
 
-func best_lap(id: String) -> float:
-	return float(laps.get(id, 0.0))
+func paint_for(model: String) -> String:
+	return paints.get(model, CarCatalog.FACTORY_PAINT)
 
-func record_lap(id: String, time: float) -> void:
-	if time > 0.0 and (best_lap(id) == 0.0 or time < best_lap(id)):
-		laps[id] = time
+func set_paint(model: String, paint: String) -> void:
+	if not CarCatalog.has_car(model) or not CarCatalog.has_paint(paint):
+		return
+	if paint == CarCatalog.FACTORY_PAINT:
+		paints.erase(model)
+	else:
+		paints[model] = paint
+	save_local()
+
+func best_lap(track_id: String, car: String) -> float:
+	return float(laps.get(_lap_key(track_id, car), 0.0))
+
+func record_lap(track_id: String, car: String, time: float) -> void:
+	var best := best_lap(track_id, car)
+	if time > 0.0 and (best == 0.0 or time < best):
+		laps[_lap_key(track_id, car)] = time
 		save_local()
+
+static func _lap_key(track_id: String, car: String) -> String:
+	# Old profiles stored records for Twilight Ridge under the car id alone.
+	return car if track_id == TrackCatalog.DEFAULT_ID else "%s/%s" % [track_id, car]

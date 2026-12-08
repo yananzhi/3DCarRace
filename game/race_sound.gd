@@ -3,26 +3,43 @@ extends Node
 
 const SAMPLE_RATE := 22050
 const ASPHALT_SKID := preload("res://game/audio/asphalt_skid.wav")
+const NITRO_START := preload("res://game/audio/nitro_start.wav")
+const NITRO_JET := preload("res://game/audio/nitro_jet.wav")
+const NITRO_RELEASE := preload("res://game/audio/nitro_release.wav")
 const QUIET_DB := -68.0
+const UPSHIFT_SPEEDS: Array[float] = [0.19, 0.33, 0.49, 0.65, 0.81]
+const IDLE_REVS := 0.13
 var motor: AudioStreamPlayer
 var tires: AudioStreamPlayer
 var gravel: AudioStreamPlayer
 var cue: AudioStreamPlayer
 var contact: AudioStreamPlayer
+var nitro_jet: AudioStreamPlayer
+var nitro_cue: AudioStreamPlayer
+var engine_revs := IDLE_REVS
+var _gear := 0
+var _shift_dip := 0.0
 var _skid_level := 0.0
+var _nitro_active := false
+var _nitro_level := 0.0
 
 func setup() -> void:
 	motor = _voice(_synth(0, 1.0, true), -34.0)
-	var skid_loop := ASPHALT_SKID.duplicate() as AudioStreamWAV
-	skid_loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	skid_loop.loop_end = roundi(skid_loop.get_length() * skid_loop.mix_rate)
-	tires = _voice(skid_loop, QUIET_DB)
+	tires = _voice(_looped(ASPHALT_SKID), QUIET_DB)
 	gravel = _voice(_synth(1, 1.0, true), QUIET_DB)
 	cue = _voice(null, -12.0)
 	contact = _voice(_synth(4, 0.23, false), -16.0)
+	nitro_jet = _voice(_looped(NITRO_JET), QUIET_DB)
+	nitro_cue = _voice(null, -14.0)
 	motor.play()
 	tires.play()
 	gravel.play()
+
+static func _looped(sample: AudioStreamWAV) -> AudioStreamWAV:
+	var stream := sample.duplicate() as AudioStreamWAV
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_end = roundi(stream.get_length() * stream.mix_rate)
+	return stream
 
 func _voice(stream: AudioStream, volume: float) -> AudioStreamPlayer:
 	var sound := AudioStreamPlayer.new()
@@ -31,19 +48,38 @@ func _voice(stream: AudioStream, volume: float) -> AudioStreamPlayer:
 	add_child(sound)
 	return sound
 
+func _drive_engine(spec: CarSpec, speed: float, delta: float, driving: bool) -> void:
+	var speed_ratio := speed / spec.top_speed
+	var last_gear := _gear
+	while _gear < UPSHIFT_SPEEDS.size() and speed_ratio >= UPSHIFT_SPEEDS[_gear]:
+		_gear += 1
+	while _gear > 0 and speed_ratio < UPSHIFT_SPEEDS[_gear - 1] * 0.92:
+		_gear -= 1
+	if _gear != last_gear and driving:
+		_shift_dip = 1.0
+	else:
+		_shift_dip = move_toward(_shift_dip, 0.0, delta * 7.0)
+
+	# The last gear can cruise at the speed limit without reaching the limiter.
+	var revs := minf(speed_ratio * 0.81, 0.87)
+	if _gear < UPSHIFT_SPEEDS.size():
+		var gear_fraction := speed_ratio / UPSHIFT_SPEEDS[_gear]
+		revs = lerpf(IDLE_REVS, 0.94, gear_fraction) if _gear == 0 else 0.94 * gear_fraction
+	revs = maxf(revs, IDLE_REVS) if driving else IDLE_REVS
+	engine_revs = lerpf(engine_revs, revs, 1.0 - exp(-delta * 12.0))
+	motor.pitch_scale = lerpf(0.63, 1.71, engine_revs) * spec.engine_pitch
+	var level := -34.5 + 11.7 * smoothstep(0.0, 0.78, speed_ratio) - _shift_dip * 3.0 if driving else -39.0
+	motor.volume_db = lerpf(motor.volume_db, level, 1.0 - exp(-delta * 9.0))
+
 func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
 	var speed := car.velocity.length()
 	var kph := speed * 3.6
-	var band := fposmod(maxf(0.0, kph - 15.0), 43.0) / 43.0
-	var power := 0.72 + minf(kph / 380.0, 0.58) + band * minf(kph / 82.0, 1.0) * 0.64
-	if car.boost:
-		power += 0.15
-	motor.pitch_scale = lerpf(motor.pitch_scale, power * car.spec.engine_pitch, minf(1.0, delta * 15.0))
-	motor.volume_db = lerpf(motor.volume_db, -35.0 + minf(kph / 13.0, 14.0) if active else -39.0, minf(1.0, delta * 6.0))
-
+	var driving := active and not car.retired and car.finished_at == 0.0
+	_drive_engine(car.spec, absf(car.velocity.dot(RacerSim.forward(car.yaw))), delta, driving)
+	_drive_nitro(car.boost and driving, driving, speed, delta)
 	var squeal := 0.0
 	var gravel_db := QUIET_DB
-	if active and not car.retired and car.finished_at == 0.0:
+	if driving:
 		if car.dirt:
 			gravel_db = lerpf(QUIET_DB, -35.0, smoothstep(1.6, 8.0, speed))
 		elif speed > 8.0:
@@ -62,6 +98,31 @@ func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
 	tires.pitch_scale = lerpf(tires.pitch_scale, skid_pitch, 1.0 - exp(-delta * 15.0))
 	gravel.volume_db = lerpf(gravel.volume_db, gravel_db, 1.0 - exp(-delta * 15.0))
 	gravel.pitch_scale = clampf(0.7 + kph / 210.0, 0.7, 1.5)
+
+func _drive_nitro(boosting: bool, driving: bool, speed: float, delta: float) -> void:
+	var pitch := lerpf(0.97, 1.035, clampf(speed / 82.0, 0.0, 1.0))
+	if boosting != _nitro_active:
+		_nitro_active = boosting
+		if driving:
+			nitro_cue.stream = NITRO_START if boosting else NITRO_RELEASE
+			nitro_cue.volume_db = -14.0 if boosting else -18.0
+			nitro_cue.pitch_scale = pitch
+			nitro_cue.play()
+		if boosting and not nitro_jet.playing:
+			nitro_jet.volume_db = QUIET_DB
+			nitro_jet.pitch_scale = pitch
+			nitro_jet.play()
+	if not driving and nitro_cue.playing:
+		nitro_cue.stop()
+	if not nitro_jet.playing:
+		return
+	var fade_rate := 11.0 if boosting else 8.5
+	_nitro_level = move_toward(_nitro_level, 1.0 if boosting else 0.0, delta * fade_rate)
+	if _nitro_level <= 0.0 and not boosting:
+		nitro_jet.stop()
+		return
+	nitro_jet.volume_db = -14.5 + linear_to_db(maxf(_nitro_level, 0.001))
+	nitro_jet.pitch_scale = lerpf(nitro_jet.pitch_scale, pitch, 1.0 - exp(-delta * 8.0))
 
 func bump(strength: float) -> void:
 	if strength < 0.115 or (contact.playing and contact.get_playback_position() < 0.1):
@@ -87,9 +148,9 @@ static func _synth(style: int, seconds: float, loop: bool) -> AudioStreamWAV:
 		match style:
 			0:
 				var phase := TAU * time
-				var wobble := sin(phase * 7.0) * 0.16
-				sample = sin(phase * 61.0 + wobble) * 0.56 + sin(phase * 122.0) * 0.18 \
-					+ sin(phase * 183.0 + wobble) * 0.14 + sin(phase * 37.0) * 0.10
+				var wobble := sin(phase * 3.0) * 0.035
+				sample = sin(phase * 61.0 + wobble) * 0.58 + sin(phase * 122.0) * 0.18 \
+					+ sin(phase * 183.0) * 0.08 + sin(phase * 31.0) * 0.12
 			1:
 				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.38)
 				sample = noise * 0.76 + sin(TAU * time * 210.0) * 0.10 * (1.0 + noise)

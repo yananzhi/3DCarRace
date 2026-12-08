@@ -119,6 +119,6 @@ if __name__ == "__main__":
     project = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     asset = project / "Luce-Spider.glb"
     if "--race-only" not in sys.argv:
-        export_variant(asset, project / "art/cars/luce_spider.glb", (0.52, 0.25, 0.45, 0.45))
-    export_variant(asset, project / "art/cars/luce_spider_race.glb",
+        export_variant(asset, project / "art/cars/luce_spider/body.glb", (0.52, 0.25, 0.45, 0.45))
+    export_variant(asset, project / "art/cars/luce_spider/body_race.glb",
                    (0.17, 0.06, 0.12, 0.135), light_rig=True)

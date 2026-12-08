@@ -1,11 +1,18 @@
 class_name RoadCarVisual
 extends Node3D
 
+const NITRO_FLAME := preload("res://game/nitro_flame.gdshader")
+const FLAME_LENGTH := 2.30
+static var _flame_mesh: ArrayMesh
+
 var spec: CarSpec
 var model: Node3D
 var wheels: Array[Node3D] = []
 var wheel_rest: Array[Basis] = []
 var steering: Array[Node3D] = []
+var _steering_rest: Array[Basis] = []
+var _steering_axes: Array[Vector3] = []
+var _front_track := 0.0
 var tail: Array[StandardMaterial3D] = []
 var head: Array[StandardMaterial3D] = []
 var shell: Node3D
@@ -19,8 +26,11 @@ var _lamp_cache := -1
 var _shell_rest := Basis.IDENTITY
 var _shell_roll_axis := Vector3.FORWARD
 var _shell_pitch_axis := Vector3.RIGHT
+var _paint_materials: Array[StandardMaterial3D] = []
+var _paint_sources: Array[StandardMaterial3D] = []
 
-func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true) -> void:
+func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true,
+		paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	spec = car
 	_casts_shadow = casts_shadow
 	model = (car.model if close_view or car.race_model == null else car.race_model).instantiate()
@@ -36,10 +46,16 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		var wheel := model.find_child("Wheel_" + corner, true, false) as Node3D
 		if hub and corner.begins_with("F"):
 			steering.append(hub)
+			_steering_rest.append(hub.basis)
+			var into_parent := hub.get_parent_node_3d().global_basis.inverse()
+			_steering_axes.append((into_parent * global_basis.y).normalized())
 		if wheel:
 			wheels.append(wheel)
 			wheel_rest.append(wheel.basis)
-	_customize_materials(model, paint)
+	if steering.size() == 2:
+		_front_track = absf(to_local(steering[1].global_position).x - to_local(steering[0].global_position).x)
+	_customize_materials(model)
+	set_paint(paint, paint_id)
 	if with_beam:
 		beam = SpotLight3D.new()
 		beam.position = car.lamp_offset
@@ -50,20 +66,14 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		beam.spot_angle = 35.0
 		beam.spot_angle_attenuation = 1.1
 		add_child(beam)
+	if _flame_mesh == null:
+		_flame_mesh = _make_flame()
+	var glow := ShaderMaterial.new()
+	glow.shader = NITRO_FLAME
 	for side: float in [-1.0, 1.0]:
 		var jet := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.065
-		cone.bottom_radius = 0.0
-		cone.height = 0.75
-		cone.radial_segments = 7
-		cone.rings = 1
-		jet.mesh = cone
+		jet.mesh = _flame_mesh
 		jet.position = Vector3(side * spec.exhaust_offset.x, spec.exhaust_offset.y, spec.exhaust_offset.z)
-		jet.rotation.x = -PI / 2
-		var glow := StandardMaterial3D.new()
-		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		glow.albedo_color = Color("#85dcff")
 		jet.material_override = glow
 		jet.visible = false
 		jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -71,7 +81,31 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		jets.append(jet)
 	apply_lights(true, false)
 
-func _customize_materials(node: Node, paint: Color) -> void:
+static func _make_flame() -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const RINGS := [
+		Vector2(0.0, 0.062), Vector2(0.06, 0.092), Vector2(0.16, 0.132),
+		Vector2(0.32, 0.176), Vector2(0.47, 0.150), Vector2(0.65, 0.112),
+		Vector2(0.83, 0.075), Vector2(1.0, 0.005),
+	]
+	const SIDES := 14
+	for row in RINGS.size() - 1:
+		for side in SIDES:
+			for corner: Vector2i in [
+				Vector2i(side, row), Vector2i(side, row + 1), Vector2i(side + 1, row),
+				Vector2i(side + 1, row), Vector2i(side, row + 1), Vector2i(side + 1, row + 1),
+			]:
+				var fraction := float(corner.x) / SIDES
+				var ring: Vector2 = RINGS[corner.y]
+				var radial := Vector3(cos(fraction * TAU), sin(fraction * TAU), 0.0)
+				surface.set_normal(radial)
+				surface.set_uv(Vector2(fraction, ring.x))
+				surface.add_vertex(radial * ring.y + Vector3.BACK * (ring.x * FLAME_LENGTH))
+	surface.index()
+	return surface.commit()
+
+func _customize_materials(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mesh_node := node as MeshInstance3D
 		if not _casts_shadow:
@@ -83,12 +117,24 @@ func _customize_materials(node: Node, paint: Color) -> void:
 			var name_hint := base.resource_name.to_lower()
 			if not spec.paint_material_key.is_empty() and spec.paint_material_key.to_lower() in name_hint:
 				var colored := base.duplicate() as StandardMaterial3D
-				colored.albedo_color = paint
+				_paint_materials.append(colored)
+				_paint_sources.append(base)
 				mesh_node.set_surface_override_material(i, colored)
 			else:
 				_assign_lamp(mesh_node, i, base, name_hint)
 	for child in node.get_children():
-		_customize_materials(child, paint)
+		_customize_materials(child)
+
+func set_paint(color: Color, id: String) -> void:
+	var finish: Dictionary = CarCatalog.GARAGE_PAINTS.get(id, {})
+	for i in _paint_materials.size():
+		CarCatalog.apply_paint_finish(_paint_materials[i], _paint_sources[i], color, finish)
+
+func set_exterior_layers(layers: int) -> void:
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		mesh.layers = layers
+	for jet in jets:
+		jet.layers = layers
 
 func _assign_lamp(mesh_node: MeshInstance3D, index: int, base: StandardMaterial3D, name_hint: String) -> void:
 	var is_front := not spec.headlight_material_key.is_empty() and spec.headlight_material_key.to_lower() in name_hint
@@ -122,8 +168,13 @@ func animate_drive(delta: float, speed: float, turn: float, braking: bool, lamps
 	var spin := Basis(spec.wheel_spin_axis.normalized(), _roll)
 	for i in range(wheels.size()):
 		wheels[i].basis = wheel_rest[i] * spin
-	for hub in steering:
-		hub.rotation.y = -turn
+	# Each front tire points along its own turning circle.
+	var tangent := tan(turn)
+	var turn_offset := _front_track * tangent / (2.0 * spec.wheelbase)
+	for i in steering.size():
+		var radius_scale := 1.0 + turn_offset if i == 0 else 1.0 - turn_offset
+		var angle := atan2(tangent, radius_scale)
+		steering[i].basis = Basis(_steering_axes[i], -angle) * _steering_rest[i]
 	_lean = lerpf(_lean, clampf(turn * absf(speed) * 0.005, -0.08, 0.08), minf(delta * 8.0, 1.0))
 	_pitch = lerpf(_pitch, -0.03 if braking else (0.025 if boost else 0.0), minf(delta * 7.0, 1.0))
 	if shell:

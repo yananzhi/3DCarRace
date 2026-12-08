@@ -7,6 +7,7 @@ const INPUT_SIZE := 8
 const CONTACT_STEPS := 3
 const CONTACT_SKIN := 0.005
 const NITRO_MIN := 0.01
+const NITRO_CAPACITY := 3.0
 const DRIFT_MIN := 55.0 / 3.6
 const DRIFT_STEER_GRACE := 0.50
 const DRIFT_SWITCH_TIME := 0.16
@@ -53,6 +54,7 @@ class Car extends RefCounted:
 	var impact_strength := 0.0
 	var impact_count := 0
 	var tire_yaw_rate := 0.0
+	var nitro_pickups_collected := 0
 
 	func serialize() -> Array:
 		var flags := (1 if drifting else 0) | (2 if boost else 0) | (4 if brake else 0) \
@@ -61,7 +63,7 @@ class Car extends RefCounted:
 		return [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
 			progress, laps, next_gate, safe_s, safe_lane, lap_started_at, last_lap, best_lap,
 			finished_at, reset_seen, reset_until, penalty, slide_amount, impact_spin, impact_strength, impact_count,
-			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time]
+			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time, nitro_pickups_collected]
 
 	func apply_snapshot(data: Array) -> void:
 		position = data[0]
@@ -102,11 +104,12 @@ class Car extends RefCounted:
 		drift_hold = data[27]
 		drift_steer = data[28]
 		drift_reverse_time = data[29]
+		nitro_pickups_collected = data[30]
 
-var track: TwilightTrack
+var track: RaceTrack
 var target_laps := 3
 
-func _init(course: TwilightTrack = null, lap_count := 3) -> void:
+func _init(course: RaceTrack = null, lap_count := 3) -> void:
 	track = course
 	target_laps = lap_count
 
@@ -326,8 +329,8 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	if car.slide_amount > 0.18 and not car.dirt:
 		var slip := absf(car.velocity.normalized().dot(forward(car.yaw).cross(Vector3.UP)))
 		car.drifting = slip > 0.10 or (car.drift_hold > 0.0 and car.slide_amount >= 0.55)
-		if car.drift_hold > 0.0 and slip > 0.13:
-			car.nitro = minf(1.0, car.nitro + (0.14 + minf(slip, 0.6) * 0.23) * STEP)
+		if car.drifting and car.drift_hold > 0.0:
+			car.nitro = minf(NITRO_CAPACITY, car.nitro + (0.14 + minf(slip, 0.6) * 0.23) * STEP)
 	return true
 
 func _update_slide(car: Car, steer: float, can_drift: bool, drift_entry: bool) -> void:

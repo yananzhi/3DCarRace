@@ -4,12 +4,20 @@ extends Node3D
 signal action(name: String)
 
 enum Stage { WAITING, COUNTDOWN, RUNNING, RESULTS }
+enum View { FOLLOW, BUMPER, CABIN }
 const START_DELAY := 3.0
 const SNAPSHOT_TICKS := 2
 const REMOTE_HORIZON := 0.05
+const BUMPER_EYE_HEIGHT := 1.0
+const CABIN_PITCH := 4.2
+const CABIN_MIN_HORIZONTAL_FOV := 98.0
+const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
+const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
 
-var track: TwilightTrack
+var track: RaceTrack
+var track_spec: TrackSpec
 var sim: RacerSim
+var pickups: NitroPickups
 var roster: Dictionary
 var cars: Dictionary = {}
 var ai: Dictionary = {}
@@ -17,6 +25,7 @@ var visuals: Dictionary = {}
 var paints: Dictionary
 var _contact_proxies: Dictionary = {}
 var _commands: Dictionary = {}
+var _step_origins: Dictionary = {}
 var driving_input: Dictionary = {}
 var latest_sequence: Dictionary = {}
 var last_input: Dictionary = {}
@@ -42,6 +51,7 @@ var profile: DriverProfile
 var connection: RaceLan
 var hud: RaceHUD
 var camera: Camera3D
+var view := View.FOLLOW
 var effects: DriveEffects
 var audio: RaceSound
 var _prev_stage := Stage.WAITING
@@ -50,6 +60,9 @@ var _hud_delay := 0.0
 var _saved_best := 0.0
 var _camera_boom := Vector3.ZERO
 var _camera_facing := Vector3.FORWARD
+var _boost_camera_weight := 0.0
+var _cockpit: RaceCockpit
+var _local_shadow: MeshInstance3D
 var _frame_sample_seconds := 0.0
 var _frame_sample_count := 0
 var _steering_input := 0.0
@@ -59,7 +72,7 @@ var _server_impact_strength := 0.0
 var _camera_tremor := 0.0
 var _tremor_phase := 0.0
 
-func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer) -> void:
+func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec) -> void:
 	roster = entries
 	paints = CarCatalog.race_paints(roster)
 	connection = network
@@ -67,13 +80,21 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	is_practice = network == null
 	authority_game = is_practice or connection.mode == RaceLan.Mode.HOST
 	id = 1 if is_practice else connection.local_id()
-	track = TwilightTrack.new()
+	track_spec = course
+	track = track_spec.course.instantiate() as RaceTrack
 	add_child(track)
-	sim = RacerSim.new(track, 0 if is_practice else 3)
+	sim = RacerSim.new(track, 0 if is_practice else track_spec.race_laps)
 	var has_graphics := DisplayServer.get_name() != "headless"
 	if has_graphics:
-		DuskLighting.environment(self, false, profile.quality)
-		track.build_visuals()
+		track.build_visuals(profile.quality)
+	var human_count := 0
+	for peer: int in roster:
+		if peer > 0:
+			human_count += 1
+	pickups = NitroPickups.new()
+	add_child(pickups)
+	if is_practice or human_count != 2:
+		pickups.setup(track, track_spec.nitro_pickups, has_graphics)
 	for peer: int in entries:
 		var row: Dictionary = roster[peer]
 		var spec := CarCatalog.get_car(row["car"])
@@ -95,6 +116,14 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		camera.near = 0.16
 		camera.far = 1450.0
 		add_child(camera)
+		var cockpit := RaceCockpit.new()
+		cockpit.name = "DriverCockpit"
+		if cockpit.setup(cars[id].spec, paints[id], roster[id].get("paint", CarCatalog.FACTORY_PAINT)):
+			_cockpit = cockpit
+			_cockpit.set_active(false)
+			camera.add_child(_cockpit)
+		else:
+			cockpit.free()
 		_update_camera(cars[id], 1.0, true)
 		effects = DriveEffects.new()
 		add_child(effects)
@@ -105,7 +134,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud.setup(track, is_practice, profile.keys)
+	hud.setup(track, track_spec, is_practice, profile.keys)
 	hud.action.connect(_hud_action)
 	ready_to_render = true
 	if is_practice:
@@ -117,7 +146,11 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	var rig := RoadCarVisual.new()
 	rig.name = "Driver_" + str(peer).replace("-", "AI")
 	add_child(rig)
-	rig.configure(car.spec, paints[peer], peer == id and profile.quality > 0, peer == id, peer == id and profile.quality > 0)
+	var local_detail := peer == id and profile.quality > 0
+	rig.configure(car.spec, paints[peer], local_detail, peer == id, local_detail,
+		roster[peer].get("paint", CarCatalog.FACTORY_PAINT))
+	if peer == id:
+		rig.set_exterior_layers(LOCAL_BODY_LAYER)
 	rig.position = car.position
 	rig.rotation.y = car.yaw
 	visuals[peer] = rig
@@ -131,6 +164,8 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	shadow.position.y = 0.017
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rig.add_child(shadow)
+	if peer == id:
+		_local_shadow = shadow
 
 func begin_countdown() -> void:
 	if stage == Stage.WAITING:
@@ -175,6 +210,7 @@ func _physics_process(_delta: float) -> void:
 
 func _step_authority() -> void:
 	for peer: int in cars:
+		_step_origins[peer] = cars[peer].position
 		var cmd: Array
 		if ai.has(peer):
 			cmd = ai[peer].command(track, cars[peer], cars, elapsed)
@@ -186,11 +222,12 @@ func _step_authority() -> void:
 			cmd = RacerSim.neutral(cars[peer].lamps, cars[peer].reset_seen)
 		_commands[peer] = cmd
 	sim.step_field(cars, _commands, elapsed)
+	pickups.collect(cars, _step_origins, elapsed)
 	if is_practice:
 		var me: RacerSim.Car = cars[id]
 		if me.best_lap > 0.0 and me.best_lap != _saved_best:
 			_saved_best = me.best_lap
-			profile.record_lap(me.spec.id, me.best_lap)
+			profile.record_lap(track_spec.id, me.spec.id, me.best_lap)
 	else:
 		_advance_finish()
 
@@ -255,7 +292,8 @@ func _push_state() -> void:
 		states[peer] = cars[peer].serialize()
 	connection.broadcast_snapshot({
 		"tick": tick, "phase": stage, "countdown": starts_in, "time": elapsed,
-		"deadline": finish_deadline, "cars": states, "ack": latest_sequence
+		"deadline": finish_deadline, "cars": states, "ack": latest_sequence,
+		"pickups": pickups.respawns
 	})
 
 func accept_snapshot(state: Dictionary) -> void:
@@ -266,6 +304,7 @@ func accept_snapshot(state: Dictionary) -> void:
 	starts_in = state["countdown"]
 	server_time = state["time"]
 	finish_deadline = state["deadline"]
+	pickups.apply_snapshot(state["pickups"])
 	var ack: int = state["ack"].get(id, 0)
 	while not input_history.is_empty() and int(input_history.front()[0]) <= ack:
 		input_history.pop_front()
@@ -333,6 +372,7 @@ func show_results(order: Array) -> void:
 func _process(delta: float) -> void:
 	if not ready_to_render:
 		return
+	pickups.update_visuals(delta, elapsed if authority_game else server_time)
 	var me: RacerSim.Car = cars[id]
 	prediction_offset = prediction_offset.lerp(Vector3.ZERO, 1.0 - exp(-delta * 11.5))
 	for peer: int in visuals:
@@ -360,10 +400,10 @@ func _process(delta: float) -> void:
 		rig.animate_drive(delta, car.wheel_speed, car.turn, car.brake, car.lamps, car.boost)
 	if camera:
 		_update_impact_feedback(me, delta)
+		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
 		_update_camera(me, delta)
 		_adjust_render_scale(delta)
 		effects.update_drive(delta, me)
-		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
 		var seconds := ceili(starts_in)
 		if stage == Stage.COUNTDOWN and seconds != _prev_seconds:
 			audio.countdown(false)
@@ -381,7 +421,7 @@ func _process(delta: float) -> void:
 			marks.append([cars[peer].position, paints[peer], peer == id])
 	var remaining := maxf(0.0, finish_deadline - elapsed)
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
-		marks, profile.best_lap(me.spec.id) if is_practice else 0.0, remaining)
+		marks, profile.best_lap(track_spec.id, me.spec.id) if is_practice else 0.0, remaining)
 
 func _update_impact_feedback(car: RacerSim.Car, delta: float) -> void:
 	_camera_tremor = move_toward(_camera_tremor, 0.0, delta * 3.6)
@@ -414,24 +454,66 @@ func _adjust_render_scale(delta: float) -> void:
 func _update_camera(car: RacerSim.Car, delta: float, snap := false) -> void:
 	var velocity := car.velocity
 	var speed := velocity.length()
-	var facing := RacerSim.forward(car.yaw)
+	var boost_target := 1.0 if car.boost else 0.0
+	var boost_response := 7.0 if car.boost else 5.0
+	_boost_camera_weight = boost_target if snap else lerpf(
+		_boost_camera_weight, boost_target, 1.0 - exp(-delta * boost_response))
+	var camera_lerp := 1.0 if snap else (1.0 - exp(-delta * 10.0))
+	var rig: RoadCarVisual = visuals[id]
+	if view != View.FOLLOW:
+		_drive_view(rig, car, speed, delta, camera_lerp)
+		return
+	var pivot := rig.position
+	var facing := RacerSim.forward(rig.rotation.y)
 	if speed > 4.0 and velocity.dot(facing) > 2.0:
 		facing = facing.lerp(velocity.normalized(), 0.54 if car.drifting else 0.24).normalized()
-	var pivot := car.position
-	if visuals.has(id):
-		pivot = visuals[id].position
-	var fov := 64.0 + minf(speed * 0.19, 10.0) + (4.5 if car.boost else 0.0)
-	var camera_lerp := 1.0 if snap else (1.0 - exp(-delta * 10.0))
+	var fov := 64.0 + minf(speed * 0.19, 10.0) + 7.0 * _boost_camera_weight
 	camera.fov = lerpf(camera.fov, fov, camera_lerp)
 	var heading := facing if snap else _camera_facing.slerp(facing, camera_lerp)
 	_camera_facing = heading.normalized()
-	var distance := 6.5 + minf(speed * 0.033, 1.75)
+	var distance := 6.5 + minf(speed * 0.033, 1.75) + 2.65 * _boost_camera_weight
 	var boom := -_camera_facing * distance + Vector3.UP * (2.8 + speed * 0.009)
 	_camera_boom = boom if snap else _camera_boom.lerp(boom, camera_lerp)
 	var shake := (_camera_facing.cross(Vector3.UP) * sin(_tremor_phase) * 0.15
 		+ Vector3.UP * cos(_tremor_phase * 0.73) * 0.095) * _camera_tremor
 	camera.position = pivot + _camera_boom + shake
-	camera.look_at(pivot + _camera_facing * (3.8 + minf(speed * 0.075, 4.0)) + Vector3.UP * 1.05)
+	var look_ahead := _camera_facing * (3.8 + minf(speed * 0.075, 4.0))
+	camera.look_at(pivot + look_ahead + Vector3.UP * 1.05)
+
+func _drive_view(rig: RoadCarVisual, car: RacerSim.Car, speed: float, delta: float, camera_lerp: float) -> void:
+	var from_cabin := view == View.CABIN
+	var eye := car.spec.driver_eye if from_cabin else Vector3(0, BUMPER_EYE_HEIGHT, -car.spec.collision_half_size.y + 0.08)
+	var facing := RacerSim.forward(rig.rotation.y)
+	camera.position = rig.position + rig.basis * eye
+	var drop := tan(deg_to_rad(CABIN_PITCH)) * 26.0 if from_cabin else 0.7
+	camera.look_at(camera.position + facing * 26.0 + Vector3.DOWN * drop)
+	var fov := 67.0 + minf(speed * 0.045, 2.8) + 3.5 * _boost_camera_weight
+	if from_cabin:
+		var size := camera.get_viewport().get_visible_rect().size
+		var aspect := maxf(size.aspect(), 1.0)
+		var fit_mirrors := rad_to_deg(2.0 * atan(tan(deg_to_rad(CABIN_MIN_HORIZONTAL_FOV * 0.5)) / aspect))
+		fov = maxf(64.0, fit_mirrors) + 1.5 * _boost_camera_weight
+	camera.fov = lerpf(camera.fov, fov, camera_lerp)
+	if from_cabin:
+		_cockpit.update_instruments(speed * 3.6, car.turn, delta, audio.engine_revs)
+		_cockpit.update_mirrors(camera.global_position, delta)
+
+func _cycle_view() -> void:
+	view = ((view + 1) % View.size()) as View
+	if view == View.CABIN and camera and not _cockpit:
+		view = View.FOLLOW
+	hud.flash_view(VIEW_NAMES[view])
+	if camera:
+		var follow := view == View.FOLLOW
+		if follow:
+			camera.cull_mask |= LOCAL_BODY_LAYER
+		else:
+			camera.cull_mask &= ~LOCAL_BODY_LAYER
+		_local_shadow.visible = follow
+		if _cockpit:
+			_cockpit.set_active(view == View.CABIN)
+		camera.near = 0.16 if follow else 0.08
+		_update_camera(cars[id], 1.0, true)
 
 func key(event: InputEventKey) -> bool:
 	if not event.pressed or event.echo or not ready_to_render or hud.overlay is RaceKeyEditor:
@@ -447,6 +529,9 @@ func key(event: InputEventKey) -> bool:
 		return true
 	if paused_menu:
 		return false
+	if keys.matches(RaceKeyBindings.Action.CAMERA, code) and stage != Stage.RESULTS:
+		_cycle_view()
+		return true
 	if keys.matches(RaceKeyBindings.Action.LIGHTS, code):
 		lamps = not lamps
 		if stage != Stage.RUNNING:

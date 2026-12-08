@@ -37,7 +37,7 @@ func _init(level: int = Level.STANDARD, slot: int = 0) -> void:
 	_lane = _preferred_lane
 
 
-func command(track: TwilightTrack, car: RacerSim.Car, cars: Dictionary, elapsed: float) -> Array:
+func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: float) -> Array:
 	if car.retired or car.finished_at > 0.0:
 		return RacerSim.neutral(true, _reset_token)
 
@@ -98,7 +98,7 @@ func command(track: TwilightTrack, car: RacerSim.Car, cars: Dictionary, elapsed:
 	return [steer, gas, foot_brake, false, nitro, true, _reset_token, tap_brake]
 
 
-func _can_drift(track: TwilightTrack, car: RacerSim.Car, speed: float, steer: float) -> bool:
+func _can_drift(track: RaceTrack, car: RacerSim.Car, speed: float, steer: float) -> bool:
 	if car.dirt or car.slide_amount > 0.0 or speed < 25.0 or absf(steer) < 0.10 \
 		or absf(car.lateral - _lane) > 1.4 or car.impact_strength > 0.08:
 		return false
@@ -116,7 +116,7 @@ func _can_drift(track: TwilightTrack, car: RacerSim.Car, speed: float, steer: fl
 		and absf(entry_turn) < 0.95 and absf(exit_turn) < 1.0
 
 
-func _plan_speed(track: TwilightTrack, distance: float, spec: CarSpec) -> void:
+func _plan_speed(track: RaceTrack, distance: float, spec: CarSpec) -> void:
 	var top := minf(TOP_SPEED[difficulty], spec.top_speed)
 	var fast := difficulty >= Level.EXPERT
 	_corner_speed = top
@@ -134,7 +134,7 @@ func _plan_speed(track: TwilightTrack, distance: float, spec: CarSpec) -> void:
 			_open_straight = false
 
 
-func _choose_lane(track: TwilightTrack, car: RacerSim.Car, cars: Dictionary, speed: float) -> void:
+func _choose_lane(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, speed: float) -> void:
 	var before := track.forward_at(car.track_s + 3.0)
 	var after := track.forward_at(car.track_s + 24.0)
 	var fast := difficulty >= Level.EXPERT
@@ -164,7 +164,7 @@ func _choose_lane(track: TwilightTrack, car: RacerSim.Car, cars: Dictionary, spe
 	_lane_goal = best_lane
 
 
-func _traffic_speed(track: TwilightTrack, car: RacerSim.Car, cars: Dictionary) -> float:
+func _traffic_speed(track: RaceTrack, car: RacerSim.Car, cars: Dictionary) -> float:
 	var target_speed := _corner_speed
 	var look := 120.0 if difficulty >= Level.EXPERT else 60.0
 	for other: RacerSim.Car in cars.values():
@@ -181,5 +181,5 @@ func _traffic_speed(track: TwilightTrack, car: RacerSim.Car, cars: Dictionary) -
 	return target_speed
 
 
-func _gap(track: TwilightTrack, car: RacerSim.Car, other: RacerSim.Car) -> float:
+func _gap(track: RaceTrack, car: RacerSim.Car, other: RacerSim.Car) -> float:
 	return wrapf(other.track_s - car.track_s, -track.length * 0.5, track.length * 0.5)

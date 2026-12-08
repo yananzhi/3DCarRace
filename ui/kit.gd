@@ -15,7 +15,8 @@ static func body_font() -> Font:
 	if _body == null:
 		if ResourceLoader.exists("res://art/fonts/InterfaceSC.ttf"):
 			_body = load("res://art/fonts/InterfaceSC.ttf") as Font
-			_body.fallbacks = [preload("res://ui/controls_font.ttf"), preload("res://ui/ai_labels_font.woff2")]
+			_body.fallbacks = [preload("res://ui/controls_font.ttf"), preload("res://ui/ai_labels_font.woff2"),
+				preload("res://art/fonts/TrackLabelsSC.woff2"), preload("res://art/fonts/DrivingLabelsSC.woff2")]
 		else:
 			var os_font := SystemFont.new()
 			os_font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial Unicode MS"])

@@ -3,7 +3,7 @@ extends Node
 
 signal lobby_changed
 signal notice(message: String)
-signal race_opened(entries: Dictionary)
+signal race_opened(entries: Dictionary, track_id: String)
 signal countdown_started
 signal player_left(id: int)
 signal input_received(id: int, sequence: int, command: Array)
@@ -14,16 +14,18 @@ signal back_to_room
 enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
 const RACE_PORT := 28647
 const DISCOVERY_PORT := 28648
-const VERSION := 9
+const VERSION := 12
 const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
-const DISCOVER := "DUSKRIDGE/9:"
-const OFFER := "DUSKRIDGE_ROOM/9:"
+const DISCOVER := "DUSKRIDGE/%d:" % VERSION
+const OFFER := "DUSKRIDGE_ROOM/%d:" % VERSION
 
 var mode := Mode.IDLE
 var roster: Dictionary = {}
 var locked := false
 var selected := "luce_spider"
+var selected_paint := CarCatalog.FACTORY_PAINT
+var track_id := TrackCatalog.DEFAULT_ID
 var bot_levels := PackedInt32Array()
 var default_bot_level: int = RaceAI.Level.STANDARD
 var bots: int:
@@ -56,9 +58,10 @@ func _ready() -> void:
 func local_id() -> int:
 	return multiplayer.get_unique_id() if mode == Mode.CLIENT else 1
 
-func open_room(car_id: String) -> void:
+func open_room(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	close_room(false)
 	selected = car_id
+	selected_paint = paint_id if CarCatalog.has_paint(paint_id) else CarCatalog.FACTORY_PAINT
 	_finder = PacketPeerUDP.new()
 	if _finder.bind(DISCOVERY_PORT, "0.0.0.0") != OK:
 		close_room(false)
@@ -76,12 +79,13 @@ func open_room(car_id: String) -> void:
 		return
 	multiplayer.multiplayer_peer = _game_peer
 	mode = Mode.HOST
-	roster = {1: _driver(0, car_id, true)}
+	roster = {1: _driver(0, car_id, true, selected_paint)}
 	lobby_changed.emit()
 
-func quick_match(car_id: String) -> void:
+func quick_match(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	close_room(false)
 	selected = car_id
+	selected_paint = paint_id if CarCatalog.has_paint(paint_id) else CarCatalog.FACTORY_PAINT
 	_finder = PacketPeerUDP.new()
 	if _finder.bind(0, "0.0.0.0") != OK:
 		close_room(false)
@@ -108,6 +112,7 @@ func close_room(update_ui := true) -> void:
 	_close_peer()
 	roster.clear()
 	bot_levels.clear()
+	track_id = TrackCatalog.DEFAULT_ID
 	default_bot_level = RaceAI.Level.STANDARD
 	_candidate_list.clear()
 	_queried.clear()
@@ -266,7 +271,7 @@ func _prefer(a: String, b: String) -> bool:
 func _connected() -> void:
 	if mode == Mode.CONNECTING:
 		_attempt_session = true
-		_hello.rpc_id(1, VERSION, selected)
+		_hello.rpc_id(1, VERSION, selected, selected_paint)
 
 func _failed_connection() -> void:
 	if mode != Mode.CONNECTING:
@@ -295,15 +300,16 @@ func _peer_disconnected(id: int) -> void:
 			player_left.emit(id)
 		_publish_lobby()
 
-func _driver(slot: int, car: String, is_ready: bool) -> Dictionary:
-	return {"slot": slot, "name": "车手 %02d" % (slot + 1), "car": car, "ready": is_ready}
+func _driver(slot: int, car: String, is_ready: bool, paint: String) -> Dictionary:
+	return {"slot": slot, "name": "车手 %02d" % (slot + 1), "car": car, "ready": is_ready, "paint": paint}
 
 @rpc("any_peer", "call_remote", "reliable")
-func _hello(version: int, car_id: String) -> void:
+func _hello(version: int, car_id: String, paint_id: String) -> void:
 	if mode != Mode.HOST:
 		return
 	var id := multiplayer.get_remote_sender_id()
-	if version != VERSION or locked or roster.size() >= MAX_PLAYERS or not CarCatalog.has_car(car_id):
+	if version != VERSION or locked or roster.size() >= MAX_PLAYERS \
+			or not CarCatalog.has_car(car_id) or not CarCatalog.has_paint(paint_id):
 		_game_peer.disconnect_peer(id)
 		return
 	if roster.has(id):
@@ -311,18 +317,28 @@ func _hello(version: int, car_id: String) -> void:
 	var open_slots := range(MAX_PLAYERS)
 	for row: Dictionary in roster.values():
 		open_slots.erase(row["slot"])
-	roster[id] = _driver(open_slots[0], car_id, false)
+	roster[id] = _driver(open_slots[0], car_id, false, paint_id)
 	bot_levels.resize(mini(bots, MAX_PLAYERS - roster.size()))
 	_publish_lobby()
 
-func select_car(car_id: String) -> void:
-	if locked or not CarCatalog.has_car(car_id):
+func select_car(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
+	if locked or not CarCatalog.has_car(car_id) or not CarCatalog.has_paint(paint_id):
 		return
 	selected = car_id
+	selected_paint = paint_id
 	if mode == Mode.HOST:
-		_set_driver_car(1, car_id)
+		_set_driver_car(1, car_id, paint_id)
 	elif mode == Mode.CLIENT:
-		_choose.rpc_id(1, car_id)
+		_choose.rpc_id(1, car_id, paint_id)
+
+func select_track(course_id: String) -> void:
+	if mode != Mode.HOST or locked or course_id == track_id or not TrackCatalog.find_track(course_id):
+		return
+	track_id = course_id
+	for id: int in roster:
+		if id != 1:
+			roster[id]["ready"] = false
+	_publish_lobby()
 
 func toggle_ready() -> void:
 	if locked:
@@ -333,20 +349,24 @@ func toggle_ready() -> void:
 		_ready_up.rpc_id(1)
 
 @rpc("any_peer", "call_remote", "reliable")
-func _choose(car_id: String) -> void:
+func _choose(car_id: String, paint_id: String) -> void:
 	if mode == Mode.HOST:
-		_set_driver_car(multiplayer.get_remote_sender_id(), car_id)
+		_set_driver_car(multiplayer.get_remote_sender_id(), car_id, paint_id)
 
 @rpc("any_peer", "call_remote", "reliable")
 func _ready_up() -> void:
 	if mode == Mode.HOST:
 		_toggle_driver(multiplayer.get_remote_sender_id())
 
-func _set_driver_car(id: int, car_id: String) -> void:
-	if locked or not roster.has(id) or not CarCatalog.has_car(car_id) or roster[id]["car"] == car_id:
+func _set_driver_car(id: int, car_id: String, paint_id: String) -> void:
+	if locked or not roster.has(id) or not CarCatalog.has_car(car_id) or not CarCatalog.has_paint(paint_id):
 		return
-	roster[id]["car"] = car_id
-	roster[id]["ready"] = false
+	var row: Dictionary = roster[id]
+	if row["car"] == car_id and row["paint"] == paint_id:
+		return
+	row["car"] = car_id
+	row["paint"] = paint_id
+	row["ready"] = false
 	_publish_lobby()
 
 func _toggle_driver(id: int) -> void:
@@ -355,11 +375,14 @@ func _toggle_driver(id: int) -> void:
 		_publish_lobby()
 
 func _publish_lobby() -> void:
-	_receive_lobby.rpc(roster, bot_levels, default_bot_level)
+	_receive_lobby.rpc(roster, bot_levels, default_bot_level, track_id)
 	lobby_changed.emit()
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int) -> void:
+func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int, course_id: String) -> void:
+	if not TrackCatalog.find_track(course_id):
+		_incompatible_track.call_deferred()
+		return
 	if mode == Mode.CONNECTING and _attempt_session and entries.has(multiplayer.get_unique_id()):
 		mode = Mode.CLIENT
 		_close_finder()
@@ -367,6 +390,7 @@ func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level
 		_queried.clear()
 	if mode == Mode.CLIENT:
 		roster = entries
+		track_id = course_id
 		bot_levels = levels
 		bot_levels.resize(mini(bots, maxi(0, MAX_PLAYERS - roster.size())))
 		for i in bots:
@@ -419,13 +443,24 @@ func start_race() -> void:
 	for index in range(bots):
 		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
 			"car": CarCatalog.CARS[(index + 1) % CarCatalog.CARS.size()].id, "ready": true, "difficulty": bot_levels[index]}
-	_begin.rpc(entries)
-	race_opened.emit(entries)
+	_begin.rpc(entries, track_id)
+	race_opened.emit(entries, track_id)
 
 @rpc("authority", "call_remote", "reliable")
-func _begin(entries: Dictionary) -> void:
+func _begin(entries: Dictionary, course_id: String) -> void:
+	if mode != Mode.CLIENT:
+		return
+	if not TrackCatalog.find_track(course_id):
+		_incompatible_track.call_deferred()
+		return
+	track_id = course_id
 	locked = true
-	race_opened.emit(entries)
+	race_opened.emit(entries, track_id)
+
+func _incompatible_track() -> void:
+	if mode == Mode.CONNECTING or mode == Mode.CLIENT:
+		close_room(false)
+		notice.emit("当前版本没有房主选择的赛道，请和房主使用同一版本。")
 
 func loaded_track() -> void:
 	if mode == Mode.HOST and locked:

@@ -1,14 +1,15 @@
 class_name RaceKeyBindings
 extends RefCounted
 
-enum Action { THROTTLE, REVERSE, LEFT, RIGHT, BRAKE, HANDBRAKE, BOOST, LIGHTS, RESET, PAUSE }
+enum Action { THROTTLE, REVERSE, LEFT, RIGHT, BRAKE, HANDBRAKE, BOOST, LIGHTS, RESET, PAUSE, CAMERA }
 
-const NAMES := ["throttle", "reverse", "left", "right", "brake", "handbrake", "boost", "lights", "reset", "pause"]
-const LABELS := ["加速", "减速 / 倒车", "左转", "右转", "刹车", "手刹漂移", "氮气", "车灯", "回检查点", "比赛菜单"]
+const NAMES := ["throttle", "reverse", "left", "right", "brake", "handbrake", "boost", "lights", "reset", "pause", "camera"]
+const LABELS := ["加速", "减速 / 倒车", "左转", "右转", "刹车", "手刹漂移", "氮气", "车灯", "回检查点", "比赛菜单", "切换视角"]
 const DEFAULTS: Array[Vector2i] = [
 	Vector2i(KEY_W, KEY_UP), Vector2i(KEY_S, KEY_DOWN), Vector2i(KEY_A, KEY_LEFT),
 	Vector2i(KEY_D, KEY_RIGHT), Vector2i(KEY_K, 0), Vector2i(KEY_SHIFT, 0),
 	Vector2i(KEY_SPACE, 0), Vector2i(KEY_L, 0), Vector2i(KEY_R, 0), Vector2i(KEY_ESCAPE, 0),
+	Vector2i(KEY_C, 0),
 ]
 
 var _keys: Array[Vector2i] = DEFAULTS.duplicate()
@@ -18,7 +19,14 @@ func load_config(config: ConfigFile) -> void:
 	var loaded: Array[Vector2i] = []
 	var seen := {}
 	for action in NAMES.size():
-		var value: Variant = config.get_value("keys", NAMES[action], DEFAULTS[action])
+		var fallback := DEFAULTS[action]
+		if action == Action.CAMERA and seen.has(KEY_C):
+			# Old profiles may already use C for a custom binding.
+			for code: int in [KEY_V] + range(KEY_A, KEY_Z + 1):
+				if not seen.has(code):
+					fallback.x = code
+					break
+		var value: Variant = config.get_value("keys", NAMES[action], fallback)
 		if not value is Vector2i or value == Vector2i.ZERO:
 			return
 		for code: int in [value.x, value.y]:

@@ -6,16 +6,22 @@ signal action(name: String, value: Variant)
 var options: Dictionary
 var _first_button: Button
 var toast: Label
+var _paint_name: Label
+var _paint_buttons: Dictionary = {}
 
 func show_page(page: String, data: Dictionary) -> void:
 	options = data
 	_first_button = null
+	_paint_name = null
+	_paint_buttons.clear()
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
 	match page:
 		"garage":
 			_garage()
+		"practice_tracks":
+			_practice_tracks()
 		"room":
 			_room(false)
 		"find":
@@ -72,24 +78,92 @@ func _home() -> void:
 	var foot := RaceUI.box_horizontal()
 	footer.add_child(foot)
 	foot.add_child(RaceUI.label("当前座驾", 14, RaceUI.SUBTLE))
-	foot.add_child(RaceUI.label((options["car"] as CarSpec).display_name, 21, RaceUI.AMBER, true))
+	var car: CarSpec = options["car"]
+	foot.add_child(RaceUI.label(car.display_name if car.display_name_local.is_empty() else car.display_name_local,
+		21, RaceUI.AMBER, car.display_name_local.is_empty()))
 	RaceUI.space(foot, 0, true, true)
 	foot.add_child(RaceUI.label("2–6 人   /   同一局域网", 14, RaceUI.SUBTLE))
+
+func _practice_tracks() -> void:
+	RaceUI.shade(self, 2)
+	var content := RaceUI.card(self, Rect2(0.065, 0.086, 0.87, 0.83), Vector4.ZERO, 0.96, 24)
+	var header := RaceUI.box_horizontal(20)
+	content.add_child(header)
+	_small_button(header, "←   返回", "back", null, false, 44)
+	header.add_child(RaceUI.label("选择计时赛道", 30))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.follow_focus = true
+	content.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
+	scroll.add_child(grid)
+	var driver: DriverProfile = options["profile"]
+	for course in TrackCatalog.TRACKS:
+		grid.add_child(_practice_course(course, driver))
+
+func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", RaceUI.flat(Color("#221e29"), Color("#584956")))
+	var content := RaceUI.box_vertical(8)
+	panel.add_child(content)
+	var visual := Control.new()
+	visual.custom_minimum_size.y = 200
+	visual.clip_contents = true
+	visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(visual)
+	var cover := TextureRect.new()
+	cover.texture = course.preview
+	cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	visual.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var map_overlay := RaceUI.card(visual, Rect2(1, 0, 0, 0), Vector4(-132, 10, -10, 0), 0.88, 4)
+	var route := RaceMap.new()
+	route.custom_minimum_size = Vector2(100, 68)
+	route.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var track := course.course.instantiate() as RaceTrack
+	var distance := track.length * 0.001
+	route.set_route(track)
+	track.free()
+	map_overlay.add_child(route)
+	var title := RaceUI.box_horizontal(10)
+	content.add_child(title)
+	title.add_child(RaceUI.label(course.display_name, 26))
+	RaceUI.space(title, 1, true, true)
+	title.add_child(RaceUI.label("%.2f km" % distance, 21, RaceUI.AMBER, true))
+	var description := RaceUI.label(course.description, 16, RaceUI.SUBTLE)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(description)
+	var record := driver.best_lap(course.id, driver.car_id)
+	content.add_child(RaceUI.label("本车最快圈  " + (RaceUI.clock_label(record) if record > 0.0 else "—"), 15, RaceUI.MUTED))
+	_small_button(content, "进入计时赛", "practice_start", course.id, course.id == driver.practice_track_id)
+	return panel
 
 func _garage() -> void:
 	RaceUI.shade(self, 1)
 	var nav := _stack(Rect2(0.055, 0.075, 0.24, 0.14), Vector4.ZERO)
 	_small_button(nav, "←   返回", "back", null, false, 44).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var pane := RaceUI.card(self, Rect2(0.655, 0.127, 0.305, 0.730), Vector4.ZERO, 0.89, 15)
+	var pane := RaceUI.card(self, Rect2(0.655, 0.092, 0.305, 0.81), Vector4.ZERO, 0.89, 15)
+	pane.add_theme_constant_override("separation", 6)
 	var car: CarSpec = options["preview_car"]
 	pane.add_child(RaceUI.label("车库", 24, RaceUI.AMBER))
 	pane.add_child(RaceUI.label(car.display_name.to_upper(), 46, RaceUI.TEXT, true))
+	if not car.display_name_local.is_empty():
+		pane.add_child(RaceUI.label(car.display_name_local, 17, RaceUI.SUBTLE))
 	RaceUI.line(pane)
 	_gauge_number(pane, "无氮气极速", str(RacerSim.top_speed_kph(car)), "km/h")
 	_gauge_number(pane, "零到百公里", "%.2f" % RacerSim.bench_acceleration(car), "秒")
 	RaceUI.line(pane)
 	_rating(pane, "过弯", car.handling_rating)
 	_rating(pane, "漂移", car.drift_rating)
+	_paint_picker(pane, car)
 	var row := RaceUI.box_horizontal(6)
 	pane.add_child(row)
 	_small_button(row, "‹", "cycle_car", -1, false, 43).disabled = CarCatalog.CARS.size() < 2
@@ -105,6 +179,47 @@ func _garage() -> void:
 	_small_button(pane, "驾驶这辆车", "confirm_car", car.id, true, 49)
 	var footer := _stack(Rect2(0.055, 0.9, 0.52, 0), Vector4.ZERO)
 	footer.add_child(RaceUI.label("拖动鼠标旋转  ·  滚轮缩放", 16, RaceUI.SUBTLE))
+
+func _paint_picker(pane: VBoxContainer, car: CarSpec) -> void:
+	var heading := RaceUI.box_horizontal(10)
+	pane.add_child(heading)
+	heading.add_child(RaceUI.label("车漆", 16, RaceUI.SUBTLE))
+	RaceUI.space(heading, 1, true, true)
+	_paint_name = RaceUI.label("", 15, RaceUI.AMBER)
+	heading.add_child(_paint_name)
+	var row := RaceUI.box_horizontal(5)
+	pane.add_child(row)
+	for paint_id: String in CarCatalog.GARAGE_PAINTS:
+		var color := CarCatalog.paint_color(car, paint_id)
+		var label: String = CarCatalog.GARAGE_PAINTS[paint_id]["name"]
+		var swatch := Button.new()
+		swatch.toggle_mode = true
+		swatch.custom_minimum_size = Vector2(25, 27)
+		swatch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		swatch.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		swatch.tooltip_text = label
+		swatch.accessibility_name = label
+		swatch.add_theme_stylebox_override("normal", _swatch_style(color, Color("#756c7b")))
+		swatch.add_theme_stylebox_override("hover", _swatch_style(color.lightened(0.09), RaceUI.TEXT, 2))
+		swatch.add_theme_stylebox_override("pressed", _swatch_style(color, RaceUI.AMBER, 3))
+		swatch.add_theme_stylebox_override("hover_pressed", _swatch_style(color, RaceUI.AMBER, 3))
+		swatch.add_theme_stylebox_override("focus", _swatch_style(Color.TRANSPARENT, RaceUI.TEXT, 2))
+		swatch.pressed.connect(func() -> void: action.emit("garage_paint", paint_id))
+		row.add_child(swatch)
+		_paint_buttons[paint_id] = swatch
+	refresh_paint((options["profile"] as DriverProfile).paint_for(car.id))
+
+func _swatch_style(color: Color, edge: Color, width := 1) -> StyleBoxFlat:
+	var style := RaceUI.flat(color, edge)
+	style.set_border_width_all(width)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 0.0)
+	return style
+
+func refresh_paint(selected: String) -> void:
+	_paint_name.text = CarCatalog.GARAGE_PAINTS[selected]["name"]
+	for id: String in _paint_buttons:
+		(_paint_buttons[id] as Button).set_pressed_no_signal(id == selected)
 
 func _gauge_number(parent: VBoxContainer, title: String, number: String, unit: String) -> void:
 	var row := RaceUI.box_horizontal(7)
@@ -138,13 +253,23 @@ func _room(finding: bool) -> void:
 		return
 	var roster: Dictionary = options["roster"]
 	var bot_levels: PackedInt32Array = options["bot_levels"]
+	var course: TrackSpec = options["room_track"]
 	var host := bool(options["host"])
 	var seats := roster.size() + bot_levels.size()
 	var status := RaceUI.box_horizontal()
 	pane.add_child(status)
 	status.add_child(RaceUI.label("%d / %d 名车手" % [seats, RaceLan.MAX_PLAYERS], 17, RaceUI.AMBER))
 	RaceUI.space(status, 0, true, true)
-	status.add_child(RaceUI.label("暮光公路   ·   3 圈", 17, RaceUI.SUBTLE))
+	if host:
+		var selector := _option_picker(true)
+		selector.accessibility_name = "选择赛道"
+		for track in TrackCatalog.TRACKS:
+			selector.add_item("%s   ·   %d 圈" % [track.display_name, track.race_laps])
+		selector.select(TrackCatalog.TRACKS.find(course))
+		selector.item_selected.connect(func(index: int) -> void: action.emit("room_track", TrackCatalog.TRACKS[index].id))
+		status.add_child(selector)
+	else:
+		status.add_child(RaceUI.label("%s   ·   %d 圈" % [course.display_name, course.race_laps], 17, RaceUI.SUBTLE))
 	var paints := CarCatalog.race_paints(roster)
 	var drivers := roster.keys()
 	drivers.sort_custom(func(a: int, b: int) -> bool: return roster[a]["slot"] < roster[b]["slot"])
@@ -155,7 +280,7 @@ func _room(finding: bool) -> void:
 	for i in bot_levels.size():
 		var detail: Control
 		if host:
-			var pace := _difficulty_picker(bot_levels[i], true)
+			var pace := _difficulty_picker(bot_levels[i], true, false)
 			pace.item_selected.connect(func(level: int) -> void: action.emit("bot_difficulty", Vector2i(i, level)))
 			detail = pace
 		else:
@@ -176,7 +301,7 @@ func _room(finding: bool) -> void:
 			if level != shared_level:
 				shared_level = -1
 				break
-		var all_bots := _difficulty_picker(shared_level)
+		var all_bots := _difficulty_picker(shared_level, false, course.id == TrackCatalog.DEFAULT_ID)
 		all_bots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		all_bots.allow_reselect = true
 		all_bots.item_selected.connect(func(level: int) -> void: action.emit("difficulty", level))
@@ -199,7 +324,7 @@ func _room(finding: bool) -> void:
 static func difficulty_name(index: int) -> String:
 	return RaceAI.LEVEL_NAMES[RaceAI.clamp_level(index)]
 
-func _difficulty_picker(selection: int, compact := false) -> OptionButton:
+func _option_picker(compact: bool) -> OptionButton:
 	var pace := OptionButton.new()
 	pace.custom_minimum_size = Vector2(165, 30 if compact else 38)
 	pace.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -216,9 +341,13 @@ func _difficulty_picker(selection: int, compact := false) -> OptionButton:
 	var popup := pace.get_popup()
 	popup.add_theme_font_override("font", RaceUI.body_font())
 	popup.add_theme_font_size_override("font_size", 18)
+	return pace
+
+func _difficulty_picker(selection: int, compact: bool, show_target: bool) -> OptionButton:
+	var pace := _option_picker(compact)
 	for i in RaceAI.LEVEL_NAMES.size():
 		var caption := difficulty_name(i)
-		if not compact and RaceAI.TARGET_LAP[i] > 0.0:
+		if show_target and RaceAI.TARGET_LAP[i] > 0.0:
 			caption += "  ·  约 %s 秒" % str(RaceAI.TARGET_LAP[i]).trim_suffix(".0")
 		pace.add_item(caption)
 	pace.select(selection)

@@ -1,0 +1,42 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/toyota_reiz/spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://art/cars/toyota_reiz/body.glb" id="2"]
+[ext_resource type="PackedScene" path="res://art/cars/toyota_reiz/body_race.glb" id="3"]
+[ext_resource type="PackedScene" path="res://art/cars/toyota_reiz/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1")
+id = "toyota_reiz"
+display_name = "Toyota Reiz"
+display_name_local = "丰田锐志"
+model = ExtResource("2")
+race_model = ExtResource("3")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 82.78
+acceleration = 12.5
+braking = 16.1
+grip = 12.2
+slide_grip = 2.95
+steer_lock = 0.51
+wheelbase = 2.85
+wheel_radius = 0.334
+collision_half_size = Vector2(0.898, 2.388)
+mass_kg = 1660.0
+engine_pitch = 0.93
+nitro_seconds = 3.7
+nitro_force = 8.6
+nitro_extra_speed = 0.75
+default_paint = Color(0.56, 0.55, 0.535, 1)
+exhaust_offset = Vector3(0.669, 0.278, 2.408)
+showroom_framing = Vector2(-1.68, 1.24)
+showroom_shadow_size = Vector2(4.45, 6.85)
+showroom_camera_scale = 1.025
+paint_material_key = "Reiz Bodycoat"
+headlight_material_key = "Reiz Headlamp Accent"
+taillight_material_key = "Reiz Stop Light"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.70, -2.22)
+driver_eye = Vector3(-0.36, 1.30, -0.24)
+handling_rating = 5
+drift_rating = 4

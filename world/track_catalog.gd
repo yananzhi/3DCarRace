@@ -1,0 +1,18 @@
+class_name TrackCatalog
+extends RefCounted
+
+const DEFAULT_ID := "twilight_ridge"
+const TRACKS: Array[TrackSpec] = [
+	preload("res://world/tracks/twilight_ridge/track.tres"),
+	preload("res://world/tracks/harbor_city/track.tres"),
+]
+
+static func find_track(id: String) -> TrackSpec:
+	for track in TRACKS:
+		if track.id == id:
+			return track
+	return null
+
+static func get_track(id: String) -> TrackSpec:
+	var track := find_track(id)
+	return track if track else TRACKS[0]

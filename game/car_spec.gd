@@ -3,8 +3,11 @@ extends Resource
 
 @export var id := "luce_spider"
 @export var display_name := "Luce Spider"
+@export var display_name_local := ""
+
 @export var model: PackedScene
 @export var race_model: PackedScene
+@export var cockpit_model: PackedScene
 @export var top_speed := 69.44
 @export var acceleration := 11.7
 @export var braking := 15.5
@@ -29,5 +32,6 @@ extends Resource
 @export var taillight_material_key := "ruby light guide"
 @export var wheel_spin_axis := Vector3.BACK
 @export var lamp_offset := Vector3(0, 0.62, -1.93)
+@export var driver_eye := Vector3(-0.29, 1.06, -0.29)
 @export_range(0, 5) var handling_rating := 4
 @export_range(0, 5) var drift_rating := 4

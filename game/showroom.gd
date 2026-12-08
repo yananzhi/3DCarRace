@@ -16,7 +16,7 @@ var _idle := 0.0
 var _spec: CarSpec
 var _contact_plane: PlaneMesh
 
-func setup(spec: CarSpec, quality: int) -> void:
+func setup(spec: CarSpec, quality: int, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	DuskLighting.environment(self, true, quality)
@@ -26,10 +26,10 @@ func setup(spec: CarSpec, quality: int) -> void:
 	camera.near = 0.12
 	camera.current = true
 	add_child(camera)
-	show_car(spec)
+	show_car(spec, paint_id)
 	_place_camera(1.0)
 
-func show_car(spec: CarSpec) -> void:
+func show_car(spec: CarSpec, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	if not camera:
 		return
 	if car:
@@ -37,9 +37,13 @@ func show_car(spec: CarSpec) -> void:
 		car.queue_free()
 	car = RoadCarVisual.new()
 	add_child(car)
-	car.configure(spec, spec.default_paint)
+	car.configure(spec, CarCatalog.paint_color(spec, paint_id), true, false, true, paint_id)
 	_spec = spec
 	_contact_plane.size = spec.showroom_shadow_size
+
+func change_paint(paint_id: String) -> void:
+	if car:
+		car.set_paint(CarCatalog.paint_color(_spec, paint_id), paint_id)
 
 func set_garage(is_garage: bool) -> void:
 	if garage == is_garage:
@@ -84,7 +88,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_target_zoom = minf(10.5, _target_zoom + 0.65)
 	elif event is InputEventMouseMotion and _dragging and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		_target_yaw -= event.relative.x * 0.007
+		# Keep the near side of the car moving with the drag.
+		_target_yaw += event.relative.x * 0.007
 		_target_elevation = clampf(_target_elevation + event.relative.y * 0.006, 0.08, 0.94)
 
 func _build_studio() -> void:

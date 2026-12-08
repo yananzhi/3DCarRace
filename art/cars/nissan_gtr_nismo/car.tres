@@ -1,8 +1,9 @@
-[gd_resource type="Resource" script_class="CarSpec" load_steps=4 format=3]
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://art/cars/nissan_gtr_nismo/spec.gd" id="3_spec"]
 [ext_resource type="PackedScene" path="res://art/cars/nissan_gtr_nismo/body.glb" id="1_close"]
 [ext_resource type="PackedScene" path="res://art/cars/nissan_gtr_nismo/body_race.glb" id="2_race"]
+[ext_resource type="PackedScene" path="res://art/cars/nissan_gtr_nismo/cockpit.glb" id="4_cockpit"]
 
 [resource]
 script = ExtResource("3_spec")
@@ -10,6 +11,7 @@ id = "nissan_gtr_nismo"
 display_name = "Nissan GT-R Nismo"
 model = ExtResource("1_close")
 race_model = ExtResource("2_race")
+cockpit_model = ExtResource("4_cockpit")
 top_speed = 83.333333
 acceleration = 12.65
 braking = 16.3
@@ -27,6 +29,7 @@ headlight_material_key = "Koito White DRL"
 taillight_material_key = "R35 Stop Halo"
 wheel_spin_axis = Vector3(1, 0, 0)
 lamp_offset = Vector3(0, 0.65, -2.19)
+driver_eye = Vector3(-0.355, 1.23, -0.27)
 exhaust_offset = Vector3(0.625, 0.315, 2.25)
 showroom_framing = Vector2(-1.68, 1.22)
 showroom_shadow_size = Vector2(4.55, 6.85)
