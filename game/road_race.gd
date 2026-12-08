@@ -7,7 +7,9 @@ enum Stage { WAITING, COUNTDOWN, RUNNING, RESULTS }
 enum View { FOLLOW, BUMPER, CABIN }
 const START_DELAY := 3.0
 const SNAPSHOT_TICKS := 2
-const REMOTE_HORIZON := 0.05
+const REMOTE_CONTACT_HORIZON := 0.05
+const REMOTE_VISUAL_HORIZON := 0.12
+const VISUAL_SNAP_DISTANCE := 12.0
 const BUMPER_EYE_HEIGHT := 1.0
 const CABIN_PITCH := 4.2
 const CABIN_MIN_HORIZONTAL_FOV := 98.0
@@ -32,6 +34,7 @@ var last_input: Dictionary = {}
 var input_history: Array = []
 var prediction_offset := Vector3.ZERO
 var server_time := 0.0
+var _remote_visual_ahead := 0.0
 var last_snapshot_tick := -1
 var local_sequence := 0
 var tick := 0
@@ -260,7 +263,11 @@ func _predict() -> void:
 
 func _simulate_local(command: Array, at_time: float) -> void:
 	var car: RacerSim.Car = cars[id]
-	var ahead := clampf(at_time - server_time - RacerSim.STEP, 0.0, REMOTE_HORIZON)
+	var ahead := maxf(at_time - server_time - RacerSim.STEP, 0.0)
+	if ahead > REMOTE_CONTACT_HORIZON:
+		# Leave contacts with an out-of-date opponent to the host.
+		sim.step(car, command, at_time)
+		return
 	var nearby: Array[RacerSim.Car] = []
 	for peer: int in _contact_proxies:
 		var remote: RacerSim.Car = cars[peer]
@@ -271,7 +278,7 @@ func _simulate_local(command: Array, at_time: float) -> void:
 			continue
 		var proxy: RacerSim.Car = _contact_proxies[peer]
 		proxy.position = forecast
-		proxy.velocity = remote.velocity if ahead < REMOTE_HORIZON else Vector3.ZERO
+		proxy.velocity = remote.velocity
 		proxy.yaw = remote.yaw + (remote.impact_spin - remote.tire_yaw_rate) * ahead
 		proxy.track_s = remote.track_s
 		proxy.impact_spin = remote.impact_spin
@@ -303,6 +310,7 @@ func accept_snapshot(state: Dictionary) -> void:
 	stage = state["phase"]
 	starts_in = state["countdown"]
 	server_time = state["time"]
+	_remote_visual_ahead = 0.0
 	finish_deadline = state["deadline"]
 	pickups.apply_snapshot(state["pickups"])
 	var ack: int = state["ack"].get(id, 0)
@@ -325,6 +333,9 @@ func accept_snapshot(state: Dictionary) -> void:
 		for frame: Array in input_history:
 			elapsed += RacerSim.STEP
 			_simulate_local(frame[1], elapsed)
+		# Match the client's replay time while leaving room for the next draw frames.
+		var max_lead := REMOTE_VISUAL_HORIZON - SNAPSHOT_TICKS * RacerSim.STEP
+		_remote_visual_ahead = minf(elapsed - server_time, max_lead)
 		prediction_offset -= me.position - before_replay
 		if _server_impact_strength > 0.10:
 			prediction_offset = prediction_offset.limit_length(0.16)
@@ -369,35 +380,47 @@ func show_results(order: Array) -> void:
 	result_remaining = 14.0
 	hud.show_results(order, id, authority_game)
 
-func _process(delta: float) -> void:
-	if not ready_to_render:
-		return
-	pickups.update_visuals(delta, elapsed if authority_game else server_time)
-	var me: RacerSim.Car = cars[id]
+func _update_vehicle_visuals(delta: float) -> void:
 	prediction_offset = prediction_offset.lerp(Vector3.ZERO, 1.0 - exp(-delta * 11.5))
+	var moving := stage == Stage.RUNNING and not (is_practice and paused_menu)
+	var frame_time := delta if moving else 0.0
+	var physics_phase := Engine.get_physics_interpolation_fraction() * RacerSim.STEP if moving else 0.0
+	var remote_frame_time := minf(frame_time, maxf(0.0, REMOTE_VISUAL_HORIZON - _remote_visual_ahead))
+	_remote_visual_ahead += remote_frame_time
 	for peer: int in visuals:
 		var car: RacerSim.Car = cars[peer]
 		var rig: RoadCarVisual = visuals[peer]
 		if car.retired:
 			rig.visible = false
 			continue
-		var goal := car.position
-		var heading := car.yaw
+		var ahead := physics_phase
+		var travel_time := frame_time
+		if not authority_game and peer != id:
+			ahead = _remote_visual_ahead if moving else 0.0
+			travel_time = remote_frame_time
+		var yaw_rate := car.impact_spin - car.tire_yaw_rate
+		var goal := car.position + car.velocity * ahead
+		var heading := car.yaw + yaw_rate * ahead
 		if peer == id:
 			goal += prediction_offset
-		elif not authority_game:
-			var ahead := clampf(elapsed - server_time, 0.0, REMOTE_HORIZON)
-			goal += car.velocity * ahead
-			heading += (car.impact_spin - car.tire_yaw_rate) * ahead
 		var follow_rate := 28.0 if peer == id else 22.0
 		if car.impact_strength > 0.1:
 			follow_rate = 50.0
 		var weight := 1.0 - exp(-delta * follow_rate)
-		if goal.distance_squared_to(rig.position) > 30.0:
+		# Advance the displayed pose each frame and ease in only the correction.
+		var projected_position := rig.position + car.velocity * travel_time
+		if goal.distance_squared_to(projected_position) > VISUAL_SNAP_DISTANCE * VISUAL_SNAP_DISTANCE:
 			weight = 1.0
-		rig.position = rig.position.lerp(goal, weight)
-		rig.rotation.y = lerp_angle(rig.rotation.y, heading, weight)
+		rig.position = projected_position.lerp(goal, weight)
+		rig.rotation.y = lerp_angle(rig.rotation.y + yaw_rate * travel_time, heading, weight)
 		rig.animate_drive(delta, car)
+
+func _process(delta: float) -> void:
+	if not ready_to_render:
+		return
+	pickups.update_visuals(delta, elapsed if authority_game else server_time)
+	var me: RacerSim.Car = cars[id]
+	_update_vehicle_visuals(delta)
 	if camera:
 		_update_impact_feedback(me, delta)
 		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
