@@ -1,4 +1,5 @@
 .godot/
 builds/
+DEPS/
 .DS_Store
 *.blend1

@@ -41,6 +41,42 @@
 
 0.3.16 的试玩包位于项目同级的「暮光公路 0.3.16」文件夹，包含 **Dusk Ridge 0.3.16.app**（macOS）和 **DuskRidge-Windows.exe**（Windows x64）。
 
+## 构建（Build）
+
+工具链版本锁死：**Godot 4.6.3 stable**（编辑器 + 同版本导出模板），与 `export_presets.cfg` 的三个预设配套：
+
+| 预设 | 产物 | 说明 |
+| --- | --- | --- |
+| `Windows` | `builds/DuskRidge-Windows.exe` | Windows x64，内嵌 PCK |
+| `Linux` | `builds/DuskRidge-Linux.x86_64` | Linux x86_64 |
+| `macOS` | `builds/Dusk Ridge 0.3.16.app` | 需在 Mac 上导出并签名，本仓库暂不提供自动脚本 |
+
+依赖来源（全部可自动下载，无需手动装）：
+- 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip`
+- 导出模板：同一地址下的 `Godot_v4.6.3-stable_export_templates.tpz`
+- 本地落点：仓库的 `DEPS/` 目录（已 gitignore，不入库）：
+  `DEPS/godot-4.6.3/` 放编辑器，导出模板放各系统的 Godot 用户目录
+
+编译方法（缺依赖会自动下载，失败会直接报错退出）：
+
+```powershell
+# Windows（PowerShell）
+powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1
+```
+
+```bash
+# Linux
+bash tools/build_linux.sh
+```
+
+需要走代理时设环境变量 `GODOT_PROXY`（或沿用 `HTTPS_PROXY` / `HTTP_PROXY`）：
+`$env:GODOT_PROXY="http://127.0.0.1:18889"` / `GODOT_PROXY=http://127.0.0.1:18889`。
+
+注意：编译全程不调用 Blender。`tools/prepare_car.py` 与 `art/cars/*/authoring/build_reiz.py`
+都是建模用的离线脚本（在 Blender 内手动跑），导出时已被 `exclude_filter` 排除；
+`authoring/*.blend` 有 `.gdignore`，根目录两份 Luce-Spider 原作是 `importer="skip"`，
+都不会触发 Blender。
+
 公路磨胎音效剪辑自 audible-edge（Tom Haigh）的轮胎实录。[原始录音](https://freesound.org/people/audible-edge/sounds/71739/) · [CC0 许可](https://creativecommons.org/publicdomain/zero/1.0/)
 
 氮气音效使用 Iwan Gabovitch 的赛车加速音效，持续喷射混入 NickPeeters 的燃气喷头实录。[音效来源与许可](game/audio/CREDITS.txt)
