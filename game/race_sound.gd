@@ -17,13 +17,19 @@ var contact: AudioStreamPlayer
 var nitro_jet: AudioStreamPlayer
 var nitro_cue: AudioStreamPlayer
 var engine_revs := IDLE_REVS
+var _music: AudioStreamPlayer
 var _gear := 0
 var _shift_dip := 0.0
 var _skid_level := 0.0
 var _nitro_active := false
 var _nitro_level := 0.0
 
-func setup() -> void:
+func setup(music: AudioStreamOggVorbis) -> void:
+	if music:
+		var loop := music.duplicate() as AudioStreamOggVorbis
+		loop.loop = true
+		loop.loop_offset = 0.0
+		_music = _voice(loop, -18.0)
 	motor = _voice(_synth(0, 1.0, true), -34.0)
 	tires = _voice(_looped(ASPHALT_SKID), QUIET_DB)
 	gravel = _voice(_synth(1, 1.0, true), QUIET_DB)
@@ -47,6 +53,16 @@ func _voice(stream: AudioStream, volume: float) -> AudioStreamPlayer:
 	sound.volume_db = volume
 	add_child(sound)
 	return sound
+
+func update_music(racing: bool, enabled: bool) -> void:
+	if not _music:
+		return
+	if not racing:
+		_music.stop()
+	elif _music.has_stream_playback():
+		_music.stream_paused = not enabled
+	elif enabled:
+		_music.play()
 
 func _drive_engine(spec: CarSpec, speed: float, delta: float, driving: bool) -> void:
 	var speed_ratio := speed / spec.top_speed

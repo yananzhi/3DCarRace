@@ -10,6 +10,7 @@ var car_id := "luce_spider"
 var paints: Dictionary = {}
 var practice_track_id := TrackCatalog.DEFAULT_ID
 var volume := 0.72
+var music_enabled := true
 var steering_sensitivity := STEERING_DEFAULT
 var quality := 0
 var fullscreen := false
@@ -30,6 +31,7 @@ func load_local() -> void:
 				paints[model.id] = paint_id
 	practice_track_id = TrackCatalog.get_track(str(config.get_value("practice", "track", practice_track_id))).id
 	volume = clampf(float(config.get_value("settings", "volume", volume)), 0, 1)
+	music_enabled = bool(config.get_value("settings", "music_enabled", true))
 	steering_sensitivity = _clamp_steering(float(config.get_value("settings", "steering", STEERING_DEFAULT)))
 	quality = clampi(int(config.get_value("settings", "quality", quality)), 0, 1)
 	fullscreen = bool(config.get_value("settings", "fullscreen", fullscreen))
@@ -42,6 +44,7 @@ func save_local() -> void:
 	config.set_value("garage", "paints", paints)
 	config.set_value("practice", "track", practice_track_id)
 	config.set_value("settings", "volume", volume)
+	config.set_value("settings", "music_enabled", music_enabled)
 	config.set_value("settings", "steering", steering_sensitivity)
 	config.set_value("settings", "quality", quality)
 	config.set_value("settings", "fullscreen", fullscreen)

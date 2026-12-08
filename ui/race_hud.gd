@@ -17,6 +17,7 @@ var nitro_title: Label
 var nitro_level: Label
 var counter: Label
 var overlay: Control
+var settings_open := false
 var early_hint: Label
 var fps: Label
 var _practice := false
@@ -188,8 +189,26 @@ func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
 	content.add_child(RaceUI.steering_slider(steering, on_steering))
 	_overlay_button(content, "继续比赛", "continue", true)
+	_overlay_button(content, "设置", "settings")
 	_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
+
+func show_settings(music_enabled: bool, on_music: Callable) -> void:
+	clear_overlay()
+	_overlay_base("设置")
+	settings_open = true
+	var content: VBoxContainer = overlay.get_child(1)
+	var music := CheckButton.new()
+	music.text = "背景音乐"
+	music.button_pressed = music_enabled
+	music.custom_minimum_size.y = 42
+	music.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	music.add_theme_font_override("font", RaceUI.body_font())
+	music.add_theme_font_size_override("font_size", 19)
+	music.toggled.connect(on_music)
+	content.add_child(music)
+	_overlay_button(content, "返回", "pause")
+	music.grab_focus()
 
 func show_key_settings(profile: DriverProfile) -> void:
 	clear_overlay()
@@ -240,6 +259,7 @@ func _overlay_button(content: Container, text: String, event: String, primary :=
 	return item
 
 func clear_overlay() -> void:
+	settings_open = false
 	if overlay:
 		remove_child(overlay)
 		overlay.queue_free()

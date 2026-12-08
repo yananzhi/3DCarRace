@@ -130,7 +130,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		effects.setup(profile.quality)
 		audio = RaceSound.new()
 		add_child(audio)
-		audio.setup()
+		audio.setup(track_spec.music)
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -410,7 +410,9 @@ func _process(delta: float) -> void:
 			_prev_seconds = seconds
 		elif stage == Stage.RUNNING and _prev_stage == Stage.COUNTDOWN:
 			audio.countdown(true)
-		_prev_stage = stage
+	if audio and stage != _prev_stage:
+		audio.update_music(stage == Stage.RUNNING, profile.music_enabled)
+	_prev_stage = stage
 	_hud_delay -= delta
 	if _hud_delay > 0.0:
 		return
@@ -521,6 +523,9 @@ func key(event: InputEventKey) -> bool:
 	var code := RaceKeyBindings.event_code(event)
 	var keys := profile.keys
 	if keys.matches(RaceKeyBindings.Action.PAUSE, code) and stage != Stage.RESULTS:
+		if hud.settings_open:
+			_show_pause()
+			return true
 		paused_menu = not paused_menu
 		if paused_menu:
 			_show_pause()
@@ -546,6 +551,12 @@ func _show_pause() -> void:
 	hud.update_key_labels(profile.keys)
 	hud.show_pause(not is_practice, profile.steering_sensitivity, profile.set_steering_sensitivity)
 
+func _set_music_enabled(enabled: bool) -> void:
+	profile.music_enabled = enabled
+	profile.save_local()
+	if audio:
+		audio.update_music(stage == Stage.RUNNING, enabled)
+
 func _hud_action(event: String) -> void:
 	match event:
 		"continue":
@@ -553,6 +564,8 @@ func _hud_action(event: String) -> void:
 			hud.clear_overlay()
 		"key_settings":
 			hud.show_key_settings(profile)
+		"settings":
+			hud.show_settings(profile.music_enabled, _set_music_enabled)
 		"pause":
 			_show_pause()
 		"room":

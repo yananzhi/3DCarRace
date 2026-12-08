@@ -1,8 +1,9 @@
-[gd_resource type="Resource" script_class="TrackSpec" load_steps=4 format=3]
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
 [ext_resource type="PackedScene" path="res://world/tracks/harbor_city/course.tscn" id="2"]
 [ext_resource type="Texture2D" path="res://world/tracks/harbor_city/preview.jpg" id="3"]
+[ext_resource type="AudioStreamOggVorbis" path="res://game/audio/music/harbor_city.ogg" id="4"]
 
 [resource]
 script = ExtResource("1")
@@ -11,4 +12,5 @@ display_name = "海港市街"
 description = "穿行高楼与连廊，经轨道高架进入临港工厂区。"
 course = ExtResource("2")
 preview = ExtResource("3")
+music = ExtResource("4")
 nitro_pickups = PackedVector2Array(95, 0, 375, 3.3, 558, -3.2, 909, 2.8, 1264, -3)
