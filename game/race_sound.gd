@@ -7,6 +7,7 @@ const NITRO_START := preload("res://game/audio/nitro_start.wav")
 const NITRO_JET := preload("res://game/audio/nitro_jet.wav")
 const NITRO_RELEASE := preload("res://game/audio/nitro_release.wav")
 const QUIET_DB := -68.0
+const MUSIC_MAX_DB := -10.0
 const UPSHIFT_SPEEDS: Array[float] = [0.19, 0.33, 0.49, 0.65, 0.81]
 const IDLE_REVS := 0.13
 var motor: AudioStreamPlayer
@@ -24,12 +25,13 @@ var _skid_level := 0.0
 var _nitro_active := false
 var _nitro_level := 0.0
 
-func setup(music: AudioStreamOggVorbis) -> void:
+func setup(music: AudioStreamOggVorbis, music_volume: float) -> void:
 	if music:
 		var loop := music.duplicate() as AudioStreamOggVorbis
 		loop.loop = true
 		loop.loop_offset = 0.0
-		_music = _voice(loop, -18.0)
+		_music = _voice(loop, MUSIC_MAX_DB)
+		set_music_volume(music_volume)
 	motor = _voice(_synth(0, 1.0, true), -34.0)
 	tires = _voice(_looped(ASPHALT_SKID), QUIET_DB)
 	gravel = _voice(_synth(1, 1.0, true), QUIET_DB)
@@ -63,6 +65,10 @@ func update_music(racing: bool, enabled: bool) -> void:
 		_music.stream_paused = not enabled
 	elif enabled:
 		_music.play()
+
+func set_music_volume(value: float) -> void:
+	if _music:
+		_music.volume_linear = db_to_linear(MUSIC_MAX_DB) * clampf(value, 0.0, 1.0)
 
 func _drive_engine(spec: CarSpec, speed: float, delta: float, driving: bool) -> void:
 	var speed_ratio := speed / spec.top_speed

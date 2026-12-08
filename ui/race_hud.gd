@@ -193,21 +193,23 @@ func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 	_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
 
-func show_settings(music_enabled: bool, on_music: Callable) -> void:
+func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable) -> void:
 	clear_overlay()
 	_overlay_base("设置")
 	settings_open = true
 	var content: VBoxContainer = overlay.get_child(1)
 	var music := CheckButton.new()
 	music.text = "背景音乐"
-	music.button_pressed = music_enabled
+	music.button_pressed = profile.music_enabled
 	music.custom_minimum_size.y = 42
 	music.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	music.add_theme_font_override("font", RaceUI.body_font())
 	music.add_theme_font_size_override("font_size", 19)
-	music.toggled.connect(on_music)
+	music.toggled.connect(on_music_enabled)
 	content.add_child(music)
+	content.add_child(RaceUI.percent_slider("音乐音量", profile.music_volume, on_music_volume))
 	_overlay_button(content, "返回", "pause")
+	_overlay_button(content, "退出游戏", "quit")
 	music.grab_focus()
 
 func show_key_settings(profile: DriverProfile) -> void:

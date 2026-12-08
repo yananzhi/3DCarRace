@@ -130,7 +130,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		effects.setup(profile.quality)
 		audio = RaceSound.new()
 		add_child(audio)
-		audio.setup(track_spec.music)
+		audio.setup(track_spec.music, profile.music_volume)
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -557,6 +557,11 @@ func _set_music_enabled(enabled: bool) -> void:
 	if audio:
 		audio.update_music(stage == Stage.RUNNING, enabled)
 
+func _set_music_volume(value: float) -> void:
+	profile.set_music_volume(value)
+	if audio:
+		audio.set_music_volume(profile.music_volume)
+
 func _hud_action(event: String) -> void:
 	match event:
 		"continue":
@@ -565,14 +570,14 @@ func _hud_action(event: String) -> void:
 		"key_settings":
 			hud.show_key_settings(profile)
 		"settings":
-			hud.show_settings(profile.music_enabled, _set_music_enabled)
+			hud.show_settings(profile, _set_music_enabled, _set_music_volume)
 		"pause":
 			_show_pause()
 		"room":
 			if not is_practice:
 				connection.reopen_room()
-		"leave":
-			action.emit("leave")
+		"leave", "quit":
+			action.emit(event)
 
 func _exit_tree() -> void:
 	if is_instance_valid(hud):

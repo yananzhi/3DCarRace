@@ -19,6 +19,10 @@ func _ready() -> void:
 	profile.load_local()
 	preview_car = CarCatalog.get_car(profile.car_id)
 	profile.car_id = preview_car.id
+	# Leave headroom when music and race effects peak together.
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -1.0
+	AudioServer.add_bus_effect(0, limiter)
 	_apply_volume()
 	_apply_quality()
 	if profile.fullscreen and DisplayServer.get_name() != "headless":
@@ -186,6 +190,9 @@ func choose(event: String, value: Variant = null) -> void:
 			message = ""
 			network.close_room(false)
 			_show_page("home")
+		"quit":
+			network.close_room(false)
+			get_tree().quit()
 
 func _back() -> void:
 	match page:

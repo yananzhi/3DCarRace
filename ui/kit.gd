@@ -92,17 +92,22 @@ static func space(parent: Container, amount := 1, horizontal := false, expand :=
 	parent.add_child(gap)
 
 static func steering_slider(value: float, on_change: Callable) -> VBoxContainer:
+	return percent_slider("转向灵敏度", value, on_change, DriverProfile.STEERING_MIN, DriverProfile.STEERING_MAX)
+
+static func percent_slider(title: String, value: float, on_change: Callable,
+		minimum := 0.0, maximum := 1.0) -> VBoxContainer:
 	var box := box_vertical(4)
 	var heading := box_horizontal()
-	heading.add_child(label("转向灵敏度", 19))
+	heading.add_child(label(title, 19))
 	space(heading, 1, true, true)
 	var percentage := label("%d%%" % roundi(value * 100.0), 18, AMBER)
 	heading.add_child(percentage)
 	box.add_child(heading)
 
 	var slider := HSlider.new()
-	slider.min_value = DriverProfile.STEERING_MIN
-	slider.max_value = DriverProfile.STEERING_MAX
+	slider.accessibility_name = title
+	slider.min_value = minimum
+	slider.max_value = maximum
 	slider.step = 0.05
 	slider.value = value
 	slider.custom_minimum_size.y = 26
