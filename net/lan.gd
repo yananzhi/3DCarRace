@@ -20,6 +20,7 @@ const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION
 const OFFER := "DUSKRIDGE_ROOM/%d:" % VERSION
 const LanTrace := preload("res://net/lan_trace.gd")
+const TRACE_SLOW_SPAN_US := 8_000
 
 var mode := Mode.IDLE
 var roster: Dictionary = {}
@@ -498,6 +499,15 @@ func loaded_track() -> void:
 	elif mode == Mode.CLIENT and locked:
 		_loaded_track.rpc_id(1)
 
+func is_tracing() -> bool:
+	return _trace != null
+
+func trace_timing(event: String, tick: int, sim_s: float, phase: int, start_us: int, end_us: int,
+		station: Variant = "", detail := "") -> void:
+	if _trace:
+		_trace.record_timing(event, _trace_race_id, local_id(), tick, sim_s, phase,
+			start_us, end_us - start_us, station, detail)
+
 @rpc("any_peer", "call_remote", "reliable")
 func _loaded_track() -> void:
 	var id := multiplayer.get_remote_sender_id()
@@ -537,9 +547,13 @@ func broadcast_snapshot(state: Dictionary) -> void:
 	if mode == Mode.HOST and _racing and not _results:
 		if _trace:
 			state["trace_race_id"] = _trace_race_id
-			state["trace_send_us"] = Time.get_ticks_usec()
+			var send_us := Time.get_ticks_usec()
+			state["trace_send_us"] = send_us
 			var error := rpc(&"_snapshot", state)
+			var sent_us := Time.get_ticks_usec()
 			_trace.record_snapshot("tx", _trace_race_id, 1, state, 0, _trace_frame_us, error)
+			if sent_us - send_us >= TRACE_SLOW_SPAN_US:
+				trace_timing("snapshot_rpc", state["tick"], state["time"], state["phase"], send_us, sent_us)
 		else:
 			_snapshot.rpc(state)
 
@@ -548,8 +562,14 @@ func _snapshot(state: Dictionary) -> void:
 	if locked and not _results:
 		if _trace:
 			var recv_us := Time.get_ticks_usec()
-			var race_id: String = state.get("trace_race_id", _trace_race_id)
-			_trace.record_snapshot("rx", race_id, local_id(), state, recv_us, _trace_frame_us)
+			_trace_race_id = state.get("trace_race_id", _trace_race_id)
+			_trace.record_snapshot("rx", _trace_race_id, local_id(), state, recv_us, _trace_frame_us)
+			var apply_us := Time.get_ticks_usec()
+			snapshot_received.emit(state)
+			var applied_us := Time.get_ticks_usec()
+			if applied_us - apply_us >= TRACE_SLOW_SPAN_US:
+				trace_timing("snapshot_apply", state["tick"], state["time"], state["phase"], apply_us, applied_us)
+			return
 		snapshot_received.emit(state)
 
 func finish_race(order: Array) -> void:

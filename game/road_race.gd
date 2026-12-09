@@ -16,6 +16,7 @@ const CABIN_MIN_HORIZONTAL_FOV := 98.0
 const DAMAGE_EFFECT_RANGE := 88.0
 const NIGHT_WARMUP_AHEAD := 120.0
 const WARMUP_SECTIONS := 5
+const TRACE_LONG_FRAME_US := 50_000
 const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
 const WreckBurst := preload("res://game/wreck_burst.gd")
@@ -82,11 +83,18 @@ var _camera_tremor := 0.0
 var _camera_hit_direction := Vector3.ZERO
 var _tremor_phase := 0.0
 var _loading: CanvasLayer
+var _trace_race := false
+var _trace_frame_start_us := 0
+var _trace_update_end_us := 0
+var _trace_draw_start_us := 0
+var _trace_draw_end_us := 0
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec) -> void:
 	roster = entries
 	paints = CarCatalog.race_paints(roster)
 	connection = network
+	_trace_race = connection != null and connection.is_tracing()
+	var setup_us := Time.get_ticks_usec() if _trace_race else 0
 	profile = driver
 	is_practice = network == null
 	authority_game = is_practice or connection.mode == RaceLan.Mode.HOST
@@ -154,12 +162,22 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.setup(track, track_spec, is_practice, profile.keys)
 	hud.action.connect(_hud_action)
+	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
 	if has_graphics:
 		await _warm_race_graphics()
 		if not is_inside_tree():
 			return
 		_loading.queue_free()
+		if _trace_race:
+			RenderingServer.frame_pre_draw.connect(_trace_draw_started)
+			RenderingServer.frame_post_draw.connect(_trace_draw_finished)
 	ready_to_render = true
+	if _trace_race:
+		var ready_us := Time.get_ticks_usec()
+		var engine: Dictionary = Engine.get_version_info()
+		_trace_timing("race_ready", setup_us, ready_us, "track=%s app=%s engine=%s platform=%s quality=%d graphics=%s warmup_us=%d" % [
+			track_spec.id, ProjectSettings.get_setting("application/config/version"), engine["string"],
+			OS.get_name(), profile.quality, has_graphics, ready_us - warmup_us])
 	if is_practice:
 		begin_countdown()
 	else:
@@ -322,7 +340,9 @@ func _physics_process(_delta: float) -> void:
 	if stage == Stage.RUNNING:
 		elapsed += RacerSim.STEP
 		if authority_game:
+			var start_us := Time.get_ticks_usec() if _trace_race else 0
 			_step_authority()
+			_trace_slow_span("authority_step", start_us)
 		else:
 			_predict()
 	if authority_game and not is_practice and tick % SNAPSHOT_TICKS == 0:
@@ -411,14 +431,17 @@ func accept_input(peer: int, sequence: int, command: Array) -> void:
 	last_input[peer] = elapsed
 
 func _push_state() -> void:
+	var start_us := Time.get_ticks_usec() if _trace_race else 0
 	var states := {}
 	for peer: int in cars:
 		states[peer] = cars[peer].serialize()
-	connection.broadcast_snapshot({
+	var state := {
 		"tick": tick, "phase": stage, "countdown": starts_in, "time": elapsed,
 		"deadline": finish_deadline, "cars": states, "ack": latest_sequence,
 		"pickups": pickups.respawns
-	})
+	}
+	_trace_slow_span("snapshot_build", start_us)
+	connection.broadcast_snapshot(state)
 
 func accept_snapshot(state: Dictionary) -> void:
 	if not ready_to_render or state["tick"] <= last_snapshot_tick or stage == Stage.RESULTS:
@@ -589,6 +612,44 @@ func _prioritize_night_beams(me: RacerSim.Car) -> void:
 func _process(delta: float) -> void:
 	if not ready_to_render:
 		return
+	if _trace_race:
+		var now_us := Time.get_ticks_usec()
+		if _trace_frame_start_us > 0 and now_us - _trace_frame_start_us >= TRACE_LONG_FRAME_US:
+			var draw_us := -1
+			var before_draw_us := -1
+			var after_draw_us := -1
+			if _trace_draw_start_us >= _trace_update_end_us and _trace_draw_end_us >= _trace_draw_start_us:
+				draw_us = _trace_draw_end_us - _trace_draw_start_us
+				before_draw_us = _trace_draw_start_us - _trace_update_end_us
+				after_draw_us = now_us - _trace_draw_end_us
+			_trace_timing("long_frame", _trace_frame_start_us, now_us,
+				"update_us=%d before_draw_us=%d draw_us=%d after_draw_us=%d view=%s" % [
+					_trace_update_end_us - _trace_frame_start_us, before_draw_us, draw_us, after_draw_us, View.keys()[view]])
+		_trace_frame_start_us = now_us
+		_trace_draw_start_us = 0
+		_trace_draw_end_us = 0
+	_update_race_frame(delta)
+	if _trace_race:
+		_trace_update_end_us = Time.get_ticks_usec()
+
+func _trace_draw_started() -> void:
+	_trace_draw_start_us = Time.get_ticks_usec()
+
+func _trace_draw_finished() -> void:
+	_trace_draw_end_us = Time.get_ticks_usec()
+
+func _trace_slow_span(event: String, start_us: int) -> void:
+	if start_us > 0:
+		var end_us := Time.get_ticks_usec()
+		if end_us - start_us >= RaceLan.TRACE_SLOW_SPAN_US:
+			_trace_timing(event, start_us, end_us)
+
+func _trace_timing(event: String, start_us: int, end_us: int, detail := "") -> void:
+	var me: RacerSim.Car = cars[id]
+	connection.trace_timing(event, tick, elapsed if authority_game else server_time, stage,
+		start_us, end_us, me.track_s, detail)
+
+func _update_race_frame(delta: float) -> void:
 	pickups.update_visuals(delta, elapsed if authority_game else server_time)
 	var me: RacerSim.Car = cars[id]
 	if track_spec.night_lighting:

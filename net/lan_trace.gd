@@ -3,7 +3,7 @@ extends RefCounted
 const DIRECTORY := "user://lan_traces"
 const CAPACITY := 2048
 const FLUSH_US := 1_000_000
-const HEADER := "event,race_id,local_peer,tick,sim_s,phase,send_us,recv_us,frame_us,car_peer,x,y,z,ack,send_error,dropped_rows"
+const HEADER := "event,race_id,local_peer,tick,sim_s,phase,send_us,recv_us,frame_us,car_peer,x,y,z,ack,send_error,dropped_rows,sample_us,duration_us,station_m,detail"
 
 var _pending: Array[Array] = []
 var _draining: Array[Array] = []
@@ -42,7 +42,19 @@ func record_snapshot(event: String, race_id: String, local_peer: int, state: Dic
 			_pending[_count] = [event, race_id, local_peer, state.get("tick", ""),
 				state.get("time", ""), state.get("phase", ""), state.get("trace_send_us", ""),
 				recv_us if event == "rx" else "", frame_us, peer, pos.x, pos.y, pos.z,
-				acknowledgments.get(peer, ""), send_error if event == "tx" else "", ""]
+				acknowledgments.get(peer, ""), send_error if event == "tx" else "", "", "", "", "", ""]
+			_count += 1
+	_mutex.unlock()
+
+func record_timing(event: String, race_id: String, local_peer: int, tick: int, sim_s: float,
+		phase: int, start_us: int, duration_us: int, station: Variant, detail: String) -> void:
+	_mutex.lock()
+	if not _stopping:
+		if _count == CAPACITY:
+			_dropped += 1
+		else:
+			_pending[_count] = [event, race_id, local_peer, tick, sim_s, phase, "", "", "",
+				"", "", "", "", "", "", "", start_us, duration_us, station, detail]
 			_count += 1
 	_mutex.unlock()
 
@@ -99,7 +111,7 @@ func _write_log(path: String) -> void:
 			batch[i] = []
 		if dropped > 0:
 			file.store_csv_line(PackedStringArray(["overflow", "", "", "", "", "", "",
-				"", "", "", "", "", "", "", "", str(dropped)]))
+				"", "", "", "", "", "", "", "", str(dropped), "", "", "", ""]))
 		file.flush()
 		if file.get_error() != OK:
 			_write_failed(path, file.get_error())
