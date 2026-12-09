@@ -12,9 +12,9 @@ var _glass: Array[MeshInstance3D] = []
 var _views: Array[SubViewport] = []
 var _cameras: Array[Camera3D] = []
 var _active := false
-var _refresh_all := false
 var _next := 0
 var _refresh_time := 0.0
+var _last_refresh_frame := -1
 
 
 func setup(model: Node, car_id: String, view_distance := 280.0) -> bool:
@@ -51,8 +51,7 @@ func setup(model: Node, car_id: String, view_distance := 280.0) -> bool:
 
 func set_active(active: bool) -> void:
 	_active = active
-	_refresh_all = active
-	_refresh_time = 0.0
+	_refresh_time = REFRESH_INTERVAL
 	_next = 0
 	if not active:
 		for viewport in _views:
@@ -62,16 +61,13 @@ func set_active(active: bool) -> void:
 func update_views(eye: Vector3, delta: float) -> void:
 	if not _active:
 		return
-	if _refresh_all:
-		for index in _views.size():
-			_refresh(index, eye)
-		_refresh_all = false
-		return
-	# Spread the cost across frames, even on displays running above 72 Hz.
+	# Refresh immediately on entry, then render at most one mirror per frame.
 	_refresh_time += delta
-	if _refresh_time < REFRESH_INTERVAL:
+	var frame := Engine.get_frames_drawn()
+	if _refresh_time < REFRESH_INTERVAL or frame == _last_refresh_frame:
 		return
 	_refresh_time = fmod(_refresh_time, REFRESH_INTERVAL)
+	_last_refresh_frame = frame
 	_refresh(_next, eye)
 	_next = (_next + 1) % _views.size()
 

@@ -6,7 +6,8 @@ const SMOKE := preload("res://game/tire_smoke.gdshader")
 
 var _flash: MeshInstance3D
 var _flash_material: StandardMaterial3D
-var _light: OmniLight3D
+var _road_glow: MeshInstance3D
+var _glow_material: StandardMaterial3D
 var _sparks: CPUParticles3D
 var _smoke: CPUParticles3D
 var _age := 0.0
@@ -37,10 +38,17 @@ func setup(quality: int) -> void:
 	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_flash)
 
-	_light = OmniLight3D.new()
-	_light.light_color = Color("#ffab59")
-	_light.omni_range = 13.0
-	add_child(_light)
+	# Additive light on the road avoids switching every nearby material to a
+	# new positional-light shader when an explosion starts.
+	_glow_material = _flash_material.duplicate() as StandardMaterial3D
+	_glow_material.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
+	var glow_mesh := PlaneMesh.new()
+	glow_mesh.size = Vector2(9.0, 9.0)
+	_road_glow = MeshInstance3D.new()
+	_road_glow.mesh = glow_mesh
+	_road_glow.material_override = _glow_material
+	_road_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_road_glow)
 
 	var spark_mesh := QuadMesh.new()
 	var spark_material := _flash_material.duplicate() as StandardMaterial3D
@@ -71,8 +79,7 @@ func setup(quality: int) -> void:
 	_smoke.initial_velocity_max = 4.2
 	_smoke.scale_amount_min = 1.25
 	_smoke.scale_amount_max = 2.85
-	hide()
-	set_process(false)
+	stop()
 
 
 func _emitter(mesh: Mesh, amount: int, lifetime: float) -> CPUParticles3D:
@@ -88,33 +95,42 @@ func _emitter(mesh: Mesh, amount: int, lifetime: float) -> CPUParticles3D:
 	return particles
 
 
-func burst(at: Vector3, size: float) -> void:
+func burst(at: Vector3, size: float, up: Vector3) -> void:
 	global_position = at
 	_size = size
 	_age = 0.0
 	show()
 	_flash.show()
+	_flash.position = Vector3.UP * (_size * 0.8)
 	_flash.scale = Vector3.ONE * (_size * 2.6)
 	_flash_material.albedo_color = Color.WHITE
-	_light.show()
-	_light.light_energy = 5.3
+	_road_glow.position = up * 0.065
+	_road_glow.basis = Basis(Quaternion(Vector3.UP, up))
+	_road_glow.show()
+	_glow_material.albedo_color = Color(1.0, 0.71, 0.38, 0.65)
+	_sparks.position = _flash.position
+	_smoke.position = _flash.position
 	_sparks.restart()
 	_sparks.emitting = true
 	_smoke.restart()
 	_smoke.emitting = true
 	set_process(true)
 
+func stop() -> void:
+	_sparks.emitting = false
+	_smoke.emitting = false
+	hide()
+	set_process(false)
 
 func _process(delta: float) -> void:
 	_age += delta
 	if _age >= EFFECT_TIME:
-		hide()
-		set_process(false)
+		stop()
 	elif _age < FLASH_TIME:
 		var progress := _age / FLASH_TIME
 		_flash.scale = Vector3.ONE * (_size * lerpf(2.6, 7.0, progress))
 		_flash_material.albedo_color = Color(1.0, 1.0, 1.0, (1.0 - progress) * (1.0 - progress))
-		_light.light_energy = 5.3 * (1.0 - progress)
+		_glow_material.albedo_color.a = 0.65 * (1.0 - progress)
 	else:
 		_flash.hide()
-		_light.hide()
+		_road_glow.hide()

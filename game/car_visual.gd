@@ -245,30 +245,63 @@ func set_wrecked(wrecked: bool) -> void:
 	else:
 		set_paint(_paint_color, _paint_id)
 
+func prepare_damage_effects(quality: int) -> void:
+	var material := ShaderMaterial.new()
+	material.shader = DAMAGE_SMOKE
+	var puff := QuadMesh.new()
+	puff.material = material
+	_damage_smoke = CPUParticles3D.new()
+	_damage_smoke.mesh = puff
+	_damage_smoke.emitting = false
+	_damage_smoke.hide()
+	_damage_smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_damage_smoke.local_coords = false
+	_damage_smoke.direction = Vector3.UP
+	_damage_smoke.spread = 32.0
+	_damage_smoke.gravity = Vector3.UP * 0.55
+	_damage_smoke.randomness = 0.48
+	var passenger_side := -signf(spec.driver_eye.x)
+	_damage_smoke.position = Vector3(passenger_side * spec.collision_half_size.x * 0.38,
+		maxf(spec.lamp_offset.y + 0.16, spec.wheel_radius * 2.05), -spec.collision_half_size.y * 0.62)
+	add_child(_damage_smoke)
+
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color("#ffac4f")
+	var shard := BoxMesh.new()
+	shard.size = Vector3(0.035, 0.092, 0.035)
+	shard.material = glow
+	_impact_sparks = CPUParticles3D.new()
+	_impact_sparks.mesh = shard
+	_impact_sparks.emitting = false
+	_impact_sparks.one_shot = true
+	_impact_sparks.explosiveness = 0.96
+	_impact_sparks.local_coords = false
+	_impact_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_impact_sparks.amount = 14 if quality > 0 else 9
+	_impact_sparks.lifetime = 0.29
+	_impact_sparks.spread = 68.0
+	_impact_sparks.gravity = Vector3.DOWN * 12.0
+	_impact_sparks.initial_velocity_min = 3.0
+	_impact_sparks.initial_velocity_max = 8.2
+	add_child(_impact_sparks)
+
+func warm_damage_effects(quality: int) -> void:
+	update_damage_smoke(RacerSim.Condition.WRECKED, true, quality)
+	_emit_contact_sparks(Vector3.RIGHT)
+
+func stop_damage_effects() -> void:
+	_damage_smoke.emitting = false
+	_damage_smoke.hide()
+	_impact_sparks.emitting = false
+	_impact_sparks.hide()
+
 func update_damage_smoke(condition: RacerSim.Condition, nearby: bool, quality: int) -> void:
 	if not nearby or condition == RacerSim.Condition.HEALTHY:
-		if _damage_smoke and _damage_smoke.emitting:
+		if _damage_smoke.emitting:
 			_damage_smoke.emitting = false
 			_damage_smoke.hide()
 		return
-	if not _damage_smoke:
-		var material := ShaderMaterial.new()
-		material.shader = DAMAGE_SMOKE
-		var puff := QuadMesh.new()
-		puff.material = material
-		_damage_smoke = CPUParticles3D.new()
-		_damage_smoke.mesh = puff
-		_damage_smoke.emitting = false
-		_damage_smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_damage_smoke.local_coords = false
-		_damage_smoke.direction = Vector3.UP
-		_damage_smoke.spread = 32.0
-		_damage_smoke.gravity = Vector3.UP * 0.55
-		_damage_smoke.randomness = 0.48
-		var passenger_side := -signf(spec.driver_eye.x)
-		_damage_smoke.position = Vector3(passenger_side * spec.collision_half_size.x * 0.38,
-			maxf(spec.lamp_offset.y + 0.16, spec.wheel_radius * 2.05), -spec.collision_half_size.y * 0.62)
-		add_child(_damage_smoke)
 	if _smoke_condition != condition:
 		_smoke_condition = condition
 		var light := condition == RacerSim.Condition.DAMAGED
@@ -294,7 +327,7 @@ func update_damage_smoke(condition: RacerSim.Condition, nearby: bool, quality: i
 		_damage_smoke.restart()
 		_damage_smoke.emitting = true
 
-func react_to_impact(sequence: int, kick: Vector3, show_sparks: bool, quality: int) -> bool:
+func react_to_impact(sequence: int, kick: Vector3, show_sparks: bool) -> bool:
 	if sequence <= _seen_impact:
 		return false
 	_seen_impact = sequence
@@ -304,38 +337,18 @@ func react_to_impact(sequence: int, kick: Vector3, show_sparks: bool, quality: i
 	_body_jolt = -Vector2(local_kick.x, local_kick.z) * 0.10
 	_jolt_age = 0.0
 	if show_sparks and kick.length_squared() >= 0.32:
-		_emit_contact_sparks(-local_kick, quality)
+		_emit_contact_sparks(-local_kick)
 	return true
 
-func _emit_contact_sparks(toward_contact: Vector3, quality: int) -> void:
+func _emit_contact_sparks(toward_contact: Vector3) -> void:
 	var edge := maxf(absf(toward_contact.x) / spec.collision_half_size.x,
 		absf(toward_contact.z) / spec.collision_half_size.y)
 	if edge <= 0.001:
 		return
-	if not _impact_sparks:
-		var glow := StandardMaterial3D.new()
-		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		glow.albedo_color = Color("#ffac4f")
-		var shard := BoxMesh.new()
-		shard.size = Vector3(0.035, 0.092, 0.035)
-		shard.material = glow
-		_impact_sparks = CPUParticles3D.new()
-		_impact_sparks.mesh = shard
-		_impact_sparks.emitting = false
-		_impact_sparks.one_shot = true
-		_impact_sparks.explosiveness = 0.96
-		_impact_sparks.local_coords = false
-		_impact_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_impact_sparks.amount = 14 if quality > 0 else 9
-		_impact_sparks.lifetime = 0.29
-		_impact_sparks.spread = 68.0
-		_impact_sparks.gravity = Vector3.DOWN * 12.0
-		_impact_sparks.initial_velocity_min = 3.0
-		_impact_sparks.initial_velocity_max = 8.2
-		add_child(_impact_sparks)
 	_impact_sparks.position = toward_contact / edge
 	_impact_sparks.position.y = spec.wheel_radius * 1.1
 	_impact_sparks.direction = (Vector3.UP - toward_contact * 0.65).normalized()
+	_impact_sparks.show()
 	_impact_sparks.restart()
 	_impact_sparks.emitting = true
 
@@ -366,15 +379,15 @@ func _assign_lamp(mesh_node: MeshInstance3D, index: int, base: StandardMaterial3
 	else:
 		tail.append(lamp)
 
-func apply_lights(lamps: bool, brake: bool) -> void:
+func apply_lights(lamps: bool, brake: bool, snap := false) -> void:
 	var lamp_flags := int(lamps) | (int(brake) << 1)
-	if _lamp_cache == lamp_flags:
+	if _lamp_cache == lamp_flags and not snap:
 		return
-	if not _popups.is_empty() and (_lamp_cache < 0 or bool(_lamp_cache & 1) != lamps):
+	if not _popups.is_empty() and (snap or _lamp_cache < 0 or bool(_lamp_cache & 1) != lamps):
 		var target := 1.0 if lamps else 0.0
 		if _popup_tween:
 			_popup_tween.kill()
-		if _lamp_cache < 0:
+		if snap or _lamp_cache < 0:
 			_set_popup_open(target)
 		else:
 			_popup_tween = create_tween()

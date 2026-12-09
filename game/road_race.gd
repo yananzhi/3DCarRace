@@ -14,6 +14,7 @@ const BUMPER_EYE_HEIGHT := 1.0
 const CABIN_PITCH := 4.2
 const CABIN_MIN_HORIZONTAL_FOV := 98.0
 const DAMAGE_EFFECT_RANGE := 88.0
+const NIGHT_WARMUP_AHEAD := 120.0
 const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
 const WreckBurst := preload("res://game/wreck_burst.gd")
@@ -79,6 +80,7 @@ var _server_impact_kick := Vector3.ZERO
 var _camera_tremor := 0.0
 var _camera_hit_direction := Vector3.ZERO
 var _tremor_phase := 0.0
+var _loading: CanvasLayer
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec) -> void:
 	roster = entries
@@ -89,11 +91,16 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	authority_game = is_practice or connection.mode == RaceLan.Mode.HOST
 	id = 1 if is_practice else connection.local_id()
 	track_spec = course
+	var has_graphics := DisplayServer.get_name() != "headless"
+	if has_graphics:
+		_show_loading()
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
 	track = track_spec.course.instantiate() as RaceTrack
 	add_child(track)
 	sim = RacerSim.new(track, 0 if is_practice else track_spec.race_laps)
 	sim.authoritative_damage = authority_game
-	var has_graphics := DisplayServer.get_name() != "headless"
 	if has_graphics:
 		track.build_visuals(profile.quality)
 	var human_count := 0
@@ -146,6 +153,11 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.setup(track, track_spec, is_practice, profile.keys)
 	hud.action.connect(_hud_action)
+	if has_graphics:
+		await _warm_race_graphics()
+		if not is_inside_tree():
+			return
+		_loading.queue_free()
 	ready_to_render = true
 	if is_practice:
 		begin_countdown()
@@ -159,6 +171,7 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	var local_detail := peer == id and profile.quality > 0
 	rig.configure(car.spec, paints[peer], local_detail, peer == id, local_detail,
 		roster[peer].get("paint", CarCatalog.FACTORY_PAINT), track_spec.night_lighting)
+	rig.prepare_damage_effects(profile.quality)
 	if peer == id:
 		rig.set_exterior_layers(LOCAL_BODY_LAYER)
 	rig.position = car.position
@@ -166,6 +179,10 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	if track.has_elevation:
 		rig.basis = track.surface_basis_at(car.track_s, car.yaw)
 	visuals[peer] = rig
+	var burst := WreckBurst.new()
+	add_child(burst)
+	burst.setup(profile.quality)
+	_wreck_bursts[peer] = burst
 	var shadow := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = car.spec.collision_half_size * Vector2(3.33, 2.32)
@@ -178,6 +195,86 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	rig.add_child(shadow)
 	if peer == id:
 		_local_shadow = shadow
+
+func _show_loading() -> void:
+	_loading = CanvasLayer.new()
+	_loading.layer = 2
+	add_child(_loading)
+	var cover := ColorRect.new()
+	cover.color = RaceUI.INK
+	_loading.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var label := RaceUI.label("正在准备赛道…", 29)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cover.add_child(label)
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func _warm_race_graphics() -> void:
+	var car: RacerSim.Car = cars[id]
+	var rig: RoadCarVisual = visuals[id]
+	var burst: WreckBurst = _wreck_bursts[id]
+	# Compatibility compiles some shaders on the first draw, after setup.
+	# Draw the real meshes and effects behind the loading cover.
+	var grid_pose := rig.transform
+	if track_spec.night_lighting:
+		# The starting lanterns light different surfaces than the open road.
+		_place_warmup_rig(rig, car.track_s + NIGHT_WARMUP_AHEAD)
+		_update_camera(car, 0.0, true)
+	var lamps_were_on := car.lamps
+	car.lamps = false
+	car.boost = true
+	rig.set_wrecked(true)
+	rig.apply_lights(car.lamps, car.brake, true)
+	rig.animate_drive(0.0, car)
+	rig.warm_damage_effects(profile.quality)
+	burst.burst(rig.global_position, car.spec.collision_half_size.x, rig.basis.y)
+	burst.set_process(false)
+	for frame in 2:
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
+	car.lamps = lamps_were_on
+	car.boost = false
+	rig.set_wrecked(false)
+	rig.apply_lights(car.lamps, car.brake, true)
+	rig.animate_drive(0.0, car)
+	rig.stop_damage_effects()
+	burst.stop()
+
+	_set_view(View.BUMPER)
+	await RenderingServer.frame_post_draw
+	if not is_inside_tree():
+		return
+	if _cockpit:
+		await _warm_cockpit_view()
+		if not is_inside_tree():
+			return
+		if track_spec.night_lighting:
+			# Midcourse reflections also see the lit bends and hillside.
+			_place_warmup_rig(rig, track.length * 0.60)
+			await _warm_cockpit_view()
+			if not is_inside_tree():
+				return
+	rig.transform = grid_pose
+	_set_view(View.FOLLOW)
+	await RenderingServer.frame_post_draw
+
+func _place_warmup_rig(rig: RoadCarVisual, station: float) -> void:
+	var tangent := track.forward_at(station)
+	var yaw := atan2(-tangent.x, -tangent.z)
+	rig.position = track.position_at(station)
+	rig.basis = track.surface_basis_at(station, yaw)
+
+func _warm_cockpit_view() -> void:
+	_set_view(View.CABIN)
+	var mirror_count := RaceCockpit.Mirrors.NAMES.size()
+	for index in mirror_count:
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
+		if index + 1 < mirror_count:
+			_cockpit.update_mirrors(camera.global_position, RaceCockpit.Mirrors.REFRESH_INTERVAL)
 
 func begin_countdown() -> void:
 	if stage == Stage.WAITING:
@@ -313,7 +410,7 @@ func _push_state() -> void:
 	})
 
 func accept_snapshot(state: Dictionary) -> void:
-	if state["tick"] <= last_snapshot_tick or stage == Stage.RESULTS:
+	if not ready_to_render or state["tick"] <= last_snapshot_tick or stage == Stage.RESULTS:
 		return
 	last_snapshot_tick = state["tick"]
 	stage = state["phase"]
@@ -438,7 +535,7 @@ func _update_vehicle_visuals(delta: float) -> void:
 		var use_server_impact := peer == id and not authority_game
 		var hit_sequence := _server_impact_count if use_server_impact else car.impact_count
 		var hit_kick := _server_impact_kick if use_server_impact else car.impact_kick
-		var new_impact := rig.react_to_impact(hit_sequence, hit_kick, nearby and not wrecked, profile.quality)
+		var new_impact := rig.react_to_impact(hit_sequence, hit_kick, nearby and not wrecked)
 		if new_impact and peer == id and not wrecked:
 			var strength := hit_kick.length()
 			_kick_camera(hit_kick, strength)
@@ -452,14 +549,9 @@ func _update_wreck_burst(peer: int, car: RacerSim.Car) -> void:
 	_seen_wrecks[peer] = car.wreck_count
 	if not car.wrecked():
 		return
-	if not _wreck_bursts.has(peer):
-		var effect := WreckBurst.new()
-		add_child(effect)
-		effect.setup(profile.quality)
-		_wreck_bursts[peer] = effect
 	var burst: WreckBurst = _wreck_bursts[peer]
-	var width := car.spec.collision_half_size.x
-	burst.burst(car.position + Vector3.UP * (0.8 * width), width)
+	var up := track.surface_basis_at(car.track_s, car.yaw).y if track.has_elevation else Vector3.UP
+	burst.burst(car.position, car.spec.collision_half_size.x, up)
 	if peer == id:
 		_kick_camera(car.impact_kick, 1.0)
 		audio.wreck()
@@ -607,10 +699,14 @@ func _drive_view(rig: RoadCarVisual, car: RacerSim.Car, speed: float, delta: flo
 		_cockpit.update_mirrors(camera.global_position, delta)
 
 func _cycle_view() -> void:
-	view = ((view + 1) % View.size()) as View
-	if view == View.CABIN and camera and not _cockpit:
-		view = View.FOLLOW
+	var next_view := ((view + 1) % View.size()) as View
+	if next_view == View.CABIN and not _cockpit:
+		next_view = View.FOLLOW
+	_set_view(next_view)
 	hud.flash_view(VIEW_NAMES[view])
+
+func _set_view(next_view: View) -> void:
+	view = next_view
 	if camera:
 		var follow := view == View.FOLLOW
 		if follow:

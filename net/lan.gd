@@ -203,7 +203,7 @@ func _process(_delta: float) -> void:
 	match mode:
 		Mode.HOST:
 			_answer_queries()
-			if locked and not _racing and (_all_loaded() or _now() > _load_deadline):
+			if locked and not _racing and _loaded.has(1) and (_all_loaded() or _now() > _load_deadline):
 				_racing = true
 				_countdown.rpc()
 				countdown_started.emit()
@@ -452,7 +452,7 @@ func start_race() -> void:
 	_racing = false
 	_results = false
 	_loaded = {}
-	_load_deadline = _now() + 15.0
+	_load_deadline = 0.0
 	var entries := roster.duplicate(true)
 	var free_slots := range(MAX_PLAYERS)
 	for row: Dictionary in roster.values():
@@ -493,6 +493,7 @@ func _incompatible_track() -> void:
 
 func loaded_track() -> void:
 	if mode == Mode.HOST and locked:
+		_load_deadline = _now() + 15.0
 		_loaded[1] = true
 	elif mode == Mode.CLIENT and locked:
 		_loaded_track.rpc_id(1)

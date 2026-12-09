@@ -14,6 +14,8 @@
 
 从 0.4.0 开始，比赛界面左下角显示车辆耐久。轻微接触通常不会掉血，重撞其他车或护栏会损伤车辆。耐久低于 72% 和 34% 时，车速和加速能力会逐级下降，车身也会从淡烟变成浓烟。耐久耗尽后，车辆会在 3 秒后从上个检查点恢复。
 
+进入赛道时，游戏会在发车前准备车内视角、后视镜和碰撞特效。首次进入复杂赛道时，准备时间取决于显卡和画质设置。
+
 联机时一台电脑点「开房」，其他电脑点「快速匹配」。房主在人数一行选择赛道，换图后其他玩家需要重新准备。房主可以逐辆设置 AI 难度，也可以用房间底部的「统一难度」设置所有 AI。新增 AI 使用最近一次统一设置，开房时默认为标准。暮光公路四档高难度的飞驰圈目标分别约为 30、28.5、28 和 27.05 秒。玩家和 AI 合计最多六辆车，所有玩家准备后就可以发车。
 
 | 操作 | 默认按键 |
@@ -93,7 +95,7 @@ bash tools/build_linux.sh
 bash tools/build_macos.sh
 
 # 在 macOS 上用 PowerShell 7 导出 Windows x64
-pwsh -NoProfile -File tools/build_windows.ps1 -Output builds/DuskRidge-0.4.1-Windows-x64.exe
+pwsh -NoProfile -File tools/build_windows.ps1 -Output builds/DuskRidge-0.4.2-Windows-x64.exe
 
 # macOS 自定义产物路径，同时生成 Dusk Ridge.app 和 Dusk Ridge.dmg
 bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
