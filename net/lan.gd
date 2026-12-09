@@ -14,7 +14,7 @@ signal back_to_room
 enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
 const RACE_PORT := 28647
 const DISCOVERY_PORT := 28648
-const VERSION := 12
+const VERSION := 14
 const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION

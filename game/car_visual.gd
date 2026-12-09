@@ -2,6 +2,7 @@ class_name RoadCarVisual
 extends Node3D
 
 const NITRO_FLAME := preload("res://game/nitro_flame.gdshader")
+const DAMAGE_SMOKE := preload("res://game/tire_smoke.gdshader")
 const FLAME_LENGTH := 2.30
 const NORMAL_STEER_GAIN := 1.25
 const COUNTERSTEER_GAIN := 0.80
@@ -43,6 +44,15 @@ var _shell_roll_axis := Vector3.FORWARD
 var _shell_pitch_axis := Vector3.RIGHT
 var _paint_materials: Array[StandardMaterial3D] = []
 var _paint_sources: Array[StandardMaterial3D] = []
+var _paint_color := Color.WHITE
+var _paint_id := CarCatalog.FACTORY_PAINT
+var _wrecked := false
+var _seen_impact := 0
+var _body_jolt := Vector2.ZERO
+var _jolt_age := 1.0
+var _impact_sparks: CPUParticles3D
+var _damage_smoke: CPUParticles3D
+var _smoke_condition := RacerSim.Condition.HEALTHY
 
 func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true,
 		paint_id := CarCatalog.FACTORY_PAINT, night_lighting := false) -> void:
@@ -57,7 +67,7 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		var into_parent := shell.get_parent_node_3d().global_basis.inverse() * global_basis
 		_shell_roll_axis = (into_parent * Vector3.FORWARD).normalized()
 		_shell_pitch_axis = (into_parent * Vector3.RIGHT).normalized()
-	for corner in ["FL", "FR", "RL", "RR"]:
+	for corner in ["FL", "FR", "ML", "MR", "RL", "RR"]:
 		var hub := model.find_child("Steer_" + corner, true, false) as Node3D
 		var wheel := model.find_child("Wheel_" + corner, true, false) as Node3D
 		if hub and corner.begins_with("F"):
@@ -218,9 +228,116 @@ func _customize_materials(node: Node) -> void:
 		_customize_materials(child)
 
 func set_paint(color: Color, id: String) -> void:
+	_paint_color = color
+	_paint_id = id
 	var finish: Dictionary = CarCatalog.GARAGE_PAINTS.get(id, {})
 	for i in _paint_materials.size():
 		CarCatalog.apply_paint_finish(_paint_materials[i], _paint_sources[i], color, finish)
+
+func set_wrecked(wrecked: bool) -> void:
+	if _wrecked == wrecked:
+		return
+	_wrecked = wrecked
+	if wrecked:
+		for material in _paint_materials:
+			material.albedo_color = Color("#2a2525")
+			material.roughness = 0.93
+	else:
+		set_paint(_paint_color, _paint_id)
+
+func update_damage_smoke(condition: RacerSim.Condition, nearby: bool, quality: int) -> void:
+	if not nearby or condition == RacerSim.Condition.HEALTHY:
+		if _damage_smoke and _damage_smoke.emitting:
+			_damage_smoke.emitting = false
+			_damage_smoke.hide()
+		return
+	if not _damage_smoke:
+		var material := ShaderMaterial.new()
+		material.shader = DAMAGE_SMOKE
+		var puff := QuadMesh.new()
+		puff.material = material
+		_damage_smoke = CPUParticles3D.new()
+		_damage_smoke.mesh = puff
+		_damage_smoke.emitting = false
+		_damage_smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_damage_smoke.local_coords = false
+		_damage_smoke.direction = Vector3.UP
+		_damage_smoke.spread = 32.0
+		_damage_smoke.gravity = Vector3.UP * 0.55
+		_damage_smoke.randomness = 0.48
+		var passenger_side := -signf(spec.driver_eye.x)
+		_damage_smoke.position = Vector3(passenger_side * spec.collision_half_size.x * 0.38,
+			maxf(spec.lamp_offset.y + 0.16, spec.wheel_radius * 2.05), -spec.collision_half_size.y * 0.62)
+		add_child(_damage_smoke)
+	if _smoke_condition != condition:
+		_smoke_condition = condition
+		var light := condition == RacerSim.Condition.DAMAGED
+		var wreck := condition == RacerSim.Condition.WRECKED
+		_damage_smoke.amount = (9 if light else 19) + (5 if quality > 0 else 0)
+		_damage_smoke.lifetime = 1.38 if light else 1.7
+		_damage_smoke.initial_velocity_min = 1.05 if light else 1.25
+		_damage_smoke.initial_velocity_max = 1.90 if light else 2.85
+		var puff := _damage_smoke.mesh as QuadMesh
+		var size := 1.05 if light else 1.65
+		var color := Vector3(0.62, 0.65, 0.68) if light else Vector3(0.30, 0.30, 0.32)
+		var opacity := 0.30 if light else 0.46
+		if wreck:
+			size = 2.05
+			color = Vector3(0.18, 0.17, 0.17)
+			opacity = 0.52
+		puff.size = Vector2.ONE * size
+		var material := puff.material as ShaderMaterial
+		material.set_shader_parameter("puff_color", color)
+		material.set_shader_parameter("puff_opacity", opacity)
+	if not _damage_smoke.emitting:
+		_damage_smoke.show()
+		_damage_smoke.restart()
+		_damage_smoke.emitting = true
+
+func react_to_impact(sequence: int, kick: Vector3, show_sparks: bool, quality: int) -> bool:
+	if sequence <= _seen_impact:
+		return false
+	_seen_impact = sequence
+	if kick.is_zero_approx():
+		return false
+	var local_kick := global_basis.inverse() * kick
+	_body_jolt = -Vector2(local_kick.x, local_kick.z) * 0.10
+	_jolt_age = 0.0
+	if show_sparks and kick.length_squared() >= 0.32:
+		_emit_contact_sparks(-local_kick, quality)
+	return true
+
+func _emit_contact_sparks(toward_contact: Vector3, quality: int) -> void:
+	var edge := maxf(absf(toward_contact.x) / spec.collision_half_size.x,
+		absf(toward_contact.z) / spec.collision_half_size.y)
+	if edge <= 0.001:
+		return
+	if not _impact_sparks:
+		var glow := StandardMaterial3D.new()
+		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow.albedo_color = Color("#ffac4f")
+		var shard := BoxMesh.new()
+		shard.size = Vector3(0.035, 0.092, 0.035)
+		shard.material = glow
+		_impact_sparks = CPUParticles3D.new()
+		_impact_sparks.mesh = shard
+		_impact_sparks.emitting = false
+		_impact_sparks.one_shot = true
+		_impact_sparks.explosiveness = 0.96
+		_impact_sparks.local_coords = false
+		_impact_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_impact_sparks.amount = 14 if quality > 0 else 9
+		_impact_sparks.lifetime = 0.29
+		_impact_sparks.spread = 68.0
+		_impact_sparks.gravity = Vector3.DOWN * 12.0
+		_impact_sparks.initial_velocity_min = 3.0
+		_impact_sparks.initial_velocity_max = 8.2
+		add_child(_impact_sparks)
+	_impact_sparks.position = toward_contact / edge
+	_impact_sparks.position.y = spec.wheel_radius * 1.1
+	_impact_sparks.direction = (Vector3.UP - toward_contact * 0.65).normalized()
+	_impact_sparks.restart()
+	_impact_sparks.emitting = true
 
 func set_exterior_layers(layers: int) -> void:
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
@@ -307,7 +424,11 @@ func animate_drive(delta: float, car: RacerSim.Car) -> void:
 	_lean = lerpf(_lean, clampf(car.turn * absf(speed) * 0.005, -0.08, 0.08), minf(delta * 8.0, 1.0))
 	_pitch = lerpf(_pitch, -0.03 if car.brake else (0.025 if car.boost else 0.0), minf(delta * 7.0, 1.0))
 	if shell:
-		shell.basis = Basis(_shell_roll_axis, _lean) * Basis(_shell_pitch_axis, _pitch) * _shell_rest
+		var jolt := Vector2.ZERO
+		if _jolt_age < 0.45:
+			jolt = _body_jolt * (cos(_jolt_age * 22.0) * exp(-_jolt_age * 10.0))
+			_jolt_age += delta
+		shell.basis = Basis(_shell_roll_axis, _lean + jolt.x) * Basis(_shell_pitch_axis, _pitch + jolt.y) * _shell_rest
 	for i in range(jets.size()):
 		jets[i].visible = car.boost
 		jets[i].scale.y = 0.85 + sin(Time.get_ticks_msec() * 0.047 + i) * 0.19

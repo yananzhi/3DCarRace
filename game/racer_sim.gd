@@ -14,6 +14,10 @@ const DRIFT_SWITCH_TIME := 0.16
 const DRIFT_COAST_STEER := 0.04
 const DRIFT_TURN_SCALE := 0.78
 const RESPAWN_PENALTY := 1.0
+const WRECK_RECOVERY_SECONDS := 3.0
+const DAMAGE_SPEED_THRESHOLD := 3.5
+
+enum Condition { HEALTHY, DAMAGED, CRITICAL, WRECKED }
 
 class Car extends RefCounted:
 	var spec: CarSpec
@@ -53,8 +57,41 @@ class Car extends RefCounted:
 	var impact_spin := 0.0
 	var impact_strength := 0.0
 	var impact_count := 0
+	var impact_kick := Vector3.ZERO
 	var tire_yaw_rate := 0.0
 	var nitro_pickups_collected := 0
+	var health := 100.0
+	var wreck_seconds_left := 0.0
+	var wreck_count := 0
+
+	func health_ratio() -> float:
+		return clampf(health / spec.max_health, 0.0, 1.0)
+
+	func condition() -> Condition:
+		var ratio := health_ratio()
+		if ratio <= 0.0:
+			return Condition.WRECKED
+		if ratio < 0.34:
+			return Condition.CRITICAL
+		if ratio < 0.72:
+			return Condition.DAMAGED
+		return Condition.HEALTHY
+
+	func power_factor() -> float:
+		match condition():
+			Condition.WRECKED:
+				return 0.0
+			Condition.CRITICAL:
+				return 0.59
+			Condition.DAMAGED:
+				return 0.82
+		return 1.0
+
+	func speed_limit() -> float:
+		return spec.top_speed * power_factor()
+
+	func wrecked() -> bool:
+		return health <= 0.0
 
 	func serialize() -> Array:
 		var flags := (1 if drifting else 0) | (2 if boost else 0) | (4 if brake else 0) \
@@ -63,7 +100,8 @@ class Car extends RefCounted:
 		return [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
 			progress, laps, next_gate, safe_s, safe_lane, lap_started_at, last_lap, best_lap,
 			finished_at, reset_seen, reset_until, penalty, slide_amount, impact_spin, impact_strength, impact_count,
-			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time, nitro_pickups_collected]
+			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time, nitro_pickups_collected,
+			health, wreck_seconds_left, wreck_count, impact_kick]
 
 	func apply_snapshot(data: Array) -> void:
 		position = data[0]
@@ -105,9 +143,14 @@ class Car extends RefCounted:
 		drift_steer = data[28]
 		drift_reverse_time = data[29]
 		nitro_pickups_collected = data[30]
+		health = data[31]
+		wreck_seconds_left = data[32]
+		wreck_count = data[33]
+		impact_kick = data[34]
 
 var track: RaceTrack
 var target_laps := 3
+var authoritative_damage := true
 
 func _init(course: RaceTrack = null, lap_count := 3) -> void:
 	track = course
@@ -141,6 +184,7 @@ static func _turn_rate(spec: CarSpec, speed: float, wheel_angle: float) -> float
 func spawn(spec: CarSpec, slot: int) -> Car:
 	var car := Car.new()
 	car.spec = spec
+	car.health = spec.max_health
 	var start := track.grid_position(slot)
 	_place(car, start.x, start.y)
 	car.safe_s = start.x
@@ -169,6 +213,7 @@ func _place(car: Car, distance: float, lane: float) -> void:
 	car.drift_reverse_time = 0.0
 	car.impact_spin = 0.0
 	car.impact_strength = 0.0
+	car.impact_kick = Vector3.ZERO
 	car.tire_yaw_rate = 0.0
 
 func step(car: Car, command: Array, elapsed: float, count_gates := true, nearby: Array[Car] = []) -> void:
@@ -201,10 +246,20 @@ func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
 		_finish_step(moving[i], previous[i], elapsed, true)
 
 func _drive(car: Car, command: Array, elapsed: float) -> bool:
-	car.lamps = command[5]
+	car.lamps = bool(command[5]) and not car.wrecked()
 	car.impact_spin *= exp(-4.5 * STEP)
 	car.impact_strength = move_toward(car.impact_strength, 0.0, 2.9 * STEP)
 	if car.retired:
+		return false
+	if car.wrecked():
+		car.reset_seen = maxi(car.reset_seen, int(command[6]))
+		if authoritative_damage:
+			car.wreck_seconds_left = maxf(0.0, car.wreck_seconds_left - STEP)
+			if car.wreck_seconds_left == 0.0:
+				_place(car, car.safe_s, car.safe_lane)
+				car.health = car.spec.max_health
+				car.nitro = 0.32
+				car.reset_until = elapsed + 1.2
 		return false
 	if car.finished_at > 0.0:
 		car.velocity = car.velocity.move_toward(Vector3.ZERO, 8.0 * STEP)
@@ -264,6 +319,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	if car.boost:
 		car.nitro = maxf(0.0, car.nitro - STEP / spec.nitro_seconds)
 	var force := 0.0
+	var performance_factor := car.power_factor()
 	if service_brake:
 		var braking := spec.braking * (0.68 if brake_drift else 1.0)
 		longitudinal = move_toward(longitudinal, 0.0, braking * STEP)
@@ -273,7 +329,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		elif not gas:
 			force = -5.1
 	elif gas:
-		force = _gas_acceleration(spec, maxf(0.0, longitudinal))
+		force = _gas_acceleration(spec, maxf(0.0, longitudinal)) * performance_factor
 	else:
 		var rolling_drag := 0.48 + speed * speed * 0.00035 if track.has_elevation else 1.22 + speed * speed * 0.0007
 		longitudinal = move_toward(longitudinal, 0.0, rolling_drag * STEP)
@@ -285,7 +341,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		force += spec.nitro_force
 	if track.has_elevation and (not foot_brake or absf(longitudinal) > 0.15):
 		force -= 9.81 * track.surface_forward_at(old_s).y * facing.dot(track.forward_at(old_s))
-	var limit := spec.top_speed + (spec.nitro_extra_speed if car.boost else 0.0)
+	var limit := (spec.top_speed + (spec.nitro_extra_speed if car.boost else 0.0)) * performance_factor
 	if longitudinal > limit:
 		longitudinal = move_toward(longitudinal, limit, 10.0 * STEP)
 	elif longitudinal < -MAX_REVERSE:
@@ -367,10 +423,14 @@ func _update_slide(car: Car, steer: float, can_drift: bool, drift_entry: bool) -
 			car.drift_direction = 0.0
 
 func _travel(car: Car) -> void:
+	if car.wrecked():
+		return
 	car.position += car.velocity * (STEP / CONTACT_STEPS)
 	_keep_on_course(car)
 
 func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) -> void:
+	if car.wrecked():
+		return
 	car.wheel_speed = car.velocity.dot(forward(car.yaw))
 	car.wrong_way = car.velocity.dot(track.forward_at(car.track_s)) < -5.0
 	if count_gates and car.finished_at == 0.0:
@@ -404,7 +464,7 @@ func _keep_on_course(car: Car) -> void:
 	_apply_impulse(car, -outside * impulse, arm)
 	var tangent := road_right.cross(Vector3.UP)
 	_apply_friction(car, arm, null, Vector3.ZERO, tangent, impulse * 0.095)
-	_record_impact(car, impulse)
+	_record_impact(car, -outside * impulse)
 
 func _update_progress(car: Car, previous: float, elapsed: float) -> void:
 	var checkpoints := track.checkpoints
@@ -458,6 +518,8 @@ func _solve_contacts(active: Array[Car]) -> bool:
 	return found
 
 func _contact(a: Car, b: Car) -> bool:
+	if a.wrecked() or b.wrecked():
+		return false
 	var offset := b.position - a.position
 	var size_a := a.spec.collision_half_size
 	var size_b := b.spec.collision_half_size
@@ -508,8 +570,8 @@ func _contact(a: Car, b: Car) -> bool:
 		_apply_impulse(a, -normal * impulse, arm_a)
 		_apply_impulse(b, normal * impulse, arm_b)
 		_apply_friction(a, arm_a, b, arm_b, tangent, impulse * 0.18)
-		_record_impact(a, impulse)
-		_record_impact(b, impulse)
+		_record_impact(a, -normal * impulse)
+		_record_impact(b, normal * impulse)
 	_keep_on_course(a)
 	_keep_on_course(b)
 	return true
@@ -542,9 +604,28 @@ static func _apply_friction(a: Car, arm_a: Vector3, b: Car, arm_b: Vector3, tang
 	if b != null:
 		_apply_impulse(b, friction, arm_b)
 
-static func _record_impact(car: Car, normal_impulse: float) -> void:
-	var change_in_speed := normal_impulse / car.spec.mass_kg
+func _record_impact(car: Car, normal_impulse: Vector3) -> void:
+	var change_in_speed := normal_impulse.length() / car.spec.mass_kg
 	if change_in_speed >= 1.65:
 		var strength := clampf(change_in_speed / 14.0, 0.0, 1.0)
 		car.impact_strength = maxf(car.impact_strength, strength)
 		car.impact_count += 1
+		car.impact_kick = normal_impulse.normalized() * strength
+	if not authoritative_damage or car.wrecked():
+		return
+	# The same impulse hurts the lighter car more. Grazing impacts stay below the damage threshold.
+	var excess := change_in_speed - DAMAGE_SPEED_THRESHOLD
+	if excess <= 0.0:
+		return
+	var damage := (0.9 * excess + 0.11 * excess * excess) / car.spec.damage_resistance
+	car.health = maxf(0.0, car.health - damage)
+	if car.wrecked():
+		car.wreck_count += 1
+		car.wreck_seconds_left = WRECK_RECOVERY_SECONDS
+		car.velocity = Vector3.ZERO
+		car.wheel_speed = 0.0
+		car.wrong_way = false
+		car.boost = false
+		car.drifting = false
+		car.slide_amount = 0.0
+		car.lamps = false

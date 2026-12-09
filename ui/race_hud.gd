@@ -15,6 +15,11 @@ var notice: Label
 var nitro_segments: Array[ProgressBar] = []
 var nitro_title: Label
 var nitro_level: Label
+var health_status: Label
+var health_value: Label
+var health_bar: ProgressBar
+var _health_fill: StyleBoxFlat
+var _previous_condition := -1
 var counter: Label
 var overlay: Control
 var settings_open := false
@@ -90,6 +95,25 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 		reserve.add_child(segment)
 		nitro_segments.append(segment)
 
+	var durability := RaceUI.card(self, Rect2(0.033, 0.795, 0.19, 0.0), Vector4.ZERO, 0.82, 5)
+	var durability_row := RaceUI.box_horizontal(6)
+	durability.add_child(durability_row)
+	health_status = RaceUI.label("车况完好", 15)
+	health_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	durability_row.add_child(health_status)
+	health_value = RaceUI.label("", 18, RaceUI.TEXT, true)
+	durability_row.add_child(health_value)
+	health_bar = ProgressBar.new()
+	health_bar.max_value = 1.0
+	health_bar.step = 0.0
+	health_bar.show_percentage = false
+	health_bar.custom_minimum_size.y = 7.0
+	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_health_fill = RaceUI.flat(Color("#8fceb0"), Color.TRANSPARENT, 1)
+	health_bar.add_theme_stylebox_override("background", empty)
+	health_bar.add_theme_stylebox_override("fill", _health_fill)
+	durability.add_child(health_bar)
+
 	counter = RaceUI.label("", 140, RaceUI.AMBER, true)
 	counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	counter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -139,6 +163,7 @@ func update_key_labels(keys: RaceKeyBindings) -> void:
 func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int, position: int,
 		count: int, marks: Array, record: float, finish_remaining: float) -> void:
 	speed.text = "%03d" % roundi(car.velocity.length() * 3.6)
+	_update_health(car)
 	for i in nitro_segments.size():
 		var segment := nitro_segments[i]
 		segment.value = car.nitro - i * segment.max_value
@@ -169,7 +194,9 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 		counter.text = str(maxi(1, ceili(starts_in)))
 	elif phase == RoadRace.Stage.RUNNING:
 		counter.text = "GO" if elapsed < 0.8 else ""
-		if car.wrong_way:
+		if car.wrecked():
+			notice.text = "车辆撞毁  ·  %d 秒后回检查点" % maxi(1, ceili(car.wreck_seconds_left))
+		elif car.wrong_way:
 			notice.text = _reset_hint
 		elif car.finished_at > 0.0:
 			notice.text = "已完赛   ·   等待其他车手"
@@ -179,6 +206,28 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 		counter.text = ""
 	map.markers = marks
 	map.queue_redraw()
+
+func _update_health(car: RacerSim.Car) -> void:
+	health_bar.value = car.health_ratio()
+	health_value.text = "%d / %d" % [ceili(car.health), roundi(car.spec.max_health)]
+	var condition := car.condition()
+	if condition == _previous_condition:
+		return
+	_previous_condition = condition
+	match condition:
+		RacerSim.Condition.WRECKED:
+			health_status.text = "车辆撞毁"
+			_health_fill.bg_color = RaceUI.MUTED
+		RacerSim.Condition.CRITICAL:
+			health_status.text = "严重受损"
+			_health_fill.bg_color = RaceUI.HOT
+		RacerSim.Condition.DAMAGED:
+			health_status.text = "车身受损"
+			_health_fill.bg_color = RaceUI.AMBER
+		RacerSim.Condition.HEALTHY:
+			health_status.text = "车况完好"
+			_health_fill.bg_color = Color("#8fceb0")
+	health_status.add_theme_color_override("font_color", _health_fill.bg_color)
 
 func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 	if overlay:

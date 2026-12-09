@@ -15,6 +15,7 @@ var tires: AudioStreamPlayer
 var gravel: AudioStreamPlayer
 var cue: AudioStreamPlayer
 var contact: AudioStreamPlayer
+var _wreck: AudioStreamPlayer
 var nitro_jet: AudioStreamPlayer
 var nitro_cue: AudioStreamPlayer
 var engine_revs := IDLE_REVS
@@ -36,7 +37,8 @@ func setup(music: AudioStreamOggVorbis, music_volume: float) -> void:
 	tires = _voice(_looped(ASPHALT_SKID), QUIET_DB)
 	gravel = _voice(_synth(1, 1.0, true), QUIET_DB)
 	cue = _voice(null, -12.0)
-	contact = _voice(_synth(4, 0.23, false), -16.0)
+	contact = _voice(_synth(4, 0.27, false), -16.0)
+	_wreck = _voice(_synth(5, 0.53, false), -8.0)
 	nitro_jet = _voice(_looped(NITRO_JET), QUIET_DB)
 	nitro_cue = _voice(null, -14.0)
 	motor.play()
@@ -96,7 +98,7 @@ func _drive_engine(spec: CarSpec, speed: float, delta: float, driving: bool) -> 
 func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
 	var speed := car.velocity.length()
 	var kph := speed * 3.6
-	var driving := active and not car.retired and car.finished_at == 0.0
+	var driving := active and not car.retired and not car.wrecked() and car.finished_at == 0.0
 	_drive_engine(car.spec, absf(car.velocity.dot(RacerSim.forward(car.yaw))), delta, driving)
 	_drive_nitro(car.boost and driving, driving, speed, delta)
 	var squeal := 0.0
@@ -147,11 +149,18 @@ func _drive_nitro(boosting: bool, driving: bool, speed: float, delta: float) -> 
 	nitro_jet.pitch_scale = lerpf(nitro_jet.pitch_scale, pitch, 1.0 - exp(-delta * 8.0))
 
 func bump(strength: float) -> void:
-	if strength < 0.115 or (contact.playing and contact.get_playback_position() < 0.1):
+	if strength < 0.115:
 		return
-	contact.volume_db = lerpf(-27.0, -12.0, strength)
-	contact.pitch_scale = lerpf(1.22, 0.90, strength)
+	var level := lerpf(-26.0, -7.0, strength)
+	if contact.playing and contact.get_playback_position() < 0.085 and level < contact.volume_db + 5.0:
+		return
+	contact.volume_db = level
+	contact.pitch_scale = lerpf(1.23, 0.83, strength)
 	contact.play()
+
+func wreck() -> void:
+	contact.stop()
+	_wreck.play()
 
 func countdown(go: bool) -> void:
 	cue.stream = _synth(3 if go else 2, 0.22 if go else 0.11, false)
@@ -178,9 +187,14 @@ static func _synth(style: int, seconds: float, loop: bool) -> AudioStreamWAV:
 				sample = noise * 0.76 + sin(TAU * time * 210.0) * 0.10 * (1.0 + noise)
 			4:
 				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.45)
-				var thud := sin(TAU * (81.0 * time - 92.0 * time * time)) * exp(-time * 26.0)
-				var rattle := (noise * 0.48 + sin(TAU * time * 156.0) * 0.14) * exp(-time * 37.0)
-				sample = (thud * 0.67 + rattle) * minf(time * 480.0, 1.0)
+				var thud := sin(TAU * (78.0 * time - 54.0 * time * time)) * exp(-time * 20.0)
+				var crunch := noise * 0.57 * exp(-time * 35.0)
+				var metal := (sin(TAU * time * 433.0) * 0.14 + sin(TAU * time * 617.0) * 0.09) * exp(-time * 26.0)
+				sample = (thud * 0.79 + crunch + metal) * minf(time * 540.0, 1.0)
+			5:
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.61)
+				var boom := sin(TAU * (74.0 * time - 51.0 * time * time)) * exp(-time * 11.0)
+				sample = (0.62 * boom + 0.67 * noise * exp(-time * 21.0)) * minf(time * 620.0, 1.0)
 			_:
 				var frequency := 870.0 if style == 3 else 540.0
 				var envelope := minf(time * 150.0, 1.0) * pow(maxf(0.0, 1.0 - time / seconds), 1.6)

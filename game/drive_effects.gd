@@ -2,81 +2,119 @@ class_name DriveEffects
 extends Node3D
 
 const MARK_LIMIT := 320
+const VISIBLE_MARK_LIMIT := 112
+const MARK_RANGE := 78.0
+const MARK_LIFETIME := 24.0
+const MARK_REFRESH := 0.09
 var marks: MultiMesh
-var mark_at := 0
-var previous := Vector3(INF, 0, 0)
-var puffs: CPUParticles3D
-var puff_material: ShaderMaterial
+var _mark_transforms: Array[Transform3D] = []
+var _mark_dates := PackedFloat32Array()
+var _next_mark := 0
+var _mark_count := 0
+var _clock := 0.0
+var _refresh_at := 0.0
+var _previous := Vector3(INF, 0, 0)
+var _puffs: CPUParticles3D
+var _puff_material: ShaderMaterial
 var _dusty := false
-var trail_y := 0.028
 
 func setup(quality: int) -> void:
-	var tire_patch := BoxMesh.new()
-	tire_patch.size = Vector3(0.21, 0.004, 1.0)
+	var tire_patch := PlaneMesh.new()
+	tire_patch.size = Vector2(0.21, 1.0)
 	var marks_node := MultiMeshInstance3D.new()
 	marks_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marks = MultiMesh.new()
 	marks.transform_format = MultiMesh.TRANSFORM_3D
 	marks.mesh = tire_patch
-	marks.instance_count = MARK_LIMIT
+	marks.instance_count = VISIBLE_MARK_LIMIT
 	marks.visible_instance_count = 0
 	marks_node.multimesh = marks
 	marks_node.material_override = DuskLighting.material(Color("#27222b"), 0, 0.92)
 	add_child(marks_node)
+	_mark_transforms.resize(MARK_LIMIT)
+	_mark_dates.resize(MARK_LIMIT)
 
-	puffs = CPUParticles3D.new()
-	puffs.amount = 29 if quality > 0 else 15
-	puffs.lifetime = 0.58
-	puffs.randomness = 0.7
-	puffs.emitting = false
-	puffs.local_coords = false
-	puffs.gravity = Vector3(0, 1.55, 0)
-	puffs.direction = Vector3.UP
-	puffs.spread = 82.0
-	puffs.initial_velocity_min = 0.8
-	puffs.initial_velocity_max = 3.0
-	puffs.scale_amount_min = 0.48
-	puffs.scale_amount_max = 1.1
-	puffs.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	puffs.emission_box_extents = Vector3(0.9, 0.04, 0.15)
+	_puffs = CPUParticles3D.new()
+	_puffs.amount = 29 if quality > 0 else 15
+	_puffs.lifetime = 0.58
+	_puffs.randomness = 0.7
+	_puffs.emitting = false
+	_puffs.local_coords = false
+	_puffs.gravity = Vector3(0, 1.55, 0)
+	_puffs.direction = Vector3.UP
+	_puffs.spread = 82.0
+	_puffs.initial_velocity_min = 0.8
+	_puffs.initial_velocity_max = 3.0
+	_puffs.scale_amount_min = 0.48
+	_puffs.scale_amount_max = 1.1
+	_puffs.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_puffs.emission_box_extents = Vector3(0.9, 0.04, 0.15)
 	var smoke_quad := QuadMesh.new()
 	smoke_quad.size = Vector2(1.25, 1.25)
-	puff_material = ShaderMaterial.new()
-	puff_material.shader = preload("res://game/tire_smoke.gdshader")
-	smoke_quad.material = puff_material
-	puffs.mesh = smoke_quad
-	puffs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(puffs)
+	_puff_material = ShaderMaterial.new()
+	_puff_material.shader = preload("res://game/tire_smoke.gdshader")
+	smoke_quad.material = _puff_material
+	_puffs.mesh = smoke_quad
+	_puffs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_puffs)
 
-func update_drive(_delta: float, car: RacerSim.Car, road_basis: Basis) -> void:
+func update_drive(delta: float, car: RacerSim.Car, road_basis: Basis) -> void:
+	_clock += delta
 	var rear := car.position + road_basis.z * car.spec.wheelbase * 0.5
-	puffs.position = rear + road_basis.y * 0.14
-	puffs.rotation.y = car.yaw
+	_puffs.position = rear + road_basis.y * 0.14
+	_puffs.rotation.y = car.yaw
 	var speed_squared := car.velocity.length_squared()
 	var skidding := (car.drifting and speed_squared > 170.0) or (car.dirt and speed_squared > 9.0)
-	puffs.emitting = skidding
+	_puffs.emitting = skidding
 	if skidding and car.dirt != _dusty:
 		_dusty = car.dirt
-		puff_material.set_shader_parameter("puff_color",
+		_puff_material.set_shader_parameter("puff_color",
 			Vector3(0.69, 0.47, 0.31) if _dusty else Vector3(0.51, 0.39, 0.41))
-	if not skidding:
-		previous.x = INF
+	if skidding:
+		_record_marks(car, road_basis, rear)
+	else:
+		_previous.x = INF
+	if _clock >= _refresh_at:
+		_refresh_at = _clock + MARK_REFRESH
+		_refresh_visible_marks(car.position)
+
+
+func _record_marks(car: RacerSim.Car, road_basis: Basis, rear: Vector3) -> void:
+	if not is_finite(_previous.x) or rear.distance_squared_to(_previous) > 20.0:
+		_previous = rear
 		return
-	if not is_finite(previous.x) or rear.distance_squared_to(previous) > 20.0:
-		previous = rear
-		return
-	var difference := rear - previous
+	var difference := rear - _previous
 	var distance := difference.length()
 	if distance < 0.57:
 		return
 	var right := road_basis.x * car.spec.collision_half_size.x * 0.84
-	var midpoint := (rear + previous) * 0.5
+	var midpoint := (rear + _previous) * 0.5
 	var forward_axis := difference.normalized()
 	var side_axis := road_basis.y.cross(forward_axis).normalized()
 	var mark_basis := Basis(side_axis, forward_axis.cross(side_axis), forward_axis)
 	for side: float in [-1.0, 1.0]:
-		var t := Transform3D(mark_basis.scaled_local(Vector3(1.0, 1.0, distance + 0.10)), midpoint + right * side + road_basis.y * trail_y)
-		marks.set_instance_transform(mark_at % MARK_LIMIT, t)
-		mark_at += 1
-	marks.visible_instance_count = mini(mark_at, MARK_LIMIT)
-	previous = rear
+		_mark_transforms[_next_mark] = Transform3D(
+			mark_basis.scaled_local(Vector3(1.0, 1.0, distance + 0.10)),
+			midpoint + right * side + road_basis.y * 0.028)
+		_mark_dates[_next_mark] = _clock
+		_next_mark = (_next_mark + 1) % MARK_LIMIT
+		_mark_count = mini(_mark_count + 1, MARK_LIMIT)
+	_previous = rear
+
+
+func _refresh_visible_marks(position: Vector3) -> void:
+	# A MultiMesh culls the batch as a whole. Upload only nearby, recent marks.
+	var visible_count := 0
+	for age in _mark_count:
+		var index := posmod(_next_mark - 1 - age, MARK_LIMIT)
+		if _clock - _mark_dates[index] >= MARK_LIFETIME:
+			_mark_count = age
+			break
+		var transform := _mark_transforms[index]
+		if transform.origin.distance_squared_to(position) > MARK_RANGE * MARK_RANGE:
+			continue
+		marks.set_instance_transform(visible_count, transform)
+		visible_count += 1
+		if visible_count == VISIBLE_MARK_LIMIT:
+			break
+	marks.visible_instance_count = visible_count

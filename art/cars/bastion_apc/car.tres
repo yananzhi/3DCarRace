@@ -1,0 +1,44 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/bastion_apc/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/bastion_apc/body.glb" id="2_body"]
+[ext_resource type="PackedScene" path="res://art/cars/bastion_apc/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/bastion_apc/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "bastion_apc"
+display_name = "Bastion B6 APC"
+display_name_local = "堡垒 B6 重型装甲运兵车"
+model = ExtResource("2_body")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 59.0
+acceleration = 7.6
+braking = 10.8
+grip = 8.0
+slide_grip = 1.96
+steer_lock = 0.36
+wheelbase = 3.91
+wheel_radius = 0.565
+collision_half_size = Vector2(1.246, 3.13)
+mass_kg = 7600.0
+max_health = 320.0
+damage_resistance = 2.2
+engine_pitch = 0.71
+nitro_seconds = 2.85
+nitro_force = 5.45
+nitro_extra_speed = 4.0
+default_paint = Color(0.411765, 0.443137, 0.325490, 1)
+exhaust_offset = Vector3(0.756, 0.791, 3.11)
+showroom_framing = Vector2(-2.18, 1.63)
+showroom_shadow_size = Vector2(6.14, 9.36)
+showroom_camera_scale = 1.70
+paint_material_key = "Bastion Field Enamel"
+headlight_material_key = "Bastion Headlight Lens"
+taillight_material_key = "Bastion Rear Stoplight"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 1.187, -3.231)
+driver_eye = Vector3(-0.46, 1.79, -0.68)
+handling_rating = 1
+drift_rating = 1

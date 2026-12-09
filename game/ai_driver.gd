@@ -38,13 +38,15 @@ func _init(level: int = Level.STANDARD, slot: int = 0) -> void:
 
 
 func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: float) -> Array:
-	if car.retired or car.finished_at > 0.0:
+	if car.retired or car.finished_at > 0.0 or car.wrecked():
+		_stalled_since = -1.0
 		return RacerSim.neutral(true, _reset_token)
 
 	var speed := car.velocity.length()
 	var fast := difficulty >= Level.EXPERT
+	var speed_limit := car.speed_limit()
 	if elapsed >= _next_speed_plan:
-		_plan_speed(track, car.track_s, car.spec)
+		_plan_speed(track, car.track_s, speed_limit)
 		_next_speed_plan = elapsed + 0.075
 	if elapsed >= _next_lane_choice:
 		_choose_lane(track, car, cars, speed)
@@ -70,7 +72,7 @@ func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: flo
 
 	var target_speed := _traffic_speed(track, car, cars)
 	var foot_brake := speed > target_speed + (0.32 if fast else 0.23)
-	var gas := speed < target_speed - 0.02 or (fast and target_speed == car.spec.top_speed and not foot_brake)
+	var gas := speed < target_speed - 0.02 or (fast and target_speed == speed_limit and not foot_brake)
 	var nitro := fast and car.laps == 0 and car.progress < 150.0 and _open_straight and speed > 21.0 \
 		and speed < target_speed - 6.0 and car.nitro > 0.06 and absf(steer) < 0.12
 	var tap_brake := false
@@ -102,7 +104,7 @@ func _can_drift(track: RaceTrack, car: RacerSim.Car, speed: float, steer: float)
 	if car.dirt or car.slide_amount > 0.0 or speed < 25.0 or absf(steer) < 0.10 \
 		or absf(car.lateral - _lane) > 1.4 or car.impact_strength > 0.08:
 		return false
-	if _corner_speed < minf(TOP_SPEED[difficulty], car.spec.top_speed) - 1.0:
+	if _corner_speed < minf(TOP_SPEED[difficulty], car.speed_limit()) - 1.0:
 		return false
 	if _last_drift_s >= 0.0 and fposmod(car.track_s - _last_drift_s, track.length) < 290.0:
 		return false
@@ -116,8 +118,8 @@ func _can_drift(track: RaceTrack, car: RacerSim.Car, speed: float, steer: float)
 		and absf(entry_turn) < 0.95 and absf(exit_turn) < 1.0
 
 
-func _plan_speed(track: RaceTrack, distance: float, spec: CarSpec) -> void:
-	var top := minf(TOP_SPEED[difficulty], spec.top_speed)
+func _plan_speed(track: RaceTrack, distance: float, speed_limit: float) -> void:
+	var top := minf(TOP_SPEED[difficulty], speed_limit)
 	var fast := difficulty >= Level.EXPERT
 	_corner_speed = top
 	_open_straight = true
@@ -148,16 +150,17 @@ func _choose_lane(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, speed: 
 	for candidate in [clear_lane] + lanes:
 		var cost := absf(candidate - clear_lane) * 0.31 + absf(candidate - _lane_goal) * 0.23
 		for other: RacerSim.Car in opponents:
-			if other == car or other.retired or other.finished_at > 0.0:
+			if other == car or other.retired or other.finished_at > 0.0 or other.wrecked():
 				continue
 			var separation := _gap(track, car, other)
 			if separation < -6.0 or separation > look:
 				continue
 			var clearance := absf(candidate - other.lateral)
-			if clearance < CAR_CLEARANCE:
+			var required_clearance := _clearance(car, other)
+			if clearance < required_clearance:
 				var proximity := 1.0 - clampf(maxf(separation, 0.0) / look, 0.0, 1.0)
 				var closing := clampf((speed - other.velocity.length()) / 12.0, 0.0, 1.0)
-				cost += (1.0 - clearance / CAR_CLEARANCE) * (4.0 + closing * 7.0) * proximity
+				cost += (1.0 - clearance / required_clearance) * (4.0 + closing * 7.0) * proximity
 		if cost < best_cost:
 			best_cost = cost
 			best_lane = candidate
@@ -165,20 +168,25 @@ func _choose_lane(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, speed: 
 
 
 func _traffic_speed(track: RaceTrack, car: RacerSim.Car, cars: Dictionary) -> float:
-	var target_speed := _corner_speed
+	var target_speed := minf(_corner_speed, car.speed_limit())
 	var look := 120.0 if difficulty >= Level.EXPERT else 60.0
 	for other: RacerSim.Car in cars.values():
-		if other == car or other.retired or other.finished_at > 0.0:
+		if other == car or other.retired or other.finished_at > 0.0 or other.wrecked():
 			continue
 		var separation := _gap(track, car, other)
 		if separation <= 0.0 or separation > look:
 			continue
 		var clearance := minf(absf(car.lateral - other.lateral), absf(_lane - other.lateral))
-		if clearance < CAR_CLEARANCE:
+		if clearance < _clearance(car, other):
 			var other_speed := other.velocity.dot(track.forward_at(other.track_s))
-			var usable_gap := maxf(0.0, separation - 5.1)
+			var vehicle_gap := car.spec.collision_half_size.y + other.spec.collision_half_size.y + 0.65
+			var usable_gap := maxf(0.0, separation - maxf(5.1, vehicle_gap))
 			target_speed = minf(target_speed, maxf(2.2, other_speed + usable_gap * 1.25))
 	return target_speed
+
+
+func _clearance(car: RacerSim.Car, other: RacerSim.Car) -> float:
+	return maxf(CAR_CLEARANCE, car.spec.collision_half_size.x + other.spec.collision_half_size.x + 0.40)
 
 
 func _gap(track: RaceTrack, car: RacerSim.Car, other: RacerSim.Car) -> float:

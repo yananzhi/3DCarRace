@@ -18,6 +18,8 @@ extends Resource
 @export var wheel_radius := 0.355
 @export var collision_half_size := Vector2(0.96, 2.28)
 @export var mass_kg := 1450.0
+@export_range(1.0, 500.0, 1.0) var max_health := 100.0
+@export_range(0.5, 4.0, 0.05) var damage_resistance := 1.0
 @export var engine_pitch := 1.0
 @export var nitro_seconds := 4.0
 @export var nitro_force := 9.0

@@ -23,8 +23,20 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $DepsDir = Join-Path $RepoRoot "DEPS"
 $GodotDir = Join-Path $DepsDir "godot-$GodotVersion"
-$GodotExe = Join-Path $GodotDir "Godot_v${GodotVersion}-stable_win64.exe"
-$GodotConsole = Join-Path $GodotDir "Godot_v${GodotVersion}-stable_win64_console.exe"
+$OnMac = $IsMacOS -eq $true
+if ($OnMac) {
+  $GodotExe = Join-Path $GodotDir "Godot.app/Contents/MacOS/Godot"
+  $GodotConsole = $GodotExe
+  $EditorArchive = "Godot_v${GodotVersion}-stable_macos.universal.zip"
+  $TemplateRoot = Join-Path $env:HOME "Library/Application Support/Godot/export_templates"
+  $Curl = "/usr/bin/curl"
+} else {
+  $GodotExe = Join-Path $GodotDir "Godot_v${GodotVersion}-stable_win64.exe"
+  $GodotConsole = Join-Path $GodotDir "Godot_v${GodotVersion}-stable_win64_console.exe"
+  $EditorArchive = "Godot_v${GodotVersion}-stable_win64.exe.zip"
+  $TemplateRoot = Join-Path $env:APPDATA "Godot/export_templates"
+  $Curl = "curl.exe"
+}
 $BaseUrl = "https://github.com/godotengine/godot/releases/download/${GodotVersion}-stable"
 
 function Get-ProxyArg {
@@ -38,7 +50,7 @@ function Get-ProxyArg {
 function Download-File([string]$Url, [string]$Dest) {
   Write-Host "[deps] 下载 $Url"
   $proxyArgs = Get-ProxyArg
-  & curl.exe --fail -L --retry 3 @proxyArgs -o $Dest $Url
+  & $Curl --fail -L --retry 3 @proxyArgs -o $Dest $Url
   if ($LASTEXITCODE -ne 0) { throw "下载失败: $Url" }
 }
 
@@ -48,15 +60,20 @@ function Ensure-Godot {
     return
   }
   New-Item -ItemType Directory -Force -Path $GodotDir | Out-Null
-  $zip = Join-Path $GodotDir "Godot_v${GodotVersion}-stable_win64.exe.zip"
-  Download-File "$BaseUrl/Godot_v${GodotVersion}-stable_win64.exe.zip" $zip
+  $zip = Join-Path $GodotDir $EditorArchive
+  Download-File "$BaseUrl/$EditorArchive" $zip
   Write-Host "[deps] 解压编辑器..."
-  Expand-Archive -Path $zip -DestinationPath $GodotDir -Force
-  if (-not (Test-Path $GodotExe)) { throw "解压后仍找不到 $GodotExe" }
+  if ($OnMac) {
+    & /usr/bin/ditto -x -k $zip $GodotDir
+    if ($LASTEXITCODE -ne 0) { throw "解压 macOS 编辑器失败" }
+  } else {
+    Expand-Archive -Path $zip -DestinationPath $GodotDir -Force
+  }
+  if (-not (Test-Path $GodotConsole)) { throw "解压后仍找不到 $GodotConsole" }
 }
 
 function Ensure-Templates([string[]]$Names) {
-  $tplDir = Join-Path $env:APPDATA "Godot/export_templates/${GodotVersion}.stable"
+  $tplDir = Join-Path $TemplateRoot "${GodotVersion}.stable"
   $missing = @($Names | Where-Object { -not (Test-Path -LiteralPath (Join-Path $tplDir $_) -PathType Leaf) })
   if ($missing.Count -eq 0) {
     Write-Host "[deps] 导出模板已就绪: $tplDir"
@@ -111,6 +128,10 @@ Ensure-Templates $templates
 $ver = (& $GodotConsole --version 2>&1 | Out-String).Trim()
 Write-Host "[build] Godot 版本: $ver"
 if (-not $ver.StartsWith($GodotVersion)) { throw "版本不符: 期望 $GodotVersion，实际 $ver" }
+
+Write-Host "[build] 导入项目资源"
+& $GodotConsole --headless --path $RepoRoot --editor --import
+if ($LASTEXITCODE -ne 0) { throw "导入资源失败，退出码 $LASTEXITCODE" }
 
 Export-Game $Preset $Output
 if ($MacZip) { Export-Game "macOS" $macOutput }

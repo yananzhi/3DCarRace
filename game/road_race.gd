@@ -13,8 +13,10 @@ const VISUAL_SNAP_DISTANCE := 12.0
 const BUMPER_EYE_HEIGHT := 1.0
 const CABIN_PITCH := 4.2
 const CABIN_MIN_HORIZONTAL_FOV := 98.0
+const DAMAGE_EFFECT_RANGE := 88.0
 const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
+const WreckBurst := preload("res://game/wreck_burst.gd")
 
 var track: RaceTrack
 var track_spec: TrackSpec
@@ -24,6 +26,8 @@ var roster: Dictionary
 var cars: Dictionary = {}
 var ai: Dictionary = {}
 var visuals: Dictionary = {}
+var _wreck_bursts: Dictionary = {}
+var _seen_wrecks: Dictionary = {}
 var paints: Dictionary
 var _contact_proxies: Dictionary = {}
 var _commands: Dictionary = {}
@@ -69,10 +73,11 @@ var _local_shadow: MeshInstance3D
 var _frame_sample_seconds := 0.0
 var _frame_sample_count := 0
 var _steering_input := 0.0
-var _observed_impact := 0
 var _server_impact_count := 0
 var _server_impact_strength := 0.0
+var _server_impact_kick := Vector3.ZERO
 var _camera_tremor := 0.0
+var _camera_hit_direction := Vector3.ZERO
 var _tremor_phase := 0.0
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec) -> void:
@@ -87,6 +92,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	track = track_spec.course.instantiate() as RaceTrack
 	add_child(track)
 	sim = RacerSim.new(track, 0 if is_practice else track_spec.race_laps)
+	sim.authoritative_damage = authority_game
 	var has_graphics := DisplayServer.get_name() != "headless"
 	if has_graphics:
 		track.build_visuals(profile.quality)
@@ -274,7 +280,7 @@ func _simulate_local(command: Array, at_time: float) -> void:
 	var nearby: Array[RacerSim.Car] = []
 	for peer: int in _contact_proxies:
 		var remote: RacerSim.Car = cars[peer]
-		if remote.retired or remote.finished_at > 0.0:
+		if remote.retired or remote.finished_at > 0.0 or remote.wrecked():
 			continue
 		var forecast := remote.position + remote.velocity * ahead
 		if forecast.distance_squared_to(car.position) > 64.0:
@@ -328,6 +334,7 @@ func accept_snapshot(state: Dictionary) -> void:
 		if peer == id:
 			_server_impact_count = car.impact_count
 			_server_impact_strength = car.impact_strength
+			_server_impact_kick = car.impact_kick
 			prediction_offset += before - car.position
 	if cars.has(id) and stage == Stage.RUNNING:
 		elapsed = server_time
@@ -390,12 +397,17 @@ func _update_vehicle_visuals(delta: float) -> void:
 	var physics_phase := Engine.get_physics_interpolation_fraction() * RacerSim.STEP if moving else 0.0
 	var remote_frame_time := minf(frame_time, maxf(0.0, REMOTE_VISUAL_HORIZON - _remote_visual_ahead))
 	_remote_visual_ahead += remote_frame_time
+	var player_position: Vector3 = cars[id].position
 	for peer: int in visuals:
 		var car: RacerSim.Car = cars[peer]
 		var rig: RoadCarVisual = visuals[peer]
 		if car.retired:
 			rig.visible = false
+			rig.update_damage_smoke(car.condition(), false, profile.quality)
 			continue
+		var wrecked := car.wrecked()
+		rig.set_wrecked(wrecked)
+		_update_wreck_burst(peer, car)
 		var ahead := physics_phase
 		var travel_time := frame_time
 		if not authority_game and peer != id:
@@ -422,7 +434,35 @@ func _update_vehicle_visuals(delta: float) -> void:
 			rig.basis = track.surface_basis_at(station, lerp_angle(yaw + yaw_rate * travel_time, heading, weight))
 		else:
 			rig.rotation.y = lerp_angle(rig.rotation.y + yaw_rate * travel_time, heading, weight)
+		var nearby := car.position.distance_squared_to(player_position) <= DAMAGE_EFFECT_RANGE * DAMAGE_EFFECT_RANGE
+		var use_server_impact := peer == id and not authority_game
+		var hit_sequence := _server_impact_count if use_server_impact else car.impact_count
+		var hit_kick := _server_impact_kick if use_server_impact else car.impact_kick
+		var new_impact := rig.react_to_impact(hit_sequence, hit_kick, nearby and not wrecked, profile.quality)
+		if new_impact and peer == id and not wrecked:
+			var strength := hit_kick.length()
+			_kick_camera(hit_kick, strength)
+			audio.bump(strength)
+		rig.update_damage_smoke(car.condition(), nearby, profile.quality)
 		rig.animate_drive(delta, car)
+
+func _update_wreck_burst(peer: int, car: RacerSim.Car) -> void:
+	if car.wreck_count == _seen_wrecks.get(peer, 0):
+		return
+	_seen_wrecks[peer] = car.wreck_count
+	if not car.wrecked():
+		return
+	if not _wreck_bursts.has(peer):
+		var effect := WreckBurst.new()
+		add_child(effect)
+		effect.setup(profile.quality)
+		_wreck_bursts[peer] = effect
+	var burst: WreckBurst = _wreck_bursts[peer]
+	var width := car.spec.collision_half_size.x
+	burst.burst(car.position + Vector3.UP * (0.8 * width), width)
+	if peer == id:
+		_kick_camera(car.impact_kick, 1.0)
+		audio.wreck()
 
 func _prioritize_night_beams(me: RacerSim.Car) -> void:
 	var nearby: Array[int] = []
@@ -450,9 +490,10 @@ func _process(delta: float) -> void:
 	var me: RacerSim.Car = cars[id]
 	if track_spec.night_lighting:
 		_prioritize_night_beams(me)
+	_camera_tremor = move_toward(_camera_tremor, 0.0, delta * 2.8)
+	_tremor_phase += delta * 48.0
 	_update_vehicle_visuals(delta)
 	if camera:
-		_update_impact_feedback(me, delta)
 		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
 		_update_camera(me, delta)
 		_adjust_render_scale(delta)
@@ -478,17 +519,24 @@ func _process(delta: float) -> void:
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
 		marks, profile.best_lap(track_spec.id, me.spec.id) if is_practice else 0.0, remaining)
 
-func _update_impact_feedback(car: RacerSim.Car, delta: float) -> void:
-	_camera_tremor = move_toward(_camera_tremor, 0.0, delta * 3.6)
-	_tremor_phase += delta * 48.0
-	var impact_count := car.impact_count if authority_game else _server_impact_count
-	if impact_count <= _observed_impact:
+func _kick_camera(kick: Vector3, strength: float) -> void:
+	if strength < _camera_tremor:
 		return
-	_observed_impact = impact_count
-	var strength := car.impact_strength if authority_game else _server_impact_strength
-	_camera_tremor = maxf(_camera_tremor, strength)
+	_camera_tremor = strength
+	_camera_hit_direction = kick.normalized()
 	_tremor_phase = 0.0
-	audio.bump(strength)
+
+func _camera_shake(right: Vector3, up: Vector3) -> Vector3:
+	if _camera_tremor == 0.0:
+		return Vector3.ZERO
+	var kick := _camera_hit_direction * cos(_tremor_phase * 0.63) * 0.25
+	var shudder := right * sin(_tremor_phase) * 0.17 + up * cos(_tremor_phase * 0.74) * 0.13
+	return (kick + shudder) * _camera_tremor
+
+func _tilt_camera_from_impact(right: Vector3, scale: float) -> void:
+	if _camera_tremor > 0.0:
+		var roll := _camera_hit_direction.dot(right) * cos(_tremor_phase * 0.65) * 0.045
+		camera.rotate_object_local(Vector3.BACK, roll * _camera_tremor * scale)
 
 func _adjust_render_scale(delta: float) -> void:
 	if stage != Stage.RUNNING or paused_menu:
@@ -531,19 +579,22 @@ func _update_camera(car: RacerSim.Car, delta: float, snap := false) -> void:
 	var distance := 6.5 + minf(speed * 0.033, 1.75) + 2.65 * _boost_camera_weight
 	var boom := -_camera_facing * distance + Vector3.UP * (2.8 + speed * 0.009)
 	_camera_boom = boom if snap else _camera_boom.lerp(boom, camera_lerp)
-	var shake := (_camera_facing.cross(Vector3.UP) * sin(_tremor_phase) * 0.15
-		+ Vector3.UP * cos(_tremor_phase * 0.73) * 0.095) * _camera_tremor
-	camera.position = pivot + _camera_boom + shake
+	var right := _camera_facing.cross(Vector3.UP).normalized()
+	camera.position = pivot + _camera_boom + _camera_shake(right, Vector3.UP)
 	var look_ahead := _camera_facing * (3.8 + minf(speed * 0.075, 4.0))
 	camera.look_at(pivot + look_ahead + Vector3.UP * 1.05)
+	_tilt_camera_from_impact(right, 1.0)
 
 func _drive_view(rig: RoadCarVisual, car: RacerSim.Car, speed: float, delta: float, camera_lerp: float) -> void:
 	var from_cabin := view == View.CABIN
 	var eye := car.spec.driver_eye if from_cabin else Vector3(0, BUMPER_EYE_HEIGHT, -car.spec.collision_half_size.y + 0.08)
 	var facing := -rig.basis.z
-	camera.position = rig.position + rig.basis * eye
+	var eye_position := rig.position + rig.basis * eye
+	var shake_scale := 0.42 if from_cabin else 0.54
+	camera.position = eye_position + _camera_shake(rig.basis.x, rig.basis.y) * shake_scale
 	var drop := tan(deg_to_rad(CABIN_PITCH)) * 26.0 if from_cabin else 0.7
-	camera.look_at(camera.position + facing * 26.0 - rig.basis.y * drop)
+	camera.look_at(eye_position + facing * 26.0 - rig.basis.y * drop)
+	_tilt_camera_from_impact(rig.basis.x, shake_scale)
 	var fov := 67.0 + minf(speed * 0.045, 2.8) + 3.5 * _boost_camera_weight
 	if from_cabin:
 		var size := camera.get_viewport().get_visible_rect().size
