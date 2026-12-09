@@ -16,6 +16,7 @@ const CABIN_MIN_HORIZONTAL_FOV := 98.0
 const DAMAGE_EFFECT_RANGE := 88.0
 const NIGHT_WARMUP_AHEAD := 120.0
 const WARMUP_SECTIONS := 5
+const GRID_APPROACH_WARMUP_DISTANCES := [50.0, 42.0, 34.0, 24.0]
 const TRACE_LONG_FRAME_US := 50_000
 const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
@@ -85,6 +86,10 @@ var _tremor_phase := 0.0
 var _loading: CanvasLayer
 var _trace_race := false
 var _trace_frame_start_us := 0
+var _trace_frame_tick := 0
+var _trace_frame_time := 0.0
+var _trace_frame_phase := Stage.WAITING
+var _trace_frame_station := 0.0
 var _trace_update_end_us := 0
 var _trace_draw_start_us := 0
 var _trace_draw_end_us := 0
@@ -182,9 +187,10 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	if _trace_race:
 		var ready_us := Time.get_ticks_usec()
 		var engine: Dictionary = Engine.get_version_info()
-		_trace_timing("race_ready", setup_us, ready_us, "track=%s app=%s engine=%s platform=%s quality=%d graphics=%s warmup_us=%d opponent_warmup=%s hide_opponents=%s" % [
+		_trace_timing("race_ready", setup_us, ready_us, "track=%s app=%s engine=%s platform=%s quality=%d graphics=%s warmup_us=%d opponent_warmup=%s hide_opponents=%s track_warmup_stations=%d" % [
 			track_spec.id, ProjectSettings.get_setting("application/config/version"), engine["string"],
-			OS.get_name(), profile.quality, has_graphics, ready_us - warmup_us, _warm_opponents, _hide_opponents])
+			OS.get_name(), profile.quality, has_graphics, ready_us - warmup_us, _warm_opponents, _hide_opponents,
+			track_spec.graphics_warmup_stations.size() if has_graphics else 0])
 	if is_practice:
 		begin_countdown()
 	else:
@@ -291,6 +297,15 @@ func _warm_race_graphics() -> void:
 				opponent_poses[peer] = (visuals[peer] as RoadCarVisual).transform
 	if not opponent_poses.is_empty():
 		stations.insert(0, fposmod(car.track_s, track.length))
+		# Draw the actual grid from the chase camera as the headlights move into range.
+		# Compatibility drivers can compile a new variant even after the car was visible farther away.
+		for distance: float in GRID_APPROACH_WARMUP_DISTANCES:
+			_place_warmup_rig(rig, car.track_s - distance)
+			rig.position += rig.basis.x * car.lateral
+			_set_view(View.FOLLOW)
+			await RenderingServer.frame_post_draw
+			if not is_inside_tree():
+				return
 	for station in stations:
 		_place_warmup_rig(rig, station)
 		var slot := 0
@@ -656,10 +671,17 @@ func _process(delta: float) -> void:
 				draw_us = _trace_draw_end_us - _trace_draw_start_us
 				before_draw_us = _trace_draw_start_us - _trace_update_end_us
 				after_draw_us = now_us - _trace_draw_end_us
-			_trace_timing("long_frame", _trace_frame_start_us, now_us,
+			# Physics can catch up before this callback. Keep the location of the frame
+			# whose drawing we measured so it still matches the corresponding snapshots.
+			connection.trace_timing("long_frame", _trace_frame_tick, _trace_frame_time, _trace_frame_phase,
+				_trace_frame_start_us, now_us, _trace_frame_station,
 				"update_us=%d before_draw_us=%d draw_us=%d after_draw_us=%d %s" % [
 					_trace_update_end_us - _trace_frame_start_us, before_draw_us, draw_us, after_draw_us, _trace_render_detail])
 		_trace_frame_start_us = now_us
+		_trace_frame_tick = tick
+		_trace_frame_time = elapsed if authority_game else server_time
+		_trace_frame_phase = stage
+		_trace_frame_station = cars[id].track_s
 		_trace_draw_start_us = 0
 		_trace_draw_end_us = 0
 		_trace_render_detail = ""
