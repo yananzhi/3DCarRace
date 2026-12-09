@@ -396,6 +396,7 @@ func _settings() -> void:
 	_small_button(pane, "键位设置    →", "key_settings")
 	RaceUI.space(pane, 0, false, true)
 	_small_button(pane, "←   返回首页", "back")
+	_small_button(pane, "退出游戏", "quit")
 
 func _key_settings() -> void:
 	RaceUI.shade(self, 2)
