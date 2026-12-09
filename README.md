@@ -53,7 +53,7 @@
 | --- | --- | --- |
 | `Windows` | `builds/DuskRidge-Windows.exe` | Windows x64，内嵌 PCK |
 | `Linux` | `builds/DuskRidge-Linux.x86_64` | Linux x86_64 |
-| `macOS` | `builds/Dusk Ridge <版本>.app` 和 `builds/Dusk Ridge <版本>.dmg` | macOS 通用版，产物名称取自 `project.godot` 的版本号 |
+| `macOS` | Windows 上生成 `builds/Dusk Ridge <版本>.zip`，macOS 上生成同名 `.app` 和 `.dmg` | Intel 和 Apple 芯片通用，产物名称取自 `project.godot` 的版本号 |
 
 依赖来源（全部可自动下载，无需手动装）：
 - 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip` / `Godot_v4.6.3-stable_macos.universal.zip`
@@ -64,8 +64,11 @@
 编译方法（缺依赖会自动下载，失败会直接报错退出）：
 
 ```powershell
-# Windows（PowerShell）
+# 默认只导出 Windows
 powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1
+
+# 导出 Windows，并额外生成 macOS 通用版 ZIP
+powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -MacZip
 ```
 
 ```bash
@@ -79,7 +82,7 @@ bash tools/build_macos.sh
 bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 ```
 
-在开发环境中可直接打开生成的 `.app`。第三个参数接受 `.app` 或 `.dmg` 路径，两个产物使用同一目录和文件名主体。
+在 Mac 上解压 Windows 生成的 ZIP 即可得到 `.app`。macOS 构建脚本的第三个参数接受 `.app` 或 `.dmg` 路径，两个产物使用同一目录和文件名主体。
 
 需要走代理时设环境变量 `GODOT_PROXY`（或沿用 `HTTPS_PROXY` / `HTTP_PROXY`）：
 `$env:GODOT_PROXY="http://127.0.0.1:18889"` / `GODOT_PROXY=http://127.0.0.1:18889`。

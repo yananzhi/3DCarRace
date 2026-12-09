@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  一键打出 Dusk Ridge 的 Windows 版（工程化编译入口）。
+  打出 Dusk Ridge 的 Windows 版，可选 macOS 通用版 ZIP。
 .DESCRIPTION
   依赖全部收归在仓库的 DEPS/ 下（gitignore，不入库）：
     DEPS/godot-<version>/Godot_v<version>-stable_win64.exe
@@ -9,11 +9,14 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1
   tools/build_windows.ps1 -Preset Windows -GodotVersion 4.6.3
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -MacZip
 #>
 param(
   [string]$GodotVersion = "4.6.3",
   [string]$Preset = "Windows",
-  [string]$Output = "builds/DuskRidge-Windows.exe"
+  [string]$Output = "builds/DuskRidge-Windows.exe",
+  [switch]$MacZip
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,7 +38,7 @@ function Get-ProxyArg {
 function Download-File([string]$Url, [string]$Dest) {
   Write-Host "[deps] 下载 $Url"
   $proxyArgs = Get-ProxyArg
-  & curl.exe -L --retry 3 @proxyArgs -o $Dest $Url
+  & curl.exe --fail -L --retry 3 @proxyArgs -o $Dest $Url
   if ($LASTEXITCODE -ne 0) { throw "下载失败: $Url" }
 }
 
@@ -52,37 +55,63 @@ function Ensure-Godot {
   if (-not (Test-Path $GodotExe)) { throw "解压后仍找不到 $GodotExe" }
 }
 
-function Ensure-Templates {
+function Ensure-Templates([string[]]$Names) {
   $tplDir = Join-Path $env:APPDATA "Godot/export_templates/${GodotVersion}.stable"
-  $need = switch ($Preset) {
-    "Windows" { "windows_release_x86_64.exe" }
-    "Linux"   { "linux_release.x86_64" }
-    default   { throw "未知预设: $Preset（期望 Windows 或 Linux）" }
-  }
-  if (Test-Path (Join-Path $tplDir $need)) {
+  $missing = @($Names | Where-Object { -not (Test-Path -LiteralPath (Join-Path $tplDir $_) -PathType Leaf) })
+  if ($missing.Count -eq 0) {
     Write-Host "[deps] 导出模板已就绪: $tplDir"
     return
   }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
   New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
-  $tpz = Join-Path $tplDir "templates.tpz"
-  # .tpz 本质是 zip，体积约 1GB，只在缺模板时下一次
-  Download-File "$BaseUrl/Godot_v${GodotVersion}-stable_export_templates.tpz" $tpz
-  Write-Host "[deps] 解压导出模板..."
-  Expand-Archive -Path $tpz -DestinationPath $tplDir -Force
-  Remove-Item $tpz -Force -ErrorAction SilentlyContinue
-  if (-not (Test-Path (Join-Path $tplDir $need))) { throw "模板解压后仍缺 $need" }
+  $downloadId = [Guid]::NewGuid().ToString("N")
+  $tpz = Join-Path $tplDir "templates-$downloadId.tpz"
+  $staged = Join-Path $tplDir "template-$downloadId.tmp"
+  $archive = $null
+  try {
+    Download-File "$BaseUrl/Godot_v${GodotVersion}-stable_export_templates.tpz" $tpz
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($tpz)
+    foreach ($name in $missing) {
+      Write-Host "[deps] 解压导出模板: $name"
+      $entry = $archive.GetEntry("templates/$name")
+      if ($null -eq $entry -or $entry.Length -eq 0) { throw "模板包缺少 $name" }
+      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $staged)
+      Move-Item -LiteralPath $staged -Destination (Join-Path $tplDir $name) -Force
+    }
+  } finally {
+    if ($null -ne $archive) { $archive.Dispose() }
+    Remove-Item -LiteralPath $tpz, $staged -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Export-Game([string]$ExportPreset, [string]$Path) {
+  $outPath = Join-Path $RepoRoot $Path
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outPath) | Out-Null
+  Write-Host "[build] 导出预设 $ExportPreset -> $outPath"
+  & $GodotConsole --headless --path $RepoRoot --export-release $ExportPreset $outPath
+  if ($LASTEXITCODE -ne 0) { throw "导出 $ExportPreset 失败，退出码 $LASTEXITCODE" }
+  Get-Item -LiteralPath $outPath | Select-Object Name, Length, LastWriteTime
+}
+
+$templates = @(switch ($Preset) {
+  "Windows" { "windows_release_x86_64.exe" }
+  "Linux"   { "linux_release.x86_64" }
+  default   { throw "未知预设: $Preset（期望 Windows 或 Linux）" }
+})
+if ($MacZip) {
+  $templates += "macos.zip"
+  $projectConfig = Get-Content -LiteralPath (Join-Path $RepoRoot "project.godot") -Raw
+  if ($projectConfig -notmatch '(?m)^config/version="([^"]+)"') { throw "project.godot 缺少 config/version" }
+  $macOutput = "builds/Dusk Ridge $($Matches[1]).zip"
 }
 
 Ensure-Godot
-Ensure-Templates
+Ensure-Templates $templates
 
 $ver = (& $GodotConsole --version 2>&1 | Out-String).Trim()
 Write-Host "[build] Godot 版本: $ver"
 if (-not $ver.StartsWith($GodotVersion)) { throw "版本不符: 期望 $GodotVersion，实际 $ver" }
 
-$outPath = Join-Path $RepoRoot $Output
-Write-Host "[build] 导出预设 $Preset -> $outPath"
-& $GodotConsole --headless --path $RepoRoot --export-release $Preset $outPath
-if ($LASTEXITCODE -ne 0) { throw "导出失败，退出码 $LASTEXITCODE" }
-Get-Item $outPath | Select-Object Name, Length, LastWriteTime
+Export-Game $Preset $Output
+if ($MacZip) { Export-Game "macOS" $macOutput }
 Write-Host "[build] 成功"
