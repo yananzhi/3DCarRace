@@ -15,6 +15,7 @@ const CABIN_PITCH := 4.2
 const CABIN_MIN_HORIZONTAL_FOV := 98.0
 const DAMAGE_EFFECT_RANGE := 88.0
 const NIGHT_WARMUP_AHEAD := 120.0
+const WARMUP_SECTIONS := 5
 const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
 const WreckBurst := preload("res://game/wreck_burst.gd")
@@ -250,9 +251,19 @@ func _warm_race_graphics() -> void:
 		await _warm_cockpit_view()
 		if not is_inside_tree():
 			return
-		if track_spec.night_lighting:
-			# Midcourse reflections also see the lit bends and hillside.
-			_place_warmup_rig(rig, track.length * 0.60)
+
+	# Draw from around the course so resources outside the grid's view get used too.
+	var stations := PackedFloat32Array()
+	for section in range(1, WARMUP_SECTIONS):
+		stations.append(track.length * float(section) / WARMUP_SECTIONS)
+	stations.append_array(track_spec.graphics_warmup_stations)
+	for station in stations:
+		_place_warmup_rig(rig, station)
+		_set_view(View.FOLLOW)
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
+		if _cockpit and track_spec.night_lighting:
 			await _warm_cockpit_view()
 			if not is_inside_tree():
 				return
