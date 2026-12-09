@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/toyota_ae86/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/toyota_ae86/body.glb" id="2_body"]
+[ext_resource type="PackedScene" path="res://art/cars/toyota_ae86/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/toyota_ae86/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "toyota_ae86"
+display_name = "Toyota Sprinter Trueno AE86"
+display_name_local = "丰田 Sprinter Trueno AE86"
+model = ExtResource("2_body")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 56.7
+acceleration = 9.8
+braking = 14.8
+grip = 10.1
+slide_grip = 2.60
+steer_lock = 0.60
+wheelbase = 2.40
+wheel_radius = 0.295
+collision_half_size = Vector2(0.81, 2.10)
+mass_kg = 940.0
+engine_pitch = 1.14
+nitro_seconds = 3.8
+nitro_force = 8.8
+nitro_extra_speed = 5.5
+default_paint = Color(0.941, 0.941, 0.906, 1)
+exhaust_offset = Vector3(0.48, 0.218, 2.10)
+showroom_framing = Vector2(-1.52, 1.13)
+showroom_shadow_size = Vector2(3.81, 5.76)
+showroom_camera_scale = 0.91
+paint_material_key = "AE86 Factory Enamel"
+headlight_material_key = "AE86 Sealed Beam"
+foglight_material_key = "AE86 Selective Yellow"
+taillight_material_key = "AE86 Stop Lens"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.82, -1.92)
+driver_eye = Vector3(0.33, 1.10, 0.13)
+handling_rating = 4
+drift_rating = 5

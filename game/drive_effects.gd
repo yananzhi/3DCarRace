@@ -48,10 +48,9 @@ func setup(quality: int) -> void:
 	puffs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(puffs)
 
-func update_drive(_delta: float, car: RacerSim.Car) -> void:
-	var facing := RacerSim.forward(car.yaw)
-	var rear := car.position - facing * 1.36
-	puffs.position = rear + Vector3.UP * 0.14
+func update_drive(_delta: float, car: RacerSim.Car, road_basis: Basis) -> void:
+	var rear := car.position + road_basis.z * car.spec.wheelbase * 0.5
+	puffs.position = rear + road_basis.y * 0.14
 	puffs.rotation.y = car.yaw
 	var speed_squared := car.velocity.length_squared()
 	var skidding := (car.drifting and speed_squared > 170.0) or (car.dirt and speed_squared > 9.0)
@@ -70,11 +69,13 @@ func update_drive(_delta: float, car: RacerSim.Car) -> void:
 	var distance := difference.length()
 	if distance < 0.57:
 		return
-	var right := facing.cross(Vector3.UP) * 0.83
+	var right := road_basis.x * car.spec.collision_half_size.x * 0.84
 	var midpoint := (rear + previous) * 0.5
-	var yaw := atan2(difference.x, difference.z)
+	var forward_axis := difference.normalized()
+	var side_axis := road_basis.y.cross(forward_axis).normalized()
+	var mark_basis := Basis(side_axis, forward_axis.cross(side_axis), forward_axis)
 	for side: float in [-1.0, 1.0]:
-		var t := Transform3D(Basis(Vector3.UP, yaw).scaled_local(Vector3(1.0, 1.0, distance + 0.10)), midpoint + right * side + Vector3.UP * trail_y)
+		var t := Transform3D(mark_basis.scaled_local(Vector3(1.0, 1.0, distance + 0.10)), midpoint + right * side + road_basis.y * trail_y)
 		marks.set_instance_transform(mark_at % MARK_LIMIT, t)
 		mark_at += 1
 	marks.visible_instance_count = mini(mark_at, MARK_LIMIT)

@@ -29,6 +29,7 @@ extends Resource
 @export var showroom_camera_scale := 1.0
 @export var paint_material_key := "rosso lacca"
 @export var headlight_material_key := "porcelain led"
+@export var foglight_material_key := ""
 @export var taillight_material_key := "ruby light guide"
 @export var wheel_spin_axis := Vector3.BACK
 @export var lamp_offset := Vector3(0, 0.62, -1.93)

@@ -154,7 +154,9 @@ func _garage() -> void:
 	pane.add_theme_constant_override("separation", 6)
 	var car: CarSpec = options["preview_car"]
 	pane.add_child(RaceUI.label("车库", 24, RaceUI.AMBER))
-	pane.add_child(RaceUI.label(car.display_name.to_upper(), 46, RaceUI.TEXT, true))
+	var title := RaceUI.label(car.display_name.to_upper(), 46, RaceUI.TEXT, true)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pane.add_child(title)
 	if not car.display_name_local.is_empty():
 		pane.add_child(RaceUI.label(car.display_name_local, 17, RaceUI.SUBTLE))
 	RaceUI.line(pane)

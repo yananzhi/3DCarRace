@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/moonlit_pass/course.tscn" id="2"]
+[ext_resource type="AudioStreamOggVorbis" path="res://game/audio/music/《头文字D》主题曲「Rage Your Dream」.ogg" id="3"]
+[ext_resource type="Texture2D" path="res://world/tracks/moonlit_pass/preview.jpg" id="4"]
+
+[resource]
+script = ExtResource("1")
+id = "moonlit_pass"
+display_name = "月影山道"
+description = "夜里穿过杉林爬上山脊，再沿三道连续发卡弯下山。约 2.55 公里，高低相差约 72 米。"
+course = ExtResource("2")
+music = ExtResource("3")
+preview = ExtResource("4")
+night_lighting = true
+nitro_pickups = PackedVector2Array(164, -2.1, 592, 2.35, 960, -2.4, 1514, 2.1, 2048, -2.25, 2388, 2.5)

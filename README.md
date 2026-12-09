@@ -4,11 +4,13 @@
 
 键位可在首页或比赛暂停菜单的「键位设置」里更改，每项可设两个键。
 
-首页点「单人计时」，可在暮光公路与海港市街之间选择。单圈纪录按赛道和车型保存。海港市街是一条约 1.62 公里的城市环线，从高楼之间的主干道出发，经空中连廊和轨道高架进入港区。
+首页点「单人计时」选择赛道。单圈纪录按赛道和车型保存。海港市街是一条约 1.62 公里的城市环线，从高楼之间的主干道出发，经空中连廊和轨道高架进入港区。
 
-两条赛道的背景音乐在发车后循环播放。比赛中按 `Esc`，进入「设置」可切换背景音乐和调节音乐音量。设置会立即生效并保存在本机。
+月影山道是约 2.55 公里的夜间环线，从谷地爬上山脊，再经过三道发卡弯下山，最高处比最低处高约 72 米。夜间默认开灯，按 `L` 控制车灯。用路肩反光片和弯道箭头判断走向。
 
-有效漂移会持续补充氮气，右下角显示三格储量。驶过蓝色氮气瓶会直接充满，两张赛道上的氮气瓶都在拾取九秒后刷新。局域网比赛开局恰好有两名真人时，赛道不出现氮气瓶，仍可通过漂移补充氮气。AI 不计入真人人数。喷射时跟车镜头会拉远。
+各赛道的背景音乐在发车后循环播放。月影山道使用《Rage Your Dream》。比赛中按 `Esc`，进入「设置」可切换背景音乐和调节音乐音量。设置会立即生效并保存在本机。
+
+有效漂移会持续补充氮气，右下角显示三格储量。驶过蓝色氮气瓶会直接充满，赛道上的氮气瓶在拾取九秒后刷新。局域网比赛开局恰好有两名真人时，赛道不出现氮气瓶，仍可通过漂移补充氮气。AI 不计入真人人数。喷射时跟车镜头会拉远。
 
 联机时一台电脑点「开房」，其他电脑点「快速匹配」。房主在人数一行选择赛道，换图后其他玩家需要重新准备。房主可以逐辆设置 AI 难度，也可以用房间底部的「统一难度」设置所有 AI。新增 AI 使用最近一次统一设置，开房时默认为标准。暮光公路四档高难度的飞驰圈目标分别约为 30、28.5、28 和 27.05 秒。玩家和 AI 合计最多六辆车，所有玩家准备后就可以发车。
 
@@ -26,7 +28,7 @@
 | 切换视角（跟车、车头、车内） | C |
 | 比赛菜单 | Esc |
 
-「车库」里可以在 Luce Spider、Nissan GT-R Nismo 和丰田锐志之间切换。点击车漆色块即可预览并保存这辆车的颜色，进入单人赛和联机都使用该选择。拖动鼠标可以转动车辆，滚轮可以缩放。比赛中可以在右上角看到帧率，画质可在首页「设置」中切换。转向灵敏度可在首页设置或比赛暂停菜单中调节。比赛帧率偏低时会自动降低 3D 画面的分辨率。
+「车库」里可以在 Luce Spider、Nissan GT-R Nismo、丰田锐志和丰田 Sprinter Trueno AE86 之间切换。AE86 的原厂配色为上白下黑，车内视角采用右舵座舱。点击车漆色块即可预览并保存这辆车的颜色，进入单人赛和联机都使用该选择。拖动鼠标可以转动车辆，滚轮可以缩放。比赛中可以在右上角看到帧率，画质可在首页「设置」中切换。转向灵敏度可在首页设置或比赛暂停菜单中调节。比赛帧率偏低时会自动降低 3D 画面的分辨率。
 
 ## 车辆和赛道目录
 
@@ -35,9 +37,9 @@
 | 车辆 | `art/cars/<car_id>/` | `car.tres` | `game/car_catalog.gd` |
 | 赛道 | `world/tracks/<track_id>/` | `track.tres` | `world/track_catalog.gd` |
 
-每辆车的目录包含 `body.glb`（车库）、`body_race.glb`（比赛外观）、独立的 `cockpit.glb`（驾驶舱）和指向它们的 `car.tres`。新车座舱必须提供左座机位、独立仪表和三面实时后视镜。[驾驶舱建模约定](AGENTS.md#44-独立驾驶舱)
+每辆车的目录包含 `body.glb`（车库）、`body_race.glb`（比赛外观）、独立的 `cockpit.glb`（驾驶舱）和指向它们的 `car.tres`。新车座舱必须按车型舵位提供驾驶员机位、独立仪表和三面实时后视镜。 [驾驶舱建模约定](AGENTS.md#44-独立驾驶舱)
 
-根目录的两份 Luce-Spider 文件是原作。重新导出 Luce Spider 可在 Blender 后台运行 `tools/prepare_car.py`，并在 `--` 后传入项目的绝对路径。锐志的 Blender 文件、生成脚本和实车参考链接在 `art/cars/toyota_reiz/authoring/`。
+根目录的两份 Luce-Spider 文件是原作。重新导出 Luce Spider 可在 Blender 后台运行 `tools/prepare_car.py`，并在 `--` 后传入项目的绝对路径。锐志的 Blender 文件、生成脚本和实车参考链接在 `art/cars/toyota_reiz/authoring/`。AE86 的三份 Blender 源文件在 `art/cars/toyota_ae86/authoring/`。
 
 赛道目录包含 `track.tres`、`course.tscn`、路线脚本、场景和专用美术资源。入口场景的根节点继承 `RaceTrack`，提供闭合中心线、路宽、路肩和按行驶方向排列的检查点。选图页使用 `track.tres` 中的名称、描述和预览图，单人和联机都从同一登记表加载。车辆和赛道的 ID 与目录名一致，登记后保持稳定，因为存档和联机都使用这些 ID。
 
@@ -51,7 +53,7 @@
 | --- | --- | --- |
 | `Windows` | `builds/DuskRidge-Windows.exe` | Windows x64，内嵌 PCK |
 | `Linux` | `builds/DuskRidge-Linux.x86_64` | Linux x86_64 |
-| `macOS` | `builds/Dusk Ridge <版本>.app` | macOS 通用版，产物名称取自 `project.godot` 的版本号 |
+| `macOS` | `builds/Dusk Ridge <版本>.app` 和 `builds/Dusk Ridge <版本>.dmg` | macOS 通用版，产物名称取自 `project.godot` 的版本号 |
 
 依赖来源（全部可自动下载，无需手动装）：
 - 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip` / `Godot_v4.6.3-stable_macos.universal.zip`
@@ -73,9 +75,11 @@ bash tools/build_linux.sh
 # macOS
 bash tools/build_macos.sh
 
-# macOS 磁盘映像
+# macOS 自定义产物路径，同时生成 Dusk Ridge.app 和 Dusk Ridge.dmg
 bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 ```
+
+在开发环境中可直接打开生成的 `.app`。第三个参数接受 `.app` 或 `.dmg` 路径，两个产物使用同一目录和文件名主体。
 
 需要走代理时设环境变量 `GODOT_PROXY`（或沿用 `HTTPS_PROXY` / `HTTP_PROXY`）：
 `$env:GODOT_PROXY="http://127.0.0.1:18889"` / `GODOT_PROXY=http://127.0.0.1:18889`。

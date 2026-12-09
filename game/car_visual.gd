@@ -18,9 +18,20 @@ var _steering_axes: Array[Vector3] = []
 var _front_track := 0.0
 var tail: Array[StandardMaterial3D] = []
 var head: Array[StandardMaterial3D] = []
+var fog: Array[StandardMaterial3D] = []
 var shell: Node3D
 var beam: SpotLight3D
 var jets: Array[MeshInstance3D] = []
+var _headlights: Array[SpotLight3D] = []
+var _fog_lights: Array[SpotLight3D] = []
+var _popups: Array[Node3D] = []
+var _popup_rest: Array[Basis] = []
+var _popup_tween: Tween
+var _popup_open := 1.0
+var _paired_beams := false
+var _beam_target := 0.0
+var _beam_weight := 0.0
+var _lamp_vertices := PackedVector3Array()
 var _roll := 0.0
 var _wheel_turn := 0.0
 var _casts_shadow := true
@@ -34,9 +45,10 @@ var _paint_materials: Array[StandardMaterial3D] = []
 var _paint_sources: Array[StandardMaterial3D] = []
 
 func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true,
-		paint_id := CarCatalog.FACTORY_PAINT) -> void:
+		paint_id := CarCatalog.FACTORY_PAINT, night_lighting := false) -> void:
 	spec = car
 	_casts_shadow = casts_shadow
+	_paired_beams = night_lighting
 	model = (car.model if close_view or car.race_model == null else car.race_model).instantiate()
 	add_child(model)
 	shell = model.find_child("Shell", true, false) as Node3D
@@ -60,7 +72,16 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		_front_track = absf(to_local(steering[1].global_position).x - to_local(steering[0].global_position).x)
 	_customize_materials(model)
 	set_paint(paint, paint_id)
-	if with_beam:
+	for side in ["L", "R"]:
+		var lid := model.find_child("PopUp_" + side, true, false) as Node3D
+		if lid:
+			_popups.append(lid)
+			_popup_rest.append(lid.basis)
+	if night_lighting:
+		_beam_target = 1.0 if with_beam else 0.0
+		_beam_weight = _beam_target
+		_build_night_beams(with_beam)
+	elif with_beam:
 		beam = SpotLight3D.new()
 		beam.position = car.lamp_offset
 		beam.rotation.x = deg_to_rad(-6.0)
@@ -84,6 +105,73 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		add_child(jet)
 		jets.append(jet)
 	apply_lights(true, false)
+	_update_night_beams(0.0)
+
+
+func _build_night_beams(local_car: bool) -> void:
+	var warm := Color("#fff0d7") if not _popups.is_empty() else Color("#e7efff")
+	for index in 2:
+		var side := "L" if index == 0 else "R"
+		var socket := model.find_child("Headlamp_" + side, true, false) as Node3D
+		var offset := Vector3.ZERO if socket else _lens_center(index)
+		var light := _spot(socket if socket else self, offset, warm, 78.0 if local_car else 54.0, 33.0, -3.8)
+		_headlights.append(light)
+		if local_car:
+			var yellow := model.find_child("FogLamp_" + side, true, false) as Node3D
+			if yellow:
+				_fog_lights.append(_spot(yellow, Vector3.ZERO, Color("#ffd367"), 19.0, 49.0, -9.0))
+	_lamp_vertices.clear()
+
+
+func _lens_center(index: int) -> Vector3:
+	var sign_x := -1.0 if index == 0 else 1.0
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
+	for point in _lamp_vertices:
+		if point.x * sign_x <= 0.16:
+			continue
+		lo = lo.min(point)
+		hi = hi.max(point)
+	if is_finite(lo.x):
+		return (lo + hi) * 0.5 + Vector3(0.0, 0.015, -0.08)
+	return spec.lamp_offset + Vector3(sign_x * spec.collision_half_size.x * 0.77, 0.0, 0.0)
+
+
+func _spot(parent: Node3D, offset: Vector3, tint: Color, reach: float, angle: float, pitch: float) -> SpotLight3D:
+	var light := SpotLight3D.new()
+	light.position = offset
+	light.rotation_degrees.x = pitch
+	light.light_color = tint
+	light.spot_range = reach
+	light.spot_angle = angle
+	light.spot_angle_attenuation = 1.28
+	light.spot_attenuation = 0.62
+	light.light_specular = 0.25
+	parent.add_child(light)
+	return light
+
+
+func prioritize_road_lights(weight: float) -> void:
+	_beam_target = weight
+
+
+func _update_night_beams(delta: float) -> void:
+	if not _paired_beams:
+		return
+	_beam_weight = lerpf(_beam_weight, _beam_target, 1.0 - exp(-12.0 * delta))
+	var level := _beam_weight * smoothstep(0.70, 1.0, _popup_open) if bool(_lamp_cache & 1) else 0.0
+	for light in _headlights:
+		light.visible = level > 0.012
+		light.light_energy = 4.6 * level
+	for light in _fog_lights:
+		light.visible = level > 0.012
+		light.light_energy = 0.78 * level
+
+
+func _set_popup_open(amount: float) -> void:
+	_popup_open = amount
+	for index in _popups.size():
+		_popups[index].basis = _popup_rest[index] * Basis(Vector3.RIGHT, deg_to_rad(-62.0) * (1.0 - amount))
 
 static func _make_flame() -> ArrayMesh:
 	var surface := SurfaceTool.new()
@@ -143,13 +231,21 @@ func set_exterior_layers(layers: int) -> void:
 func _assign_lamp(mesh_node: MeshInstance3D, index: int, base: StandardMaterial3D, name_hint: String) -> void:
 	var is_front := not spec.headlight_material_key.is_empty() and spec.headlight_material_key.to_lower() in name_hint
 	var is_rear := not spec.taillight_material_key.is_empty() and spec.taillight_material_key.to_lower() in name_hint
-	if not is_front and not is_rear:
+	var is_fog := not spec.foglight_material_key.is_empty() and spec.foglight_material_key.to_lower() in name_hint
+	if not is_front and not is_rear and not is_fog:
 		return
 	var lamp := base.duplicate() as StandardMaterial3D
 	lamp.emission_enabled = true
 	mesh_node.set_surface_override_material(index, lamp)
-	if is_front:
+	if is_fog:
+		fog.append(lamp)
+	elif is_front:
 		head.append(lamp)
+		if _paired_beams:
+			var in_rig := global_transform.affine_inverse() * mesh_node.global_transform
+			var vertices: PackedVector3Array = mesh_node.mesh.surface_get_arrays(index)[Mesh.ARRAY_VERTEX]
+			for point in vertices:
+				_lamp_vertices.append(in_rig * point)
 	else:
 		tail.append(lamp)
 
@@ -157,10 +253,22 @@ func apply_lights(lamps: bool, brake: bool) -> void:
 	var lamp_flags := int(lamps) | (int(brake) << 1)
 	if _lamp_cache == lamp_flags:
 		return
+	if not _popups.is_empty() and (_lamp_cache < 0 or bool(_lamp_cache & 1) != lamps):
+		var target := 1.0 if lamps else 0.0
+		if _popup_tween:
+			_popup_tween.kill()
+		if _lamp_cache < 0:
+			_set_popup_open(target)
+		else:
+			_popup_tween = create_tween()
+			_popup_tween.tween_method(_set_popup_open, _popup_open, target, 0.32).set_trans(Tween.TRANS_SINE)
 	_lamp_cache = lamp_flags
 	for lamp in head:
 		lamp.emission_energy_multiplier = 2.5 if lamps else 0.03
-		lamp.albedo_color = Color("#f0ffff") if lamps else Color("#779598")
+		lamp.albedo_color = (Color("#fff0d3") if not _popups.is_empty() else Color("#f0ffff")) if lamps else Color("#779598")
+	for lamp in fog:
+		lamp.emission = Color("#ffc84b")
+		lamp.emission_energy_multiplier = 1.35 if lamps else 0.02
 	for lamp in tail:
 		lamp.emission_energy_multiplier = 4.0 if brake else (0.8 if lamps else 0.04)
 		lamp.albedo_color = Color("#ff3a23") if brake else Color("#c22a26")
@@ -204,3 +312,4 @@ func animate_drive(delta: float, car: RacerSim.Car) -> void:
 		jets[i].visible = car.boost
 		jets[i].scale.y = 0.85 + sin(Time.get_ticks_msec() * 0.047 + i) * 0.19
 	apply_lights(car.lamps, car.brake)
+	_update_night_beams(delta)

@@ -17,7 +17,7 @@ var _next := 0
 var _refresh_time := 0.0
 
 
-func setup(model: Node, car_id: String) -> bool:
+func setup(model: Node, car_id: String, view_distance := 280.0) -> bool:
 	for glass_name in NAMES:
 		var glass := model.find_child(glass_name, true, false) as MeshInstance3D
 		if glass == null or glass.mesh == null:
@@ -34,7 +34,7 @@ func setup(model: Node, car_id: String) -> bool:
 		camera.keep_aspect = Camera3D.KEEP_WIDTH
 		camera.fov = VIEW_ANGLES[index]
 		camera.near = 0.22
-		camera.far = 280.0
+		camera.far = view_distance
 		camera.cull_mask &= ~CABIN_LAYER
 		if index == 0:
 			camera.cull_mask &= ~LOCAL_BODY_LAYER

@@ -20,7 +20,7 @@ var _instrument_speed := -1
 var _mirrors: Mirrors
 
 
-func setup(spec: CarSpec, paint: Color, paint_id: String) -> bool:
+func setup(spec: CarSpec, paint: Color, paint_id: String, mirror_distance := 280.0) -> bool:
 	if spec.cockpit_model == null:
 		push_error("Missing cockpit.glb for %s" % spec.id)
 		return false
@@ -37,7 +37,7 @@ func setup(spec: CarSpec, paint: Color, paint_id: String) -> bool:
 	_mirrors = Mirrors.new()
 	_mirrors.name = "LiveMirrors"
 	add_child(_mirrors)
-	if not _mirrors.setup(model, spec.id):
+	if not _mirrors.setup(model, spec.id, mirror_distance):
 		return false
 
 	_wheel_rest = _wheel.basis

@@ -121,7 +121,8 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		add_child(camera)
 		var cockpit := RaceCockpit.new()
 		cockpit.name = "DriverCockpit"
-		if cockpit.setup(cars[id].spec, paints[id], roster[id].get("paint", CarCatalog.FACTORY_PAINT)):
+		var mirror_distance := 170.0 if track_spec.night_lighting and profile.quality == 0 else 280.0
+		if cockpit.setup(cars[id].spec, paints[id], roster[id].get("paint", CarCatalog.FACTORY_PAINT), mirror_distance):
 			_cockpit = cockpit
 			_cockpit.set_active(false)
 			camera.add_child(_cockpit)
@@ -151,11 +152,13 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	add_child(rig)
 	var local_detail := peer == id and profile.quality > 0
 	rig.configure(car.spec, paints[peer], local_detail, peer == id, local_detail,
-		roster[peer].get("paint", CarCatalog.FACTORY_PAINT))
+		roster[peer].get("paint", CarCatalog.FACTORY_PAINT), track_spec.night_lighting)
 	if peer == id:
 		rig.set_exterior_layers(LOCAL_BODY_LAYER)
 	rig.position = car.position
 	rig.rotation.y = car.yaw
+	if track.has_elevation:
+		rig.basis = track.surface_basis_at(car.track_s, car.yaw)
 	visuals[peer] = rig
 	var shadow := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -412,21 +415,48 @@ func _update_vehicle_visuals(delta: float) -> void:
 		if goal.distance_squared_to(projected_position) > VISUAL_SNAP_DISTANCE * VISUAL_SNAP_DISTANCE:
 			weight = 1.0
 		rig.position = projected_position.lerp(goal, weight)
-		rig.rotation.y = lerp_angle(rig.rotation.y + yaw_rate * travel_time, heading, weight)
+		if track.has_elevation:
+			var station := track.project(rig.position, car.track_s, 8).x
+			var yaw := atan2(rig.basis.z.x, rig.basis.z.z)
+			rig.position.y = track.position_at(station).y
+			rig.basis = track.surface_basis_at(station, lerp_angle(yaw + yaw_rate * travel_time, heading, weight))
+		else:
+			rig.rotation.y = lerp_angle(rig.rotation.y + yaw_rate * travel_time, heading, weight)
 		rig.animate_drive(delta, car)
+
+func _prioritize_night_beams(me: RacerSim.Car) -> void:
+	var nearby: Array[int] = []
+	var distances: Dictionary = {}
+	for peer: int in visuals:
+		if peer == id:
+			continue
+		var rig: RoadCarVisual = visuals[peer]
+		rig.prioritize_road_lights(0.0)
+		var other: RacerSim.Car = cars[peer]
+		var distance := other.position.distance_to(me.position)
+		if other.lamps and not other.retired and distance < 65.0:
+			nearby.append(peer)
+			distances[peer] = distance
+	nearby.sort_custom(func(a: int, b: int) -> bool: return distances[a] < distances[b])
+	# Reserve most of the Compatibility renderer's light budget for the player and the road.
+	for i in mini(nearby.size(), 1 if profile.quality == 0 else 2):
+		var rig: RoadCarVisual = visuals[nearby[i]]
+		rig.prioritize_road_lights(0.74 * (1.0 - smoothstep(46.0, 65.0, distances[nearby[i]])))
 
 func _process(delta: float) -> void:
 	if not ready_to_render:
 		return
 	pickups.update_visuals(delta, elapsed if authority_game else server_time)
 	var me: RacerSim.Car = cars[id]
+	if track_spec.night_lighting:
+		_prioritize_night_beams(me)
 	_update_vehicle_visuals(delta)
 	if camera:
 		_update_impact_feedback(me, delta)
 		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
 		_update_camera(me, delta)
 		_adjust_render_scale(delta)
-		effects.update_drive(delta, me)
+		effects.update_drive(delta, me, (visuals[id] as RoadCarVisual).basis)
 		var seconds := ceili(starts_in)
 		if stage == Stage.COUNTDOWN and seconds != _prev_seconds:
 			audio.countdown(false)
@@ -489,9 +519,11 @@ func _update_camera(car: RacerSim.Car, delta: float, snap := false) -> void:
 		_drive_view(rig, car, speed, delta, camera_lerp)
 		return
 	var pivot := rig.position
-	var facing := RacerSim.forward(rig.rotation.y)
+	var facing := -rig.basis.z
 	if speed > 4.0 and velocity.dot(facing) > 2.0:
-		facing = facing.lerp(velocity.normalized(), 0.54 if car.drifting else 0.24).normalized()
+		var road_motion := velocity
+		road_motion.y = -road_motion.dot(rig.basis.y) / rig.basis.y.y
+		facing = facing.lerp(road_motion.normalized(), 0.54 if car.drifting else 0.24).normalized()
 	var fov := 64.0 + minf(speed * 0.19, 10.0) + 7.0 * _boost_camera_weight
 	camera.fov = lerpf(camera.fov, fov, camera_lerp)
 	var heading := facing if snap else _camera_facing.slerp(facing, camera_lerp)
@@ -508,10 +540,10 @@ func _update_camera(car: RacerSim.Car, delta: float, snap := false) -> void:
 func _drive_view(rig: RoadCarVisual, car: RacerSim.Car, speed: float, delta: float, camera_lerp: float) -> void:
 	var from_cabin := view == View.CABIN
 	var eye := car.spec.driver_eye if from_cabin else Vector3(0, BUMPER_EYE_HEIGHT, -car.spec.collision_half_size.y + 0.08)
-	var facing := RacerSim.forward(rig.rotation.y)
+	var facing := -rig.basis.z
 	camera.position = rig.position + rig.basis * eye
 	var drop := tan(deg_to_rad(CABIN_PITCH)) * 26.0 if from_cabin else 0.7
-	camera.look_at(camera.position + facing * 26.0 + Vector3.DOWN * drop)
+	camera.look_at(camera.position + facing * 26.0 - rig.basis.y * drop)
 	var fov := 67.0 + minf(speed * 0.045, 2.8) + 3.5 * _boost_camera_weight
 	if from_cabin:
 		var size := camera.get_viewport().get_visible_rect().size

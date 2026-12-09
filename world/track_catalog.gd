@@ -5,6 +5,7 @@ const DEFAULT_ID := "twilight_ridge"
 const TRACKS: Array[TrackSpec] = [
 	preload("res://world/tracks/twilight_ridge/track.tres"),
 	preload("res://world/tracks/harbor_city/track.tres"),
+	preload("res://world/tracks/moonlit_pass/track.tres"),
 ]
 
 static func find_track(id: String) -> TrackSpec:

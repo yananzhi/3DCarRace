@@ -275,13 +275,16 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	elif gas:
 		force = _gas_acceleration(spec, maxf(0.0, longitudinal))
 	else:
-		longitudinal = move_toward(longitudinal, 0.0, (1.22 + speed * speed * 0.0007) * STEP)
+		var rolling_drag := 0.48 + speed * speed * 0.00035 if track.has_elevation else 1.22 + speed * speed * 0.0007
+		longitudinal = move_toward(longitudinal, 0.0, rolling_drag * STEP)
 	if hand and not foot_brake:
 		force = -4.6 if car.drift_hold > 0.0 else minf(force, 0.0) - 3.0
 	if car.dirt:
 		longitudinal = move_toward(longitudinal, 0.0, (4.0 + speed * 0.24) * STEP)
 	if car.boost:
 		force += spec.nitro_force
+	if track.has_elevation and (not foot_brake or absf(longitudinal) > 0.15):
+		force -= 9.81 * track.surface_forward_at(old_s).y * facing.dot(track.forward_at(old_s))
 	var limit := spec.top_speed + (spec.nitro_extra_speed if car.boost else 0.0)
 	if longitudinal > limit:
 		longitudinal = move_toward(longitudinal, limit, 10.0 * STEP)
@@ -377,6 +380,8 @@ func _keep_on_course(car: Car) -> void:
 	var projection := track.project(car.position, car.track_s, 6)
 	car.track_s = projection.x
 	car.lateral = projection.y
+	if track.has_elevation:
+		car.position.y = track.position_at(car.track_s).y
 	var road_right := track.forward_at(car.track_s).cross(Vector3.UP)
 	var car_forward := forward(car.yaw)
 	var car_right := car_forward.cross(Vector3.UP)
