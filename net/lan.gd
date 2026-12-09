@@ -19,6 +19,7 @@ const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION
 const OFFER := "DUSKRIDGE_ROOM/%d:" % VERSION
+const LanTrace := preload("res://net/lan_trace.gd")
 
 var mode := Mode.IDLE
 var roster: Dictionary = {}
@@ -47,8 +48,14 @@ var _loaded: Dictionary = {}
 var _load_deadline := 0.0
 var _racing := false
 var _results := false
+var _trace_enabled := false
+var _trace: LanTrace
+var _trace_race_id := ""
+var _trace_last_frame_us := 0
+var _trace_frame_us := 0
 
 func _ready() -> void:
+	_trace_enabled = "--lan-trace" in OS.get_cmdline_user_args()
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
 	multiplayer.connected_to_server.connect(_connected)
@@ -107,6 +114,8 @@ func quick_match(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	lobby_changed.emit()
 
 func close_room(update_ui := true) -> void:
+	if _trace:
+		_trace.request_flush()
 	mode = Mode.IDLE
 	_close_finder()
 	_close_peer()
@@ -172,6 +181,8 @@ static func _interface_broadcasts() -> PackedStringArray:
 	return result
 
 func _exit_tree() -> void:
+	if _trace:
+		_trace.stop()
 	if _system_interfaces and _system_interfaces.is_started():
 		_system_interfaces.wait_to_finish()
 
@@ -179,6 +190,12 @@ func _now() -> float:
 	return Time.get_ticks_msec() * 0.001
 
 func _process(_delta: float) -> void:
+	if _trace:
+		var now_us := Time.get_ticks_usec()
+		if _trace_last_frame_us > 0:
+			_trace_frame_us = now_us - _trace_last_frame_us
+		_trace_last_frame_us = now_us
+		_trace.flush_periodically(now_us)
 	if _system_interfaces and not _system_interfaces.is_alive():
 		for address: String in _system_interfaces.wait_to_finish():
 			_add_destination(address)
@@ -443,6 +460,7 @@ func start_race() -> void:
 	for index in range(bots):
 		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
 			"car": CarCatalog.CARS[(index + 1) % CarCatalog.CARS.size()].id, "ready": true, "difficulty": bot_levels[index]}
+	_prepare_trace()
 	_begin.rpc(entries, track_id)
 	race_opened.emit(entries, track_id)
 
@@ -455,7 +473,18 @@ func _begin(entries: Dictionary, course_id: String) -> void:
 		return
 	track_id = course_id
 	locked = true
+	_prepare_trace()
 	race_opened.emit(entries, track_id)
+
+func _prepare_trace() -> void:
+	if not _trace_enabled:
+		return
+	if not _trace:
+		var writer := LanTrace.new()
+		if not writer.start():
+			return
+		_trace = writer
+	_trace_race_id = Crypto.new().generate_random_bytes(8).hex_encode()
 
 func _incompatible_track() -> void:
 	if mode == Mode.CONNECTING or mode == Mode.CLIENT:
@@ -505,11 +534,21 @@ func _input_frame(sequence: int, command: Array) -> void:
 
 func broadcast_snapshot(state: Dictionary) -> void:
 	if mode == Mode.HOST and _racing and not _results:
-		_snapshot.rpc(state)
+		if _trace:
+			state["trace_race_id"] = _trace_race_id
+			state["trace_send_us"] = Time.get_ticks_usec()
+			var error := rpc(&"_snapshot", state)
+			_trace.record_snapshot("tx", _trace_race_id, 1, state, 0, _trace_frame_us, error)
+		else:
+			_snapshot.rpc(state)
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
 func _snapshot(state: Dictionary) -> void:
 	if locked and not _results:
+		if _trace:
+			var recv_us := Time.get_ticks_usec()
+			var race_id: String = state.get("trace_race_id", _trace_race_id)
+			_trace.record_snapshot("rx", race_id, local_id(), state, recv_us, _trace_frame_us)
 		snapshot_received.emit(state)
 
 func finish_race(order: Array) -> void:
@@ -531,6 +570,8 @@ func reopen_room() -> void:
 	back_to_room.emit()
 
 func _locked_back(client: bool) -> void:
+	if _trace:
+		_trace.request_flush()
 	locked = false
 	_racing = false
 	_results = false
