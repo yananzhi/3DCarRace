@@ -88,12 +88,19 @@ var _trace_frame_start_us := 0
 var _trace_update_end_us := 0
 var _trace_draw_start_us := 0
 var _trace_draw_end_us := 0
+var _trace_render_detail := ""
+var _trace_next_render_sample_us := 0
+var _warm_opponents := true
+var _hide_opponents := false
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec) -> void:
 	roster = entries
 	paints = CarCatalog.race_paints(roster)
 	connection = network
 	_trace_race = connection != null and connection.is_tracing()
+	var args := OS.get_cmdline_user_args()
+	_warm_opponents = not args.has("--skip-opponent-warmup")
+	_hide_opponents = _trace_race and args.has("--trace-hide-opponents")
 	var setup_us := Time.get_ticks_usec() if _trace_race else 0
 	profile = driver
 	is_practice = network == null
@@ -175,9 +182,9 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	if _trace_race:
 		var ready_us := Time.get_ticks_usec()
 		var engine: Dictionary = Engine.get_version_info()
-		_trace_timing("race_ready", setup_us, ready_us, "track=%s app=%s engine=%s platform=%s quality=%d graphics=%s warmup_us=%d" % [
+		_trace_timing("race_ready", setup_us, ready_us, "track=%s app=%s engine=%s platform=%s quality=%d graphics=%s warmup_us=%d opponent_warmup=%s hide_opponents=%s" % [
 			track_spec.id, ProjectSettings.get_setting("application/config/version"), engine["string"],
-			OS.get_name(), profile.quality, has_graphics, ready_us - warmup_us])
+			OS.get_name(), profile.quality, has_graphics, ready_us - warmup_us, _warm_opponents, _hide_opponents])
 	if is_practice:
 		begin_countdown()
 	else:
@@ -198,6 +205,8 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	if track.has_elevation:
 		rig.basis = track.surface_basis_at(car.track_s, car.yaw)
 	visuals[peer] = rig
+	if _hide_opponents and peer != id:
+		rig.hide()
 	var burst := WreckBurst.new()
 	add_child(burst)
 	burst.setup(profile.quality)
@@ -275,16 +284,39 @@ func _warm_race_graphics() -> void:
 	for section in range(1, WARMUP_SECTIONS):
 		stations.append(track.length * float(section) / WARMUP_SECTIONS)
 	stations.append_array(track_spec.graphics_warmup_stations)
+	var opponent_poses: Dictionary = {}
+	if _warm_opponents and not _hide_opponents:
+		for peer: int in visuals:
+			if peer != id:
+				opponent_poses[peer] = (visuals[peer] as RoadCarVisual).transform
+	if not opponent_poses.is_empty():
+		stations.insert(0, fposmod(car.track_s, track.length))
 	for station in stations:
 		_place_warmup_rig(rig, station)
+		var slot := 0
+		for peer: int in opponent_poses:
+			var opponent: RoadCarVisual = visuals[peer]
+			_place_warmup_rig(opponent, station + 16.0 + slot * 7.0)
+			opponent.position += opponent.basis.x * (2.0 if slot % 2 == 0 else -2.0)
+			slot += 1
 		_set_view(View.FOLLOW)
 		await RenderingServer.frame_post_draw
 		if not is_inside_tree():
 			return
+		if not opponent_poses.is_empty():
+			# Draw the front and side materials from the approaching camera too.
+			for peer: int in opponent_poses:
+				var opponent: RoadCarVisual = visuals[peer]
+				opponent.basis = opponent.basis.rotated(opponent.basis.y, PI * 0.75)
+			await RenderingServer.frame_post_draw
+			if not is_inside_tree():
+				return
 		if _cockpit and track_spec.night_lighting:
 			await _warm_cockpit_view()
 			if not is_inside_tree():
 				return
+	for peer: int in opponent_poses:
+		(visuals[peer] as RoadCarVisual).transform = opponent_poses[peer]
 	rig.transform = grid_pose
 	_set_view(View.FOLLOW)
 	await RenderingServer.frame_post_draw
@@ -578,6 +610,8 @@ func _update_vehicle_visuals(delta: float) -> void:
 		rig.animate_drive(delta, car)
 
 func _update_wreck_burst(peer: int, car: RacerSim.Car) -> void:
+	if _hide_opponents and peer != id:
+		return
 	if car.wreck_count == _seen_wrecks.get(peer, 0):
 		return
 	_seen_wrecks[peer] = car.wreck_count
@@ -623,11 +657,12 @@ func _process(delta: float) -> void:
 				before_draw_us = _trace_draw_start_us - _trace_update_end_us
 				after_draw_us = now_us - _trace_draw_end_us
 			_trace_timing("long_frame", _trace_frame_start_us, now_us,
-				"update_us=%d before_draw_us=%d draw_us=%d after_draw_us=%d view=%s" % [
-					_trace_update_end_us - _trace_frame_start_us, before_draw_us, draw_us, after_draw_us, View.keys()[view]])
+				"update_us=%d before_draw_us=%d draw_us=%d after_draw_us=%d %s" % [
+					_trace_update_end_us - _trace_frame_start_us, before_draw_us, draw_us, after_draw_us, _trace_render_detail])
 		_trace_frame_start_us = now_us
 		_trace_draw_start_us = 0
 		_trace_draw_end_us = 0
+		_trace_render_detail = ""
 	_update_race_frame(delta)
 	if _trace_race:
 		_trace_update_end_us = Time.get_ticks_usec()
@@ -637,6 +672,24 @@ func _trace_draw_started() -> void:
 
 func _trace_draw_finished() -> void:
 	_trace_draw_end_us = Time.get_ticks_usec()
+	if _trace_draw_start_us == 0 or _trace_frame_start_us == 0:
+		return
+	var viewport := camera.get_viewport()
+	var opponents_in_frustum := 0
+	var nearest_m := INF
+	for peer: int in visuals:
+		var rig: RoadCarVisual = visuals[peer]
+		if peer != id and rig.is_visible_in_tree():
+			nearest_m = minf(nearest_m, camera.global_position.distance_to(rig.global_position))
+			if camera.is_position_in_frustum(rig.global_position):
+				opponents_in_frustum += 1
+	_trace_render_detail = "view=%s opponents_in_frustum=%d nearest_opponent_camera_m=%.1f draw_calls=%d primitives=%d" % [
+		View.keys()[view], opponents_in_frustum, nearest_m if is_finite(nearest_m) else -1.0,
+		viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
+		viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)]
+	if _trace_draw_end_us >= _trace_next_render_sample_us:
+		_trace_next_render_sample_us = _trace_draw_end_us + 1_000_000
+		_trace_timing("render_sample", _trace_draw_start_us, _trace_draw_end_us, _trace_render_detail)
 
 func _trace_slow_span(event: String, start_us: int) -> void:
 	if start_us > 0:
