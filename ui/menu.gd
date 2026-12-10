@@ -160,9 +160,8 @@ func _garage() -> void:
 	pane.add_child(RaceUI.label("车库", 24, RaceUI.AMBER))
 	var title := RaceUI.label(car.display_name.to_upper(), 46, RaceUI.TEXT, true)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	pane.add_child(title)
-	if not car.display_name_local.is_empty():
-		pane.add_child(RaceUI.label(car.display_name_local, 17, RaceUI.SUBTLE))
+	_garage_name_slot(pane, title, 2)
+	_garage_name_slot(pane, RaceUI.label(car.display_name_local, 17, RaceUI.SUBTLE), 1)
 	RaceUI.line(pane)
 	_gauge_number(pane, "无氮气极速", str(RacerSim.top_speed_kph(car)), "km/h")
 	_gauge_number(pane, "零到百公里", "%.2f" % RacerSim.bench_acceleration(car), "秒")
@@ -186,6 +185,21 @@ func _garage() -> void:
 	var footer := _stack(Rect2(0.055, 0.9, 0.52, 0), Vector4.ZERO)
 	var orbit_hint := "单指拖动旋转" if OS.has_feature("android") else "拖动鼠标旋转  ·  滚轮缩放"
 	footer.add_child(RaceUI.label(orbit_hint, 16, RaceUI.SUBTLE))
+
+func _garage_name_slot(pane: VBoxContainer, caption: Label, lines: int) -> void:
+	# Only the slot contributes to the panel size, even if the caption wraps or is empty.
+	var slot := Control.new()
+	var font := caption.get_theme_font("font")
+	var line_height := ceilf(font.get_height(caption.get_theme_font_size("font_size")))
+	slot.custom_minimum_size.y = lines * line_height + (lines - 1) * caption.get_theme_constant("line_spacing")
+	slot.clip_contents = true
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pane.add_child(slot)
+	caption.max_lines_visible = lines
+	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	caption.clip_text = true
+	slot.add_child(caption)
+	caption.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _paint_picker(pane: VBoxContainer, car: CarSpec) -> void:
 	var heading := RaceUI.box_horizontal(10)
