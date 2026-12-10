@@ -29,7 +29,7 @@ static func build(track: Node3D, quality: int) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.basis = Basis.looking_at(-SUN_DIRECTION, Vector3.UP)
 	sun.light_color = Color("#ffd39b")
-	sun.light_energy = 1.25
+	sun.light_energy = 1.09
 	sun.shadow_enabled = quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 101.0

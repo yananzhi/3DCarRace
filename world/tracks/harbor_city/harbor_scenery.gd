@@ -55,6 +55,7 @@ func build(track: RaceTrack, quality: int) -> void:
 	_build_blocks()
 	_build_landmarks()
 	_flush()
+	preload("res://world/tracks/harbor_city/harbor_streetlife.gd").new().build(track, quality)
 
 
 func _lighting() -> void:
@@ -73,10 +74,10 @@ func _lighting() -> void:
 	environment.background_mode = Environment.BG_SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#c5d1ea")
-	environment.ambient_light_energy = 0.77
+	environment.ambient_light_energy = 0.63
 	environment.fog_enabled = true
-	environment.fog_light_color = Color("#8284a0")
-	environment.fog_density = 0.002
+	environment.fog_light_color = Color("#78829b")
+	environment.fog_density = 0.0018
 	environment.fog_sky_affect = 0.17
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
@@ -84,7 +85,7 @@ func _lighting() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-29, -102, 0)
 	sun.light_color = Color("#ffdda8")
-	sun.light_energy = 0.96
+	sun.light_energy = 0.82
 	sun.shadow_enabled = _quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 86.0
@@ -184,6 +185,11 @@ func _build_blocks() -> void:
 				setback += 3.4
 			var center := Vector3(x, 0, side * setback)
 			var footprint := Vector2(_rng.randf_range(20, 25), _rng.randf_range(14, 19))
+			if (index == 9 and side < 0) or (index == 12 and side > 0):
+				center.z = side * 25.7
+				if _clear_lot(center, Vector2(25, 18)):
+					_avenue_landmark(center, side, index == 9)
+					continue
 			if _clear_lot(center, footprint):
 				_build_lot(center, footprint, style)
 	# Extend the skyline beyond the street frontage. Western blocks favor shorter brick buildings.
@@ -200,11 +206,27 @@ func _build_blocks() -> void:
 			if absf(x) > 359.0 or z > 112.0 or z < -402.0:
 				var height := _rng.randf_range(18.0, 76.0)
 				var tint: Color = TOWERS[_rng.randi_range(0, TOWERS.size() - 1)]
-				_box("glass", center + Vector3.UP * height * 0.5, Vector3(footprint.x, height, footprint.y), tint)
+				var block := posmod(roundi(x / 34.0) * 7 + roundi(z / 33.0) * 3, 9)
+				if block < 3:
+					var base := height * 0.65
+					_box("masonry", center + Vector3.UP * base * 0.5, Vector3(footprint.x, base, footprint.y), tint)
+					_box("glass", center + Vector3(footprint.x * 0.12, (height + base) * 0.5, 0),
+						Vector3(footprint.x * 0.62, height - base, footprint.y * 0.73), tint.lightened(0.12))
+				elif block == 3:
+					_prop("curved", center + Vector3.UP * height * 0.5, Vector3(footprint.x, height, footprint.y),
+						tint, Basis.IDENTITY, Shape.TAPER)
+				else:
+					_box("glass", center + Vector3.UP * height * 0.5, Vector3(footprint.x, height, footprint.y), tint)
 				continue
 			var style := _rng.randi_range(Building.CURVED_TOWER, Building.ROWHOUSES) as Building
 			if x < -171 and z < -50 and _rng.randf() < 0.67:
 				style = Building.ROWHOUSES if _rng.randf() < 0.67 else Building.TERRACES
+			if x > 192 and z < -40 and posmod(roundi(x / 34.0) + roundi(z / 33.0), 4) == 0:
+				_parking_deck(center, footprint)
+				continue
+			if x < -185 and z < -70 and posmod(roundi(x / 34.0) - roundi(z / 33.0), 4) == 1:
+				_market_hall(center, footprint)
+				continue
 			_build_lot(center, footprint, style)
 	for z in range(-326, -197, 28):
 		for x in range(-183, 167, 35):
@@ -217,6 +239,93 @@ func _build_blocks() -> void:
 		if _clear_lot(edge, Vector2(24, 13), 14.8):
 			_warehouse(edge, Vector2(24, 13), posmod(x, 3) == 0)
 		_container_row(Vector3(x, 0, -389), (posmod(x, 3) + 1) * 2)
+
+
+func _avenue_landmark(center: Vector3, side: float, cinema: bool) -> void:
+	var front := Vector3.FORWARD * side
+	var wall := center + front * 7.5
+	var cream := Color("#e2c79d")
+	if cinema:
+		var red := Color("#88403f")
+		_box("stone", center, Vector3(25, 0.35, 18), cream)
+		_box("stone", center + Vector3.UP * 5.6, Vector3(23.6, 11.2, 15), red)
+		for bay in range(-2, 3):
+			var door := wall + Vector3.RIGHT * bay * 3.85
+			_box("retail", door + Vector3.UP * 1.85, Vector3(3.35, 3.7, 0.24), DARK_STEEL)
+			_box("stone", door + Vector3(1.78, 4.9, 0), Vector3(0.48, 9.8, 0.58), cream)
+		_box("metal", wall + front * 0.55 + Vector3.UP * 4.1, Vector3(22.8, 1.15, 2.65), cream)
+		for y: float in [3.62, 4.55, 10.72]:
+			_box("light", wall + front * (1.90 if y < 5 else 0.14) + Vector3.UP * y,
+				Vector3(23.0, 0.14, 0.12), Color("#ffb288"))
+		var blade := wall + Vector3.LEFT * 8.4
+		for rib in range(-2, 3):
+			var height := 23.0 - absf(rib) * 3.0
+			var spine := blade + Vector3.RIGHT * rib * 0.76
+			_box("stone", spine + Vector3.UP * height * 0.5, Vector3(0.77, height, 2.5), cream)
+			_box("light", spine + front * 1.28 + Vector3.UP * (height + 5) * 0.5,
+				Vector3(0.16, height - 5, 0.12), Color("#ff907d"))
+		_box("metal", blade + front * 1.2 + Vector3.UP * 11.6, Vector3(1.05, 13.6, 2.8), red)
+		for i in 6:
+			_label("RIALTO".substr(i, 1), blade + front * 1.2 + Vector3(-0.55, 16.8 - i * 2.0, 0),
+				Basis.IDENTITY, cream, 128, 0.015)
+	else:
+		_box("brick", center + Vector3.UP * 6.0, Vector3(24, 12, 15), Color("#967363"))
+		_box("stone", center + Vector3.UP * 12.05, Vector3(24.7, 0.65, 15.7), cream)
+		var tower := center + Vector3.LEFT * 7.4
+		_box("masonry", tower + Vector3.UP * 15.2, Vector3(7.6, 30.4, 7.6), cream)
+		_box("metal", tower + Vector3.UP * 30.3, Vector3(8.4, 0.75, 8.4), DARK_STEEL)
+		_prop("metal", tower + Vector3.UP * 32.65, Vector3(7, 4.6, 7),
+			Color("#517b75"), Basis.IDENTITY, Shape.TAPER)
+		for face: Vector3 in [front, Vector3.LEFT]:
+			var clock := tower + face * 3.87 + Vector3.UP * 25.7
+			var axis := Vector3.UP.cross(face)
+			var dial := Basis(axis, face, axis.cross(face))
+			_prop("metal", clock, Vector3(5.6, 0.32, 5.6), DARK_STEEL, dial, Shape.CYLINDER)
+			_prop("light", clock + face * 0.19, Vector3(5.0, 0.12, 5.0), cream, dial, Shape.CYLINDER)
+			for hour in 12:
+				var hand := Vector3.UP.rotated(face, TAU * hour / 12.0)
+				var frame := Basis(hand.cross(face), hand, face)
+				_box("metal", clock + face * 0.28 + hand * 2.12, Vector3(0.15, 0.40, 0.12), DARK_STEEL, frame)
+			for angle: float in [-1.05, 0.79]:
+				var hand := Vector3.UP.rotated(face, angle)
+				var length := 1.2 if angle < 0 else 1.85
+				_box("metal", clock + face * 0.36 + hand * length * 0.5, Vector3(0.20, length, 0.14),
+					DARK_STEEL, Basis(hand.cross(face), hand, face))
+
+
+func _parking_deck(center: Vector3, footprint: Vector2) -> void:
+	var span := Vector3(footprint.x, 0.58, footprint.y)
+	var concrete := Color("#b2a799")
+	var floors := 4 + posmod(roundi(center.z), 3)
+	for level in range(floors + 1):
+		var deck := center + Vector3.UP * (0.34 + level * 3.25)
+		_box("stone", deck, span, concrete)
+		for side: float in [-1, 1]:
+			_box("metal", deck + Vector3(0, 0.74, side * (span.z - 0.25) * 0.5),
+				Vector3(span.x, 0.67, 0.24), Color("#629797"))
+			if level < floors:
+				for bay in range(-1, 2):
+					_box("stone", deck + Vector3(bay * span.x * 0.43, 1.7, side * span.z * 0.39),
+						Vector3(0.72, 3.3, 0.72), concrete)
+	var core := center + Vector3(span.x * 0.35, 0, -span.z * 0.27)
+	var height := floors * 3.25 + 3.4
+	_box("masonry", core + Vector3.UP * height * 0.5, Vector3(4.7, height, 4.4), Color("#a46b51"))
+
+
+func _market_hall(center: Vector3, footprint: Vector2) -> void:
+	var span := footprint.x
+	var depth := footprint.y
+	var patina := Color("#42786e")
+	_box("stone", center + Vector3.UP * 0.33, Vector3(span, 0.66, depth), Color("#aa9179"))
+	_box("retail", center + Vector3.UP * 2.4, Vector3(span * 0.72, 4.6, depth * 0.58), Color("#ac745d"))
+	_prop("metal", center + Vector3.UP * 7.65, Vector3(span, 5.3, depth), patina, Basis.IDENTITY, Shape.BARREL)
+	for end: float in [-1, 1]:
+		for bay in range(-2, 3):
+			_box("metal", center + Vector3(span * bay * 0.225, 2.65, end * depth * 0.48),
+				Vector3(0.36, 5.3, 0.36), Color("#896954"))
+		_box("stone", center + Vector3(0, 4.95, end * depth * 0.48), Vector3(span, 0.55, 0.45), WHITE)
+	_box("ribbon", center + Vector3.UP * 10.15, Vector3(span * 0.20, 1.85, depth * 0.82), WHITE)
+	_box("metal", center + Vector3.UP * 11.05, Vector3(span * 0.25, 0.4, depth * 0.88), patina)
 
 
 func _outside_factory_lots(center: Vector3) -> bool:
@@ -247,6 +356,32 @@ func _build_lot(center: Vector3, footprint: Vector2, style: Building) -> void:
 			_terraced_block(center, footprint, _rng.randf_range(22.0, 43.0))
 		Building.ROWHOUSES:
 			_rowhouses(center, footprint, _rng.randf_range(12.0, 22.0))
+	if style != Building.ROWHOUSES:
+		var nearest := _track.project(center)
+		if absf(nearest.y) < 43.0:
+			_entry_arcade(center, footprint, nearest, style)
+
+
+func _entry_arcade(center: Vector3, footprint: Vector2, nearest: Vector2, style: Building) -> void:
+	var delta := _track.position_at(nearest.x) - center
+	var face := Vector3.RIGHT * signf(delta.x) if absf(delta.x) > absf(delta.z) else Vector3.BACK * signf(delta.z)
+	var frame := Basis(Vector3.UP.cross(face), Vector3.UP, face)
+	var width := footprint.y if face.x != 0 else footprint.x
+	var depth := footprint.x if face.x != 0 else footprint.y
+	var front := center + face * depth * 0.5
+	var canopy := Color("#548987") if style == Building.CURVED_TOWER else Color("#986b53")
+	# Overhanging roof and deep returns reveal a shadowed entrance between shop windows.
+	_box("metal", front + face * 0.68 + Vector3.UP * 3.58, Vector3(width * 0.88, 0.49, 1.83), canopy, frame)
+	for bay in range(-2, 3):
+		var pos := front + frame.x * width * bay * 0.168
+		if bay == 0:
+			_box("metal", pos + Vector3.UP * 1.58, Vector3(width * 0.13, 3.14, 0.17), DARK_STEEL, frame)
+			_box("light", pos + face * 0.11 + Vector3.UP * 2.75, Vector3(width * 0.13, 0.34, 0.12), AMBER, frame)
+		else:
+			_box("retail", pos + face * 0.52 + Vector3.UP * 1.66, Vector3(width * 0.14, 2.64, 1.02),
+				Color("#657c81"), frame)
+		_box("stone", pos + frame.x * width * 0.081 + face * 0.65 + Vector3.UP * 1.66,
+			Vector3(0.31, 3.32, 1.3), CONCRETE.lightened(0.23), frame)
 
 
 func _curved_tower(center: Vector3, footprint: Vector2, height: float) -> void:
@@ -364,6 +499,25 @@ func _warehouse(center: Vector3, bounds: Vector2, barrel := false) -> void:
 			_box("stone", wall + Vector3.UP * 4.8, Vector3(spacing * 0.72, 0.30, 0.27), walls.lightened(0.28))
 			_box("light", wall + Vector3.UP * 5.27 + Vector3.BACK * side * 0.13,
 				Vector3(0.75, 0.13, 0.22), AMBER)
+	var near := _track.project(center)
+	if absf(near.y) < 42.0:
+		var road := _track.position_at(near.x) - center
+		var front := Vector3.RIGHT * signf(road.x) if absf(road.x) > absf(road.z) else Vector3.BACK * signf(road.z)
+		var frame := Basis(Vector3.UP.cross(front), Vector3.UP, front)
+		var span := width if front.x != 0 else length
+		var depth := length if front.x != 0 else width
+		var dock := center + front * (depth * 0.5 + 0.4)
+		_box("stone", dock + Vector3.UP * 0.57, Vector3(span * 0.9, 1.14, 1.9), CONCRETE, frame)
+		_box("metal", dock + Vector3.UP * 5.65, Vector3(span * 0.91, 0.35, 2.45), Color("#496b72"), frame)
+		for bay in 3:
+			var door := dock + frame.x * (bay - 1) * span * 0.29
+			_box("metal", door + Vector3.UP * 3.05, Vector3(span * 0.23, 3.8, 0.2), Color("#535d65"), frame)
+			for stripe in 4:
+				_box("metal", door + front * 0.15 + Vector3.UP * (1.74 + 0.8 * stripe),
+					Vector3(span * 0.22, 0.12, 0.12), CONCRETE.lightened(0.16), frame)
+			for side: float in [-1, 1]:
+				_box("stone", door + frame.x * side * span * 0.116 + front * 0.84 + Vector3.UP * 1.14,
+					Vector3(0.22, 1.6, 0.22), AMBER.darkened(0.12), frame)
 	if barrel:
 		var side_frame := Basis(Vector3.UP, PI * 0.5)
 		var roof := center + Vector3.UP * 9.75
@@ -456,6 +610,23 @@ func _station(distance: float) -> void:
 
 func _factory(center: Vector3) -> void:
 	_warehouse(center, Vector2(31, 16), center.x > 0.0)
+	if center.x < 0:
+		# The western elevator's gallery links five grain bins to its tall loading head.
+		var silo := center + Vector3(-12, 0, -15)
+		for bin in 5:
+			var base := silo + Vector3.RIGHT * 6.3 * bin
+			_prop("stone", base + Vector3.UP * 12.8, Vector3(6.8, 25.6, 6.8),
+				Color("#b9aa8a"), Basis.IDENTITY, Shape.CYLINDER)
+			_prop("metal", base + Vector3.UP * 26.35, Vector3(7, 1.5, 7),
+				Color("#5a7976"), Basis.IDENTITY, Shape.TAPER)
+			for y: float in [7.6, 22.4]:
+				_prop("metal", base + Vector3.UP * y, Vector3(6.94, 0.28, 6.94),
+					Color("#806f63"), Basis.IDENTITY, Shape.CYLINDER)
+		_box("ribbon", silo + Vector3(12.5, 27.8, 0), Vector3(29.5, 2.4, 2.4), Color("#819c96"))
+		_box("shed", silo + Vector3(28.4, 18.2, 0), Vector3(5.7, 36.4, 7.1), Color("#a58b69"))
+		_box("metal", silo + Vector3(28.4, 36.5, 0), Vector3(6.1, 0.5, 7.5), DARK_STEEL)
+		_container_row(center + Vector3(22, 0, 7), 5)
+		return
 	for i in 3:
 		var stack := center + Vector3(-9.0 + 8.0 * i, 0, -12.0)
 		var height := 30.0 + 6.0 * i

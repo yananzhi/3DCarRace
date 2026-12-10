@@ -73,8 +73,21 @@ void fragment() {
 	float gradient = mix(0.62, 1.05, fract(cell.y));
 	vec3 lamp = mix(cool_light.rgb, warm_light.rgb, step(0.58, random_cell(room + 0.71)));
 	vec3 glass = mix(glass_color.rgb * gradient, lamp * gradient, lit * 0.43);
+	// Each bay gets a recessed jamb and a blind dropping from its own lintel.
+	// Fade the small joinery before it becomes a flickering line at driving speed.
+	float joinery = 1.0 - smoothstep(0.035, 0.17, max(footprint.x, footprint.y));
+	vec2 phase = fract(cell);
+	float blind_drop = 0.06 + 0.52 * random_cell(room + vec2(13.2, 6.1));
+	float blind = smoothstep(1.0 - blind_drop - aa.y, 1.0 - blind_drop + aa.y, phase.y);
+	blind *= step(0.48, random_cell(room + vec2(7.7, 3.3))) * joinery;
+	float upright = 1.0 - smoothstep(0.012, 0.018 + aa.x, abs(phase.x - 0.5));
+	float transom = 1.0 - smoothstep(0.012, 0.020 + aa.y, abs(phase.y - 0.69));
+	float bars = max(upright, transom) * joinery;
+	glass = mix(glass, mix(cladding, glass_color.rgb, 0.45), blind * 0.74);
+	glass = mix(glass, cladding * 0.46, bars * 0.85);
 	ALBEDO = mix(wall, glass, mask);
 	ROUGHNESS = mix(0.74, curved ? 0.24 : 0.34, mask);
 	float distant = smoothstep(0.32, 0.75, max(footprint.x, footprint.y));
-	EMISSION = lamp * mask * mix(lit * (0.18 + 0.20 * seed), lit_fraction * 0.26, distant) * gradient;
+	EMISSION = lamp * mask * mix(lit * (0.18 + 0.20 * seed), lit_fraction * 0.26, distant) * gradient
+		* (1.0 - 0.78 * bars) * (1.0 - 0.66 * blind);
 }

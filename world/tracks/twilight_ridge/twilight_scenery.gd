@@ -18,10 +18,13 @@ const SMOKY_GLASS := Color("#44495d")
 var _track: Node3D
 var _batches: Dictionary = {}
 var _random := RandomNumberGenerator.new()
+var _ground_rows: Array[PackedVector3Array] = []
+var _detailed := true
 
 
-func build(track: Node3D) -> void:
+func build(track: Node3D, quality: int = 1) -> void:
 	_track = track
+	_detailed = quality > 0
 	_random.seed = 7051877
 	_build_terrain()
 	_build_road()
@@ -115,7 +118,8 @@ func _build_road() -> void:
 
 func _build_terrain() -> void:
 	var terrain := _batch("DesertFloor")
-	var rows: Array[PackedVector3Array] = []
+	var rows := _ground_rows
+	rows.clear()
 	var colors: Array[PackedColorArray] = []
 	for iz in range(39):
 		var row := PackedVector3Array()
@@ -133,7 +137,10 @@ func _build_terrain() -> void:
 			town = maxf(town, (1.0 - smoothstep(-254.0, -156.0, x)) * smoothstep(-180.0, -65.0, z))
 			var dunes := 3.5 + cos(x / 42.0 + z / 36.0) * 3.0 + sin(z / 18.0 - x / 30.0) * 2.0
 			var hills := 17.0 * smoothstep(225.0, 455.0, x) 				+ 18.0 * (1.0 - smoothstep(-460.0, -330.0, z))
-			point.y = -0.28 + relief * (dunes + hills) * (1.0 - town * 0.85)
+			# Low drainage channels cross the alluvial fans at the foot of the northern rim.
+			var wash := sin(z * 0.042 + x * 0.021 + 1.6 * sin(x / 68.0))
+			var fan := smoothstep(-205.0, -405.0, z) * (3.8 * absf(wash) - 1.9)
+			point.y = -0.28 + relief * (dunes + hills + fan) * (1.0 - town * 0.85)
 			row.append(point)
 			var color := Color("#a17162").lerp(Color("#765862"), town * 0.9)
 			var tone := 0.91 + 0.08 * sin(x / 51.0 + z / 25.0) + _random.randf_range(-0.035, 0.035)
@@ -300,10 +307,13 @@ func _flush_batches() -> void:
 			instance.material_override = glow
 		elif batch_name == "GuardRails":
 			instance.material_override = metal
-		elif batch_name in ["CanyonCliffs", "RoadsideRocks", "SandstoneArch"]:
+		elif batch_name in ["CanyonCliffs", "SandstoneArch"] or String(batch_name).begins_with("RoadsideRocks"):
 			instance.material_override = sandstone
 		else:
 			instance.material_override = stone
+		if String(batch_name).begins_with("RoadsideRocks") or String(batch_name).begins_with("DesertPlants"):
+			instance.visibility_range_end = 300.0 if _detailed else 195.0
+			instance.visibility_range_end_margin = 18.0
 		_track.add_child(instance)
 	_batches.clear()
 
@@ -434,47 +444,21 @@ func _build_town() -> void:
 	var structure := _batch("TownStructures")
 	var glass := _batch("TownWindows")
 	var lamps := _batch("LightsAndReflectors")
-	var plazas := _batch("TownPaving")
 	var trees := _batch("TownPalms")
-	for base in [-211.0, -176.0, -141.0, -106.0, -71.0, -36.0, 16.0, 50.0, 84.0, 119.0]:
-		var distance: float = base
-		var side := -1.0 if int(base) % 2 == 0 else 1.0
-		for bank in [-1.0, 1.0]:
-			var road_edge: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
-			var lateral: float = (road_edge + _random.randf_range(4.1, 6.9)) * bank
-			var frame := _road_basis(distance)
-			var height := _random.randf_range(4.2, 10.0)
-			var street_length := _random.randf_range(12.0, 18.0)
-			var street_depth := _random.randf_range(7.0, 10.0)
-			var body := Color("#806977").lerp(Color("#bb9381"), _random.randf())
-			if _random.randf() < 0.28:
-				body = body.darkened(0.22)
-			var center := _at(distance, lateral + street_depth * 0.5 * bank, -0.25)
-			_box(plazas, center, Vector3(street_length + 5.7, 0.24, street_depth + 6.0), Color("#8a7272"), frame)
-			_box(structure, center + Vector3.UP * height * 0.5, Vector3(street_length, height, street_depth), body, frame)
-			_box(structure, center + Vector3.UP * height, Vector3(street_length + 0.25, 0.31, street_depth + 0.32),
-				body.lightened(0.16), frame)
-			_box(structure, center + Vector3.UP * (height + 0.58) + frame.z * 2.5 * bank,
-				Vector3(street_length * 0.54, 1.06, street_depth * 0.42), body.darkened(0.13), frame)
-			var floors := floori(height / 2.3)
-			var bays := floori(street_length / 2.5)
-			for floor_index in floors:
-				for bay in bays:
-					var x := (bay - float(bays - 1) / 2.0) * 2.38
-					var y := 1.44 + floor_index * 2.06
-					var front := center + frame * Vector3(x, y, -bank * (street_depth * 0.5 + 0.023))
-					_box(glass, front, Vector3(1.47, 1.01, 0.07), SMOKY_GLASS, frame)
-					if _random.randf() < 0.38:
-						_box(lamps, front - frame.z * (0.041 * bank), Vector3(1.28, 0.79, 0.01),
-							Color("#deb382").lerp(Color("#f2c18a"), _random.randf()), frame)
-				if floor_index > 0:
-					_box(structure, center + frame * Vector3(0.0, 0.64 + floor_index * 2.06, -bank * street_depth * 0.50),
-						Vector3(street_length + 0.08, 0.13, 0.23), body.lightened(0.11), frame)
-			_box(structure, center + frame * Vector3(0.0, 2.31, -bank * (street_depth * 0.5 + 0.58)),
-				Vector3(street_length * 0.72, 0.19, 1.32), NIGHT.lerp(body, 0.22), frame)
-		var tree_distance := distance + 13.0
+	_town_fuel_stop(26.0, 1.0)
+	for plot: Vector4 in [
+			Vector4(-211, -1, 1, 15), Vector4(-174, -1, 0, 20), Vector4(-165, 1, 2, 16),
+			Vector4(-135, -1, 2, 13), Vector4(-126, 1, 1, 18), Vector4(-102, -1, 1, 14),
+			Vector4(-78, 1, 0, 20), Vector4(-58, -1, 2, 17), Vector4(-35, 1, 1, 17),
+			Vector4(-24, -1, 0, 23), Vector4(19, -1, 1, 17), Vector4(57, -1, 2, 18),
+			Vector4(62, 1, 0, 19), Vector4(91, -1, 0, 18), Vector4(106, 1, 2, 16)]:
+		var style := int(plot.z)
+		_town_plot(plot.x, plot.y, style, plot.w, 9.4 if style == 0 else 4.15 + fposmod(plot.x * 0.79, 2.25))
+	for i in 11:
+		var tree_distance := -202.0 + float(i) * 31.2
 		var tree_edge: float = _track.half_width_at(tree_distance) + _track.shoulder_width_at(tree_distance)
-		_palm(trees, _at(tree_distance, (tree_edge + 1.6) * side, -0.24), _random.randf_range(4.6, 6.7))
+		var side := -1.0 if i % 3 != 2 else 1.0
+		_palm(trees, _at(tree_distance, (tree_edge + 1.85) * side, -0.24), _random.randf_range(4.6, 6.7))
 
 	for bridge_distance in [-178.0, -146.0, -114.0, -82.0, -50.0, -24.0, 24.0, 53.0, 82.0, 111.0, 143.0]:
 		for side in [-1.0, 1.0]:
@@ -518,6 +502,94 @@ func _build_town() -> void:
 			var tree_distance := distance + 2.4
 			var tree_edge: float = _track.half_width_at(tree_distance) + _track.shoulder_width_at(tree_distance)
 			_palm(trees, _at(tree_distance, -tree_edge - 1.9, -0.27), _random.randf_range(5.0, 7.0))
+
+
+func _town_plot(distance: float, side: float, style: int, width: float, height: float) -> void:
+	var structure := _batch("TownStructures")
+	var glass := _batch("TownWindows")
+	var lamps := _batch("LightsAndReflectors")
+	var frame := _road_basis(distance)
+	var near_edge: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
+	var plot := _at(distance, side * (near_edge + 12.2), -0.24)
+	_box(_batch("TownPaving"), plot, Vector3(width + 4.8, 0.24, 23.0), Color("#867378"), frame)
+	var body := [Color("#a78269"), Color("#ccae87"), Color("#8e8587")][style] as Color
+	var trim := [Color("#434a57"), Color("#634f48"), Color("#594954")][style] as Color
+	var center := plot + frame.z * side * (1.4 if style == 0 else 2.6)
+	var depth := 9.8 if style == 0 else 8.1
+	_box(structure, center + Vector3.UP * height * 0.5, Vector3(width, height, depth), body, frame)
+	var front := center - frame.z * side * (depth * 0.5)
+	var ledge := front - frame.z * side * 0.08
+	if style == 0:
+		# Motor court with exterior walkways, shallow balconies and offset headhouse.
+		for floor_index in [1, 2]:
+			var y := 1.07 + float(floor_index) * 2.48
+			if y + 0.69 > height:
+				continue
+			_box(structure, ledge + frame * Vector3(0, y - 1.21, -side * 0.54), Vector3(width + 0.20, 0.20, 1.44), trim, frame)
+			_box(structure, ledge + frame * Vector3(0, y - 0.41, -side * 1.18), Vector3(width + 0.20, 0.11, 0.07), trim, frame)
+			for bay in floori(width / 2.25):
+				var x := (float(bay) - (floori(width / 2.25) - 1) * 0.5) * 2.25
+				_box(structure, ledge + frame * Vector3(x - 0.58, y - 0.25, 0), Vector3(0.74, 1.85, 0.075), trim, frame)
+				_box(glass, ledge + frame * Vector3(x + 0.35, y + 0.10, 0), Vector3(0.91, 0.76, 0.09), SMOKY_GLASS, frame)
+				_box(structure, ledge + frame * Vector3(x + 0.97, y - 0.83, -side * 1.18), Vector3(0.052, 0.81, 0.057), trim, frame)
+		_box(structure, center + frame * Vector3(-width * 0.32, height + 0.79, 0), Vector3(width * 0.31, 1.59, depth + 0.45), body.darkened(0.19), frame)
+	elif style == 1:
+		# Stucco shop with adobe pilasters, striped awning and square display panes.
+		for bay in 4:
+			var x := (float(bay) - 1.5) * (width - 0.2) / 4.0
+			_box(structure, ledge + frame * Vector3(x + width * 0.116, height * 0.5, 0), Vector3(0.19, height, 0.27), body.darkened(0.14), frame)
+			_box(glass, ledge + frame * Vector3(x, 1.35, 0), Vector3(width * 0.19, 1.78, 0.11), SMOKY_GLASS, frame)
+			if bay % 3 != 2:
+				_box(lamps, ledge + frame * Vector3(x, 1.59, -side * 0.068), Vector3(width * 0.12, 0.96, 0.015), Color("#ddb688"), frame)
+		for strip in 16:
+			var x := (float(strip) - 7.5) * width * 0.047
+			var tone := trim if strip % 2 == 0 else Color("#ad6253")
+			_box(structure, ledge + frame * Vector3(x, 2.62, -side * 0.83),
+				Vector3(width * 0.047, 0.105, 1.68), tone, frame * Basis(Vector3.RIGHT, -side * 0.19))
+		_box(structure, center + frame * Vector3(width * 0.17, height + 0.70, -side * 1.13), Vector3(width * 0.62, 1.4, 5.0), body.lightened(0.12), frame)
+	else:
+		# Repair bays, worn corrugated doors and a sharply pitched metal roof.
+		for bay in 3:
+			var x := (float(bay) - 1.0) * width * 0.305
+			_box(structure, ledge + frame * Vector3(x, 1.39, -0.02 * side), Vector3(width * 0.267, 2.81, 0.13), trim.darkened(0.29), frame)
+			var door_bottom := 0.79 if bay == 1 else 0.0
+			for slat in range(ceili(door_bottom * 8.0), 22):
+				_box(structure, ledge + frame * Vector3(x, float(slat) * 0.129 + 0.03, -0.10 * side), Vector3(width * 0.247, 0.115, 0.035), body.darkened(0.20 + float(slat % 3) * 0.044), frame)
+			_box(lamps, ledge + frame * Vector3(x, 3.05, -0.17 * side), Vector3(0.29, 0.082, 0.11), Color("#e5ba80"), frame)
+		for bank: float in [-1.0, 1.0]:
+			_box(structure, center + frame * Vector3(0, height + 0.50, depth * bank * 0.254),
+				Vector3(width + 0.78, 0.14, depth * 0.56), trim, frame * Basis(Vector3.RIGHT, bank * 0.20))
+	_box(structure, ledge + frame * Vector3(0, minf(height - 0.19, 3.35), 0), Vector3(width + 0.33, 0.18, 0.27), trim, frame)
+
+
+func _town_fuel_stop(distance: float, side: float) -> void:
+	var structure := _batch("TownStructures")
+	var lamps := _batch("LightsAndReflectors")
+	var frame := _road_basis(distance)
+	var road: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
+	var pad := _at(distance, side * (road + 14.3), -0.19)
+	var plaster := Color("#bea58b")
+	var cladding := Color("#65746a")
+	var accent := Color("#964e42")
+	_box(_batch("TownPaving"), pad, Vector3(27.0, 0.18, 25.0), Color("#948283"), frame)
+	_box(structure, pad + frame * Vector3(5.0, 1.62, side * 7.0), Vector3(10.1, 3.24, 7.25), plaster, frame)
+	_box(structure, pad + frame * Vector3(5.0, 3.33, side * 7.0), Vector3(10.65, 0.23, 7.74), cladding, frame)
+	for x: float in [2.2, 4.0, 6.0, 7.9]:
+		_box(lamps, pad + frame * Vector3(x, 1.59, side * 3.35), Vector3(1.35, 1.36, 0.041), Color("#d0a67f"), frame)
+	var canopy := pad + frame * Vector3(-1.8, 0, -side * 6.15)
+	for x: float in [-5.7, 5.7]:
+		for z: float in [-2.30, 2.30]:
+			_box(structure, canopy + frame * Vector3(x, 1.78, z), Vector3(0.27, 3.56, 0.29), cladding, frame)
+		_box(structure, canopy + frame * Vector3(x * 0.58, 0.84, 0), Vector3(0.58, 1.59, 0.50), plaster, frame)
+		_box(structure, canopy + frame * Vector3(x * 0.58, 0.60, 0), Vector3(0.62, 1.07, 0.54), accent, frame)
+		_box(lamps, canopy + frame * Vector3(x * 0.58, 1.38, -side * 0.258), Vector3(0.34, 0.19, 0.027), Color("#f4cb9b"), frame)
+	_box(structure, canopy + Vector3.UP * 3.64, Vector3(14.6, 0.47, 6.86), accent, frame)
+	_box(structure, canopy + Vector3.UP * 3.93, Vector3(14.8, 0.14, 7.06), plaster, frame)
+	_box(lamps, canopy + frame * Vector3(0.0, 3.56, -side * 3.44), Vector3(14.4, 0.067, 0.034), Color("#d9ae77"), frame)
+	var sign_at := _at(distance - 13.0, side * (road + 3.95), -0.1)
+	_box(structure, sign_at + Vector3.UP * 2.39, Vector3(0.26, 4.78, 0.42), cladding, frame)
+	_box(structure, sign_at + Vector3.UP * 4.51, Vector3(0.39, 1.35, 2.66), accent, frame)
+	_label("DRY LAKE\nFUEL", sign_at + Vector3.UP * 4.50 - frame.x * 0.21, distance, 0.0046, 104, WHITE)
 
 
 func _streetlight(distance: float, side: float) -> void:
@@ -574,9 +646,8 @@ func _stem(surface: SurfaceTool, base: Vector3, top: Vector3, base_radius: float
 
 
 func _build_desert() -> void:
+	_random.seed = 952731
 	var cliffs := _batch("CanyonCliffs")
-	var rocks := _batch("RoadsideRocks")
-	var plants := _batch("DesertPlants")
 	var horizon := _batch("DistantMesas")
 	for i in 27:
 		var x := -558.0 + i * 48.0 + _random.randf_range(-14.0, 14.0)
@@ -591,14 +662,29 @@ func _build_desert() -> void:
 		_mesa(horizon, Vector3(x, 0.0, z), Vector3(_random.randf_range(26.0, 57.0),
 			_random.randf_range(17.0, 55.0), _random.randf_range(29.0, 44.0)), Color("#88626d"), 9)
 
+	# A discontinuous escarpment behind the north loop breaks up the smooth dune crest.
+	# Its overlapping tilted slabs leave open saddles between the three headlands.
+	var rim_rng := RandomNumberGenerator.new()
+	rim_rng.seed = 47113
+	var saved_state := _random.state
+	for headland in [Vector2(-240, -357), Vector2(-22, -389), Vector2(218, -428)]:
+		var width: float = rim_rng.randf_range(25, 36)
+		for j in 8:
+			var shelf := Vector3(headland.x + (j - 3.5) * 12.0, 0, headland.y + sin(j * 0.7) * 9.0)
+			var height := 9.0 + 23.0 * sin((j + 1) * PI / 10.0)
+			var size := Vector3(width * rim_rng.randf_range(0.56, 1.12), height, width * 0.65)
+			var shade := Color("#835e60").lerp(Color("#9b716c"), rim_rng.randf())
+			_mesa(cliffs, _ground(shelf, -2.0), size, shade, 11, 3 if j < 5 else 1)
+	_random.state = saved_state
+
 	# The surrounding formations sit outside the escape shoulder and follow the back of the canyon.
 	for i in 28:
 		var distance := 418.0 + i * 13.6
 		var side := -1.0 if i % 5 != 1 else 1.0
 		var radius := _random.randf_range(4.9, 12.2)
 		var edge: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
-		var lateral := (edge + radius + _random.randf_range(0.8, 8.5)) * side
-		var location := _at(distance, lateral, -0.27)
+		var lateral := (edge + radius * 1.55 + _random.randf_range(1.8, 8.5)) * side
+		var location := _ground(_at(distance, lateral), -0.45)
 		var height := _random.randf_range(6.3, 13.6) + maxf(0.0, 14.0 - absf(i - 12.0) * 1.5)
 		var shade := Color("#9b655c").lerp(Color("#c39074"), _random.randf())
 		_mesa(cliffs, location, Vector3(radius * 1.25, height, radius * 0.85), shade, 7 + i % 4)
@@ -615,26 +701,69 @@ func _build_desert() -> void:
 			var distance: float = corner.x + float(i) * 12.0
 			var radius := _random.randf_range(5.0, 14.0)
 			var edge: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
-			var lateral: float = (edge + radius + _random.randf_range(0.8, 16.0)) * corner.y
+			var lateral: float = (edge + radius * 1.5 + _random.randf_range(1.2, 16.0)) * corner.y
 			var shade := Color("#97685c").lerp(Color("#b7826b"), _random.randf())
 			_mesa(cliffs, _at(distance, lateral, -0.35),
 				Vector3(radius * 1.1, _random.randf_range(4.0, 12.0), radius * 0.9), shade, 9)
 
+	# Jointed fins on the pass and a group of capped spires overlooking the return straight.
+	for i in 7:
+		var s := 814.0 + i * 10.0
+		_mesa(cliffs, _ground(_at(s, -41.0 - i * 1.6), -0.8),
+			Vector3(3.0 + i * 0.44, 10.0 + 9.0 * sin(i * 0.44), 10.0), Color("#aa725e"), 11, 1)
+	for i in 5:
+		var s := 1180.0 + i * 10.0
+		_mesa(cliffs, _ground(_at(s, 47.0 + 6.0 * sin(i * 1.7)), -0.7),
+			Vector3(5.8, 11.0 + 11.0 * absf(sin(i * 1.2)), 5.0), Color("#b8856a"), 12, 2)
+
 	var distance := 136.0
 	while distance < 1482.0:
+		# Each short stretch can be frustum-culled independently around the switchbacks.
+		var sector := floori((distance - 136.0) / 110.0)
+		var suffix := "" if sector == 0 else str(sector)
+		var rocks := _batch("RoadsideRocks" + suffix)
+		var plants := _batch("DesertPlants" + suffix)
 		for side in [-1.0, 1.0]:
-			var width: float = _track.half_width_at(distance)
-			var offset: float = side * (width + _track.shoulder_width_at(distance) + _random.randf_range(1.65, 9.8))
-			var location := _at(distance + _random.randf_range(-1.2, 2.3), offset, -0.36)
-			if _random.randf() < 0.55:
-				var r := _random.randf_range(0.37, 1.65)
-				var shade := Color("#a87767").lerp(Color("#72555a"), _random.randf())
-				_mesa(rocks, location, Vector3(r * 1.4, r * _random.randf_range(0.61, 1.02), r), shade, 5)
-			elif _random.randf() < 0.19:
-				_saguaro(plants, location, _random.randf_range(1.38, 3.1))
+			var edge: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
+			var location := _ground(_at(distance, side * (edge + _random.randf_range(5.5, 16.0))))
+			var geology := distance > 408.0 and distance < 835.0
+			var size := _random.randf_range(0.62, 1.5)
+			if _random.randf() < (0.75 if geology else 0.28):
+				for j in _random.randi_range(3, 8):
+					var r := size * (1.35 if j == 0 else _random.randf_range(0.13, 0.66))
+					var stone := _ground(location + Vector3(_random.randf_range(-3, 3), 0, _random.randf_range(-3, 3)), -0.12 * r)
+					_mesa(rocks, stone, Vector3(r * 1.3, r * _random.randf_range(0.38, 1.02), r),
+						Color("#ac806d").lerp(Color("#685257"), _random.randf()), 6 + j % 3)
 			else:
-				_scrub(plants, location, _random.randf_range(0.35, 0.95))
-		distance += _random.randf_range(6.1, 10.6)
+				var species := _random.randf()
+				if species < (0.48 if distance < 408.0 else 0.21):
+					_saguaro(plants, location, size * _random.randf_range(2.6, 4.6))
+				elif species < 0.65:
+					_prickly_pear(plants, location, size)
+				else:
+					_barrel(plants, location, size * 0.45)
+				for j in _random.randi_range(2, 5):
+					var rosette := _ground(location + Vector3(_random.randf_range(-3.5, 3.5), 0, _random.randf_range(-3.5, 3.5)))
+					_scrub(plants, rosette, size * _random.randf_range(0.35, 0.90))
+		distance += _random.randf_range(7.5, 15.5)
+
+
+func _ground(point: Vector3, sink: float = -0.035) -> Vector3:
+	# Use the actual triangle under the instance, including relief on the far shoulder.
+	var x := clampf((point.x + 465.0) / 18.0, 0, 50.999)
+	var z := clampf((point.z + 542.0) / 18.0, 0, 37.999)
+	var ix := floori(x)
+	var iz := floori(z)
+	var u := x - ix
+	var v := z - iz
+	var b := _ground_rows[iz][ix + 1].y
+	var c := _ground_rows[iz + 1][ix].y
+	if u + v < 1.0:
+		point.y = _ground_rows[iz][ix].y * (1.0 - u - v) + b * u + c * v
+	else:
+		point.y = _ground_rows[iz + 1][ix + 1].y * (u + v - 1.0) + b * (1.0 - v) + c * (1.0 - u)
+	point.y += sink
+	return point
 
 
 func _build_backdrop() -> void:
@@ -676,15 +805,15 @@ func _build_backdrop() -> void:
 func _stone_arch(surface: SurfaceTool, center: Vector3, across: Vector3, span: float, height: float) -> void:
 	var depth := across.cross(Vector3.UP)
 	var rings: Array[PackedVector3Array] = []
-	var palette := [Color("#a86852"), Color("#b67960"), Color("#91564f")]
+	var face := Color("#b67d60")
 	for step in 17:
 		var angle := float(step) * PI / 16.0
 		var crest := sin(angle)
 		var lean := sin(angle * 2.0) * 0.13
 		var arch_point := center - across * (cos(angle) - lean) * span * 0.5
-		arch_point += Vector3.UP * crest * height + depth * 2.4 * sin(angle * 2.0)
+		arch_point += Vector3.UP * pow(crest if crest > 0.0 else 0.0, 0.63) * height + depth * 2.4 * sin(angle * 2.0)
 		var normal := (-across * cos(angle) + Vector3.UP * sin(angle)).normalized()
-		var thickness := lerpf(4.6, 2.05, crest) * (1.0 + sin(angle * 7.0) * 0.15)
+		var thickness := lerpf(7.3, 2.75, crest) * (1.0 + sin(angle * 7.0) * 0.23)
 		var ring := PackedVector3Array()
 		for side in 8:
 			var winding := float(side) * TAU / 8.0
@@ -696,10 +825,15 @@ func _stone_arch(surface: SurfaceTool, center: Vector3, across: Vector3, span: f
 		for side in 8:
 			var next := (side + 1) % 8
 			_quad(surface, rings[step][side], rings[step][next], rings[step + 1][side],
-				rings[step + 1][next], palette[(side + floori(float(step) / 3.0)) % palette.size()])
+				rings[step + 1][next], face.darkened(0.09 * (1.0 + sin(side * 0.8))))
+	for bank in [-1.0, 1.0]:
+		var toe: Vector3 = center + across * span * 0.54 * bank
+		for j in 4:
+			var foot := _ground(toe + depth * (j - 1.5) * 3.4 + across * bank * j * 1.8, -0.7)
+			_mesa(surface, foot, Vector3(6.7, height * (0.58 - j * 0.09), 5.9), face, 10, 1)
 
 
-func _mesa(surface: SurfaceTool, base: Vector3, scale: Vector3, color: Color, facets: int) -> void:
+func _mesa(surface: SurfaceTool, base: Vector3, scale: Vector3, color: Color, facets: int, form: int = -1) -> void:
 	# Sparse, irregular profiles are shared between the sandstone cliffs and small shoulder rocks.
 	var radii := PackedFloat32Array()
 	var wobble := PackedFloat32Array()
@@ -712,7 +846,15 @@ func _mesa(surface: SurfaceTool, base: Vector3, scale: Vector3, color: Color, fa
 		Vector2(1.0, 0.0), Vector2(0.82, 0.23), Vector2(0.74, 0.42),
 		Vector2(0.67, 0.46), Vector2(0.55, 0.73), Vector2(0.46, 0.94), Vector2(0.37, 1.0),
 	] if is_cliff else [Vector2(1.0, 0.0), Vector2(1.04, 0.34), Vector2(0.48, 0.94)]
-	var strata := [0.15, 0.03, 0.16, -0.025, 0.07, -0.08] if is_cliff else [0.16, -0.04]
+	if is_cliff:
+		if form == -1:
+			form = _random.randi_range(0, 3)
+		if form == 1: # Fins split along nearly vertical joints.
+			levels = [Vector2(1, 0), Vector2(.83, .22), Vector2(.66, .38), Vector2(.64, .79), Vector2(.51, .98), Vector2(.34, 1)]
+		elif form == 2: # A resistant slab protects the narrower column underneath.
+			levels = [Vector2(1, 0), Vector2(.71, .24), Vector2(.47, .44), Vector2(.39, .74), Vector2(.65, .79), Vector2(.67, .91), Vector2(.48, 1)]
+		elif form == 3:
+			levels = [Vector2(1, 0), Vector2(.94, .18), Vector2(.77, .31), Vector2(.80, .39), Vector2(.79, .82), Vector2(.86, .86), Vector2(.78, .97), Vector2(.64, 1)]
 	var rings: Array[PackedVector3Array] = []
 	for ring_index in levels.size():
 		var level: Vector2 = levels[ring_index]
@@ -727,15 +869,15 @@ func _mesa(surface: SurfaceTool, base: Vector3, scale: Vector3, color: Color, fa
 	for ring in range(rings.size() - 1):
 		for point in facets:
 			var next := (point + 1) % facets
-			var light: float = strata[ring] + wobble[point] * 0.9
+			var light := 0.025 + 0.065 * sin(ring * 1.8) + wobble[point] * 0.55
 			var tone := color.lightened(light) if light >= 0.0 else color.darkened(-light)
 			var a := rings[ring][point]
 			var b := rings[ring][next]
 			var c := rings[ring + 1][point]
 			var d := rings[ring + 1][next]
-			_tri_colored(surface, b, a, d, tone, tone, tone)
+			_tri_colored(surface, a, b, d, tone, tone, tone)
 			var contrast := tone.darkened(_random.randf_range(0.0, 0.065))
-			_tri_colored(surface, a, c, d, contrast, contrast, contrast)
+			_tri_colored(surface, a, d, c, contrast, contrast, contrast)
 	for point in facets:
 		var top := base + Vector3(scale.x * 0.205, scale.y * 1.01, scale.z * -0.182)
 		var color_top := color.lightened(0.12)
@@ -745,25 +887,97 @@ func _mesa(surface: SurfaceTool, base: Vector3, scale: Vector3, color: Color, fa
 
 
 func _saguaro(surface: SurfaceTool, base: Vector3, height: float) -> void:
-	var color := Color("#5d6d50")
-	var top := base + Vector3.UP * height
-	var core_radius := height * 0.064
-	_stem(surface, base, top, core_radius, core_radius * 0.77, color, 6)
-	for sign in [-1.0, 1.0]:
-		var start: Vector3 = base + Vector3.UP * (height * (0.51 + sign * 0.07))
-		var bend: Vector3 = start + Vector3(height * 0.22 * sign, 0.16 * height, height * 0.13 * sign)
-		var branch: Vector3 = bend + Vector3.UP * height * _random.randf_range(0.18, 0.29)
-		_stem(surface, start, bend, core_radius * 0.56, core_radius * 0.61, color, 6)
-		_stem(surface, bend, branch, core_radius * 0.61, core_radius * 0.48, color, 6)
+	var green := Color("#526b51").lerp(Color("#839369"), _random.randf() * 0.7)
+	var radius := height * _random.randf_range(0.051, 0.072)
+	var lean := Vector3(_random.randf_range(-0.22, 0.22), 0, _random.randf_range(-0.14, 0.14))
+	var top := base + Vector3.UP * height + lean
+	_ribbed(surface, [base, base.lerp(top, 0.22), top - Vector3.UP * radius, top],
+		[radius * 0.72, radius, radius * 0.87, radius * 0.16], green)
+	var heading := _random.randf_range(0, TAU)
+	for i in _random.randi_range(1, 4):
+		var angle := heading + i * 2.4
+		var out := Vector3(cos(angle), 0, sin(angle))
+		var start := base.lerp(top, _random.randf_range(0.32, 0.67))
+		var elbow := start + out * height * _random.randf_range(0.12, 0.23)
+		var upright := elbow + (out * 0.42 + Vector3.UP) * radius * 1.6
+		var tip := upright + Vector3.UP * height * _random.randf_range(0.13, 0.33)
+		_ribbed(surface, [start, elbow, upright, tip - Vector3.UP * radius * 0.58, tip],
+			[radius * 0.62, radius * 0.68, radius * 0.64, radius * 0.57, radius * 0.10], green)
+
+
+func _ribbed(surface: SurfaceTool, path: Array, radii: Array, green: Color) -> void:
+	var last := PackedVector3Array()
+	var axis: Vector3 = path[1] - path[0]
+	var reference := Vector3.FORWARD if absf(axis.normalized().dot(Vector3.FORWARD)) < 0.86 else Vector3.RIGHT
+	var previous_normal := axis.cross(reference).normalized()
+	var sides := 20 if _detailed else 10
+	for j in path.size():
+		var tangent: Vector3 = (path[mini(j + 1, path.size() - 1)] - path[maxi(j - 1, 0)]).normalized()
+		var side := (previous_normal - tangent * tangent.dot(previous_normal)).normalized()
+		previous_normal = side
+		var other := tangent.cross(side)
+		var ring := PackedVector3Array()
+		for k in sides:
+			var a := TAU * k / float(sides)
+			ring.append(path[j] + (side * cos(a) + other * sin(a)) * radii[j] * (0.89 if k % 2 else 1.0))
+		if j > 0:
+			for k in sides:
+				var n := (k + 1) % sides
+				var shade := green.darkened(0.10) if k % 2 else green.lightened(0.09)
+				_quad(surface, last[n], last[k], ring[n], ring[k], shade)
+		last = ring
+
+
+func _barrel(surface: SurfaceTool, base: Vector3, radius: float) -> void:
+	var up := Vector3.UP * radius
+	_ribbed(surface, [base, base + up * 0.43, base + up * 1.1, base + up * 1.53, base + up * 1.63],
+		[radius * 0.62, radius * 0.97, radius, radius * 0.65, radius * 0.13], Color("#81915b"))
+	for j in 5:
+		var a := j * TAU / 5.0
+		var bloom := base + up * 1.55 + Vector3(cos(a), 0, sin(a)) * radius * 0.36
+		_stem(surface, bloom, bloom + up * 0.19, radius * 0.11, radius * 0.06, Color("#c78e4d"), 5)
+
+
+func _prickly_pear(surface: SurfaceTool, base: Vector3, size: float) -> void:
+	var phase := _random.randf_range(0, TAU)
+	for j in _random.randi_range(4, 7):
+		var a := phase + j * 2.4
+		var direction := Vector3(cos(a), 0, sin(a))
+		var stem := base + direction * size * 0.12
+		var green := Color("#66826b").lerp(Color("#8b9a71"), _random.randf())
+		for k in _random.randi_range(2, 4):
+			var length := size * _random.randf_range(0.36, 0.59)
+			var tip := stem + (direction * _random.randf_range(0.22, 0.81) + Vector3.UP) * length
+			var axis := (tip - stem).normalized()
+			var wide := axis.cross(direction.rotated(Vector3.UP, 1.0)).normalized()
+			var thin := axis.cross(wide)
+			var middle := stem.lerp(tip, 0.54)
+			var ridge := middle + thin * length * 0.09
+			var back := middle - thin * length * 0.09
+			var sides := 12 if _detailed else 8
+			for n in sides:
+				var angle := TAU * n / float(sides)
+				var end := angle + TAU / float(sides)
+				var x := middle + (axis * cos(angle) * 0.54 + wide * sin(angle) * 0.34) * length
+				var y := middle + (axis * cos(end) * 0.54 + wide * sin(end) * 0.34) * length
+				_tri_colored(surface, x, y, ridge, green, green, green.lightened(0.07))
+				_tri_colored(surface, y, x, back, green, green, green)
+			stem = tip
+		if j % 3 == 0:
+			_stem(surface, stem, stem + Vector3.UP * size * 0.14, size * 0.08, size * 0.065, Color("#a85256"), 7)
 
 
 func _scrub(surface: SurfaceTool, base: Vector3, radius: float) -> void:
-	var color := Color("#8d865f").lerp(Color("#615f4e"), _random.randf())
-	for i in 5:
-		var angle := TAU * float(i) / 5.0 + _random.randf_range(-0.49, 0.49)
-		var direction := Vector3(cos(angle), 0.0, sin(angle))
+	var color := Color("#697a65").lerp(Color("#a29765"), _random.randf())
+	var phase := _random.randf_range(0, TAU)
+	for i in (14 if _detailed else 8):
+		var a := phase + i * 2.4
+		var direction := Vector3(cos(a), 0, sin(a))
 		var side := direction.cross(Vector3.UP)
-		var tip := base + (direction * 0.89 + Vector3.UP * _random.randf_range(0.40, 0.91)) * radius
-		var center := base + direction * 0.27 * radius
-		_tri_colored(surface, center - side * 0.14 * radius, tip,
-			center + side * 0.14 * radius, color.darkened(0.22), color.lightened(0.10), color)
+		var inner := i > (8 if _detailed else 4)
+		var tip := base + (direction * (0.44 if inner else 0.98) + Vector3.UP * (1.24 if inner else 0.46)) * radius
+		var middle := base.lerp(tip, 0.48) + Vector3.UP * radius * 0.13
+		var rib := middle + Vector3.UP * radius * 0.062
+		var width := side * radius * 0.092
+		_quad(surface, base, middle - width, rib, tip, color)
+		_quad(surface, base, rib, middle + width, tip, color.darkened(0.17))

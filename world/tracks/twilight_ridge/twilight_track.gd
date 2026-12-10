@@ -36,4 +36,4 @@ func shoulder_width_at(distance: float) -> float:
 
 func _build_visuals(quality: int) -> void:
 	Sunset.build(self, quality)
-	Scenery.new().build(self)
+	Scenery.new().build(self, quality)

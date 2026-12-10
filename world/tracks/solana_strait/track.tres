@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/solana_strait/course.tscn" id="2"]
+[ext_resource type="Texture2D" path="res://world/tracks/solana_strait/preview.jpg" id="3"]
+[ext_resource type="AudioStreamOggVorbis" path="res://game/audio/music/harbor_city.ogg" id="4"]
+
+[resource]
+script = ExtResource("1")
+id = "solana_strait"
+display_name = "晴澜海峡"
+description = "从椰林潜入海底隧道，出洞迎着阳光上桥。沿高悬海面的长弯越过三座桥塔。"
+course = ExtResource("2")
+preview = ExtResource("3")
+music = ExtResource("4")
+nitro_pickups = PackedVector2Array(72, 2.4, 330, -2.4, 641, 2.4, 1005, -2.4, 1440, 2.4, 1810, -2.4, 2194, 2.4)
+graphics_warmup_stations = PackedFloat32Array(308, 600, 1105, 2020)
