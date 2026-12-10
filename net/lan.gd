@@ -15,7 +15,7 @@ signal back_to_room
 enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
 const RACE_PORT := 28647
 const DISCOVERY_PORT := 28648
-const VERSION := 16
+const VERSION := 18
 const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION
@@ -29,6 +29,7 @@ var locked := false
 var selected := "luce_spider"
 var selected_paint := CarCatalog.FACTORY_PAINT
 var track_id := TrackCatalog.DEFAULT_ID
+var race_laps := TrackCatalog.get_track(TrackCatalog.DEFAULT_ID).race_laps
 var body_damage := true
 var bot_levels := PackedInt32Array()
 var default_bot_level: int = RaceAI.Level.STANDARD
@@ -126,6 +127,7 @@ func close_room(update_ui := true) -> void:
 	roster.clear()
 	bot_levels.clear()
 	track_id = TrackCatalog.DEFAULT_ID
+	race_laps = TrackCatalog.get_track(track_id).race_laps
 	default_bot_level = RaceAI.Level.STANDARD
 	_candidate_list.clear()
 	_queried.clear()
@@ -353,9 +355,24 @@ func select_car(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 		_choose.rpc_id(1, car_id, paint_id)
 
 func select_track(course_id: String) -> void:
-	if mode != Mode.HOST or locked or course_id == track_id or not TrackCatalog.find_track(course_id):
+	if mode != Mode.HOST or locked or course_id == track_id:
+		return
+	var course := TrackCatalog.find_track(course_id)
+	if not course:
 		return
 	track_id = course_id
+	race_laps = course.race_laps
+	_race_format_changed()
+
+func set_race_laps(laps: int) -> void:
+	if mode != Mode.HOST or locked or laps == race_laps:
+		return
+	if laps < TrackSpec.MIN_RACE_LAPS or laps > TrackSpec.MAX_RACE_LAPS:
+		return
+	race_laps = laps
+	_race_format_changed()
+
+func _race_format_changed() -> void:
 	for id: int in roster:
 		if id != 1:
 			roster[id]["ready"] = false
@@ -412,11 +429,12 @@ func _toggle_driver(id: int) -> void:
 		_publish_lobby()
 
 func _publish_lobby() -> void:
-	_receive_lobby.rpc(roster, bot_levels, default_bot_level, track_id, body_damage)
+	_receive_lobby.rpc(roster, bot_levels, default_bot_level, track_id, race_laps, body_damage)
 	lobby_changed.emit()
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int, course_id: String, damage_enabled: bool) -> void:
+func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int,
+		course_id: String, laps: int, damage_enabled: bool) -> void:
 	if not TrackCatalog.find_track(course_id):
 		_incompatible_track.call_deferred()
 		return
@@ -428,6 +446,7 @@ func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level
 	if mode == Mode.CLIENT:
 		roster = entries
 		track_id = course_id
+		race_laps = clampi(laps, TrackSpec.MIN_RACE_LAPS, TrackSpec.MAX_RACE_LAPS)
 		body_damage = damage_enabled
 		bot_levels = levels
 		bot_levels.resize(mini(bots, maxi(0, MAX_PLAYERS - roster.size())))
@@ -482,17 +501,18 @@ func start_race() -> void:
 		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
 			"car": CarCatalog.CARS[(index + 1) % CarCatalog.CARS.size()].id, "ready": true, "difficulty": bot_levels[index]}
 	_prepare_trace()
-	_begin.rpc(entries, track_id, body_damage)
+	_begin.rpc(entries, track_id, race_laps, body_damage)
 	race_opened.emit(entries, track_id)
 
 @rpc("authority", "call_remote", "reliable")
-func _begin(entries: Dictionary, course_id: String, damage_enabled: bool) -> void:
+func _begin(entries: Dictionary, course_id: String, laps: int, damage_enabled: bool) -> void:
 	if mode != Mode.CLIENT:
 		return
 	if not TrackCatalog.find_track(course_id):
 		_incompatible_track.call_deferred()
 		return
 	track_id = course_id
+	race_laps = clampi(laps, TrackSpec.MIN_RACE_LAPS, TrackSpec.MAX_RACE_LAPS)
 	body_damage = damage_enabled
 	locked = true
 	_prepare_trace()

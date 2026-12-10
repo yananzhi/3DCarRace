@@ -21,6 +21,7 @@ const TRACE_LONG_FRAME_US := 50_000
 const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
 const WreckBurst := preload("res://game/wreck_burst.gd")
+const AILapHistory := preload("res://game/ai_lap_history.gd")
 
 var track: RaceTrack
 var track_spec: TrackSpec
@@ -29,6 +30,8 @@ var pickups: NitroPickups
 var roster: Dictionary
 var cars: Dictionary = {}
 var ai: Dictionary = {}
+var _ai_lap_history: AILapHistory
+var _lap_recorders: Dictionary = {}
 var visuals: Dictionary = {}
 var _wreck_bursts: Dictionary = {}
 var _seen_wrecks: Dictionary = {}
@@ -120,7 +123,12 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 			return
 	track = track_spec.course.instantiate() as RaceTrack
 	add_child(track)
-	sim = RacerSim.new(track, 0 if is_practice else track_spec.race_laps)
+	sim = RacerSim.new(track, 0 if is_practice else connection.race_laps)
+	var ai_references := {}
+	if authority_game:
+		_ai_lap_history = AILapHistory.new(track, track_spec.record_id())
+		if not is_practice:
+			ai_references = _ai_lap_history.select_by_level(RaceAI.LEVEL_NAMES.size())
 	sim.authoritative_damage = authority_game
 	sim.body_damage = profile.body_damage if is_practice else connection.body_damage
 	if connection:
@@ -144,7 +152,13 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		driving_input[peer] = RacerSim.neutral()
 		last_input[peer] = -100.0
 		if peer < 0 and authority_game:
-			ai[peer] = RaceAI.new(int(row["difficulty"]), int(row["slot"]))
+			var level := RaceAI.clamp_level(int(row["difficulty"]))
+			var playback: AILapHistory.Playback
+			if ai_references.has(level):
+				playback = AILapHistory.Playback.new(_ai_lap_history.stations, ai_references[level])
+			ai[peer] = RaceAI.new(level, int(row["slot"]), playback)
+		elif peer > 0 and authority_game:
+			_lap_recorders[peer] = AILapHistory.Recorder.new(track, _ai_lap_history.stations)
 		if peer != id and not authority_game:
 			_contact_proxies[peer] = sim.spawn(spec, int(row["slot"]))
 		if has_graphics:
@@ -175,7 +189,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	RaceUI.fit_android_safe_area(hud)
-	hud.setup(track, track_spec, is_practice, profile.keys)
+	hud.setup(track, track_spec, sim.target_laps, profile.keys)
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
@@ -364,6 +378,7 @@ func begin_countdown() -> void:
 		starts_in = START_DELAY
 
 func remove_driver(peer: int) -> void:
+	_lap_recorders.erase(peer)
 	if cars.has(peer):
 		var car: RacerSim.Car = cars[peer]
 		if car.finished_at == 0.0:
@@ -416,6 +431,7 @@ func _step_authority() -> void:
 		_commands[peer] = cmd
 	sim.step_field(cars, _commands, elapsed)
 	pickups.collect(cars, _step_origins, elapsed)
+	_record_ai_reference_laps()
 	if is_practice:
 		var me: RacerSim.Car = cars[id]
 		if me.best_lap > 0.0 and me.best_lap != _saved_best:
@@ -423,6 +439,17 @@ func _step_authority() -> void:
 			profile.record_lap(track_spec.record_id(), me.spec.id, me.best_lap)
 	else:
 		_advance_finish()
+
+func _record_ai_reference_laps() -> void:
+	var updated := false
+	for peer: int in _lap_recorders:
+		var recorder: AILapHistory.Recorder = _lap_recorders[peer]
+		var record := recorder.observe(cars[peer], elapsed)
+		if not record.is_empty():
+			_ai_lap_history.add_record(record)
+			updated = true
+	if updated:
+		_ai_lap_history.save()
 
 func gather_input() -> Array:
 	if paused_menu:

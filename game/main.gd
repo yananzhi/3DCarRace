@@ -90,6 +90,7 @@ func _show_page(where: String) -> void:
 		"bot_levels": network.bot_levels,
 		"default_bot_level": network.default_bot_level,
 		"room_track": TrackCatalog.get_track(network.track_id),
+		"room_laps": network.race_laps,
 		"room_damage": network.body_damage,
 		"can_start": network.can_start(),
 		"me": network.local_id(),
@@ -187,6 +188,8 @@ func choose(event: String, value: Variant = null) -> void:
 			network.start_race()
 		"room_track":
 			network.select_track(str(value))
+		"room_laps":
+			network.set_race_laps(int(value))
 		"body_damage":
 			profile.set_body_damage(bool(value))
 		"room_damage":

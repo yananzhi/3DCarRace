@@ -39,15 +39,15 @@ var _view_hint_until := 0
 var _drift_help_button: Button
 var touch: RaceTouchDrive
 
-func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBindings) -> void:
-	_practice = practice
-	_lap_count = course.race_laps
+func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings) -> void:
+	_practice = lap_count == 0
+	_lap_count = lap_count
 	var mobile := OS.has_feature("android")
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var timing := RaceUI.card(self, Rect2(0.032, 0.052, 0.23, 0.0), Vector4.ZERO, 0.82, 3)
 	var header := RaceUI.box_horizontal()
 	timing.add_child(header)
-	lap = RaceUI.label("计时赛" if practice else "圈数  1 / %d" % _lap_count, 18, RaceUI.AMBER)
+	lap = RaceUI.label("计时赛" if _practice else "圈数  1 / %d" % _lap_count, 18, RaceUI.AMBER)
 	place = RaceUI.label("　", 22, RaceUI.TEXT, true)
 	header.add_child(lap)
 	RaceUI.space(header, 1, true, true)
@@ -66,7 +66,7 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 	route.add_child(map)
 	fps = RaceUI.label("", 14, RaceUI.SUBTLE, true)
 	route.add_child(fps)
-	if practice:
+	if _practice:
 		if mobile:
 			_drift_help_button = RaceUI.button(DriftTutorial.HELP, false, 47)
 			add_child(_drift_help_button)

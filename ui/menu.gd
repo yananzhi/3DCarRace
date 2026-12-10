@@ -275,6 +275,7 @@ func _room(finding: bool) -> void:
 	var roster: Dictionary = options["roster"]
 	var bot_levels: PackedInt32Array = options["bot_levels"]
 	var course: TrackSpec = options["room_track"]
+	var lap_count: int = options["room_laps"]
 	var host := bool(options["host"])
 	var seats := roster.size() + bot_levels.size()
 	var status := RaceUI.box_horizontal()
@@ -285,12 +286,19 @@ func _room(finding: bool) -> void:
 		var selector := _option_picker(true)
 		selector.accessibility_name = "选择赛道"
 		for track in TrackCatalog.TRACKS:
-			selector.add_item("%s   ·   %d 圈" % [track.display_name, track.race_laps])
+			selector.add_item(track.display_name)
 		selector.select(TrackCatalog.TRACKS.find(course))
 		selector.item_selected.connect(func(index: int) -> void: action.emit("room_track", TrackCatalog.TRACKS[index].id))
 		status.add_child(selector)
+		var laps := _option_picker(true, 76)
+		laps.accessibility_name = "比赛圈数"
+		for count in range(TrackSpec.MIN_RACE_LAPS, TrackSpec.MAX_RACE_LAPS + 1):
+			laps.add_item("%d 圈" % count, count)
+		laps.select(laps.get_item_index(lap_count))
+		laps.item_selected.connect(func(index: int) -> void: action.emit("room_laps", laps.get_item_id(index)))
+		status.add_child(laps)
 	else:
-		status.add_child(RaceUI.label("%s   ·   %d 圈" % [course.display_name, course.race_laps], 17, RaceUI.SUBTLE))
+		status.add_child(RaceUI.label("%s   ·   %d 圈" % [course.display_name, lap_count], 17, RaceUI.SUBTLE))
 	var change_damage := func(enabled: bool) -> void: action.emit("room_damage", enabled)
 	pane.add_child(RaceUI.damage_toggle(options["room_damage"], change_damage if host else Callable()))
 	var paints := CarCatalog.race_paints(roster)
@@ -303,7 +311,7 @@ func _room(finding: bool) -> void:
 	for i in bot_levels.size():
 		var detail: Control
 		if host:
-			var pace := _difficulty_picker(bot_levels[i], true, false)
+			var pace := _difficulty_picker(bot_levels[i], true)
 			pace.item_selected.connect(func(level: int) -> void: action.emit("bot_difficulty", Vector2i(i, level)))
 			detail = pace
 		else:
@@ -324,7 +332,7 @@ func _room(finding: bool) -> void:
 			if level != shared_level:
 				shared_level = -1
 				break
-		var all_bots := _difficulty_picker(shared_level, false, course.id == TrackCatalog.DEFAULT_ID)
+		var all_bots := _difficulty_picker(shared_level, false)
 		all_bots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		all_bots.allow_reselect = true
 		all_bots.item_selected.connect(func(level: int) -> void: action.emit("difficulty", level))
@@ -347,9 +355,9 @@ func _room(finding: bool) -> void:
 static func difficulty_name(index: int) -> String:
 	return RaceAI.LEVEL_NAMES[RaceAI.clamp_level(index)]
 
-func _option_picker(compact: bool) -> OptionButton:
+func _option_picker(compact: bool, min_width := 165) -> OptionButton:
 	var pace := OptionButton.new()
-	pace.custom_minimum_size = Vector2(165, 30 if compact else 38)
+	pace.custom_minimum_size = Vector2(min_width, 30 if compact else 38)
 	pace.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	pace.add_theme_font_override("font", RaceUI.body_font())
 	pace.add_theme_font_size_override("font_size", 16 if compact else 18)
@@ -366,13 +374,10 @@ func _option_picker(compact: bool) -> OptionButton:
 	popup.add_theme_font_size_override("font_size", 18)
 	return pace
 
-func _difficulty_picker(selection: int, compact: bool, show_target: bool) -> OptionButton:
+func _difficulty_picker(selection: int, compact: bool) -> OptionButton:
 	var pace := _option_picker(compact)
 	for i in RaceAI.LEVEL_NAMES.size():
-		var caption := difficulty_name(i)
-		if show_target and RaceAI.TARGET_LAP[i] > 0.0:
-			caption += "  ·  约 %s 秒" % str(RaceAI.TARGET_LAP[i]).trim_suffix(".0")
-		pace.add_item(caption)
+		pace.add_item(difficulty_name(i))
 	pace.select(selection)
 	if selection < 0:
 		pace.text = "混合难度"
