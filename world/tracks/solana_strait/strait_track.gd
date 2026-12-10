@@ -11,7 +11,7 @@ var island: Vector2
 
 func _init() -> void:
 	_bake_centerline(Layout.knots())
-	portals = Vector2(project(Layout.MAINLAND_OUT[1]).x, project(Layout.MAINLAND_OUT[8]).x)
+	portals = Vector2(project(Layout.TUNNEL_ENTRY).x, project(Layout.TUNNEL_EXIT).x)
 	outbound = Vector2(project(Layout.on_bridge(0, Layout.LANE_OFFSET)).x,
 		project(Layout.on_bridge(Layout.SPAN, Layout.LANE_OFFSET)).x)
 	inbound = Vector2(project(Layout.on_bridge(Layout.SPAN, -Layout.LANE_OFFSET)).x,

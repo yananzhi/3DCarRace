@@ -8,11 +8,11 @@
 [resource]
 script = ExtResource("1")
 id = "solana_strait"
-layout_revision = 3
+layout_revision = 4
 display_name = "晴澜海峡"
 description = "穿隧道登上海桥，沿峭壁绕岛一周，再从大桥对向车道返回椰林。"
 course = ExtResource("2")
 preview = ExtResource("3")
 music = ExtResource("4")
-nitro_pickups = PackedVector2Array(72, 2.4, 330, -2.4, 666, 2.4, 1150, -2.4, 1690, 2.4, 2150, -2.2, 2570, 2.2, 3015, -2.1, 3460, 2.2, 3880, -2.2, 4380, 2.2, 4840, -2.1, 5355, 2.4, 5870, -2.4, 6320, 2.4, 6800, -2.4)
-graphics_warmup_stations = PackedFloat32Array(320, 590, 1140, 2450, 3015, 3980, 5355)
+nitro_pickups = PackedVector2Array(72, 2.4, 330, -2.4, 666, 2.4, 1150, -2.4, 1690, 2.4, 2140, -2.2, 2560, 2.2, 3005, -2.1, 3450, 2.2, 3870, -2.2, 4370, 2.2, 4795, -2.1, 5300, 2.4, 5815, -2.4, 6265, 2.4, 6745, -2.4)
+graphics_warmup_stations = PackedFloat32Array(320, 590, 1140, 2440, 3005, 3970, 5300)

@@ -238,9 +238,14 @@ func _plant_and_settle(portals: Vector2, outbound: Vector2, inbound: Vector2, qu
 		while s < interval.y:
 			var side := -1 if _rng.randf() < 0.5 else 1
 			var p := _kit.point(s,side*_rng.randf_range(15.0,23.0))
-			p.y = _mesh_height(Vector2(p.x,p.z))
+			var xy := Vector2(p.x, p.z)
+			p.y = _mesh_height(xy)
 			if p.y > 1.3:
-				palms.plant(p-Vector3.UP*0.35,_rng.randf_range(8,13),_rng.randf()*TAU)
+				var height := _rng.randf_range(8, 13)
+				var yaw := _rng.randf() * TAU
+				# A verge on one carriageway can lie inside the other near the bridge.
+				if _road_at(xy).x > Layout.ROAD_HALF + Layout.SHOULDER + 5.0:
+					palms.plant(p - Vector3.UP * 0.35, height, yaw)
 			s += _rng.randf_range(13,24)
 	for s: float in [lap-370,lap-289,lap-243,lap-163,lap-112,lap+19]:
 		var p := _kit.point(s,29)

@@ -15,14 +15,19 @@ const ISLAND_HALF := 5.6
 const ISLAND_SHOULDER := 0.95
 const CHART_CENTER := Vector2(180, 0)
 const CHART_SIZE := Vector2(3800, 2600)
+const TUNNEL_ENTRY := Vector3(-1092, 8, 157)
+const TUNNEL_EXIT := Vector3(-662, 7.5, 20.5)
 
+# Keep knot spacing close to the bridge samples at the joints, then widen it gradually.
 const MAINLAND_OUT := [
-	Vector3(-1180, 10, 150), Vector3(-1092, 8, 157), Vector3(-1024, 3, 147),
+	Vector3(-1180, 10, 150), TUNNEL_ENTRY, Vector3(-1024, 3, 147),
 	Vector3(-964, -8, 126), Vector3(-900, -19, 103), Vector3(-824, -20, 71),
-	Vector3(-761, -10, 44), Vector3(-702, 0, 27), Vector3(-655, 9, 15), Vector3(-634, 13, 7.8),
+	Vector3(-761, -10, 44), Vector3(-706, 0, 31), TUNNEL_EXIT,
+	Vector3(-638, 11.2, 12.4),
 ]
 const ISLAND_RIM := [
-	Vector3(534, 19, 7.5), Vector3(596, 27, 37), Vector3(613, 35, 83), Vector3(624, 42, 142),
+	Vector3(535, 19.5, 10.5), Vector3(556, 21.4, 15), Vector3(578, 25, 26),
+	Vector3(599, 30, 45), Vector3(615, 35, 72), Vector3(629, 40, 113), Vector3(648, 46, 163),
 	Vector3(677, 51, 210), Vector3(743, 62, 232), Vector3(800, 74, 260), Vector3(852, 68, 321),
 	Vector3(940, 57, 346), Vector3(1020, 43, 316), Vector3(1090, 30, 300), Vector3(1172, 18, 335),
 	Vector3(1256, 14, 390), Vector3(1350, 17, 378), Vector3(1410, 27, 318), Vector3(1474, 44, 300),
@@ -30,12 +35,13 @@ const ISLAND_RIM := [
 	Vector3(1652, 72, -10), Vector3(1640, 55, -96), Vector3(1570, 42, -160), Vector3(1563, 31, -238),
 	Vector3(1491, 21, -295), Vector3(1395, 15, -291), Vector3(1317, 20, -334), Vector3(1245, 34, -375),
 	Vector3(1150, 50, -372), Vector3(1075, 66, -322), Vector3(991, 81, -302), Vector3(895, 89, -333),
-	Vector3(799, 78, -311), Vector3(749, 64, -254), Vector3(694, 54, -228), Vector3(620, 44, -201),
-	Vector3(577, 34, -152), Vector3(586, 26, -94), Vector3(599, 21, -53), Vector3(577, 19, -22),
-	Vector3(534, 19, -10.7),
+	Vector3(799, 78, -311), Vector3(749, 64, -254), Vector3(694, 54, -228), Vector3(640, 46, -202),
+	Vector3(609, 37, -163), Vector3(597, 30, -121), Vector3(588, 24.3, -82),
+	Vector3(575, 21.1, -51), Vector3(557, 19.6, -28), Vector3(535, 19.1, -13.8),
 ]
 const MAINLAND_BACK := [
-	Vector3(-634, 13, -10.4), Vector3(-724, 14, -43), Vector3(-818, 14, -82),
+	Vector3(-638, 13.2, -12), Vector3(-664, 13.6, -19), Vector3(-697, 14, -31),
+	Vector3(-735, 14, -47), Vector3(-776, 14, -66), Vector3(-818, 14, -82),
 	Vector3(-922, 12, -101), Vector3(-1067, 11, -98), Vector3(-1194, 12, -74),
 	Vector3(-1256, 14, -16), Vector3(-1273, 15, 59), Vector3(-1243, 13, 119),
 ]

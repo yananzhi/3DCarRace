@@ -28,13 +28,15 @@ func build(kit: MeshKit, rim: Vector2, quality: int, rocks: Rocks, palms: Palms,
 		var edge := kit.track.half_width_at(s) + kit.track.shoulder_width_at(s)
 		var p := kit.point(s)
 		var right := kit.frame(s).x
-		var gate := smoothstep(2.0, 96.0, minf(s - rim.x, rim.y - s))
+		var from_bridge := minf(s - rim.x, rim.y - s)
+		# Keep the cut low and narrow until the two carriageways have separated.
+		var gate := smoothstep(32.0, 110.0, from_bridge)
 		var row := _section(p, right, edge, gate, s)
 		mountain_edge.append(row[-1])
 		if i > 0:
 			for j in row.size() - 1:
 				var group := "coast"
-				var tint := GRASS
+				var tint := BASALT.lerp(GRASS, smoothstep(10.0, 48.0, from_bridge))
 				var outside := Vector3.UP
 				if j <= 4:
 					group = "rock"
@@ -83,10 +85,10 @@ func _section(p: Vector3, right: Vector3, edge: float, gate: float, s: float) ->
 	var rock_cut := gate * (13.0 + 10.0 * sin(s * 0.014) + 3.0 * cos(s * 0.051))
 	var bank := 0.5 + 0.5 * sin(s * 0.021)
 	var offsets := [edge + toe + 11, edge + toe + 3, edge + toe, edge + toe * 0.6, edge + ledge + 3,
-		edge + ledge, edge - 0.12, -edge + 0.12, -edge - 1.5, -edge - 2.3 - gate * (1.7 + 4.7 * bank),
-		-edge - 2.8 - gate * (9.4 + 6.4 * bank)]
+		edge + ledge, edge - 0.12, -edge + 0.12, -edge - lerpf(0.18, 1.5, gate),
+		-edge - lerpf(0.36, 4.0 + 4.7 * bank, gate), -edge - lerpf(0.52, 12.2 + 6.4 * bank, gate)]
 	var levels := [-4.4, 0.12, 2.5, p.y * 0.38, p.y * 0.74, p.y - 0.58, p.y - 0.16,
-		p.y - 0.16, p.y - 0.06, p.y + rock_cut * 0.68, p.y + rock_cut]
+		p.y - 0.16, p.y - 0.06, p.y - 0.22 + rock_cut * 0.68, p.y - 0.32 + rock_cut]
 	for i in offsets.size():
 		var v := p + right * float(offsets[i])
 		v.y = levels[i]
