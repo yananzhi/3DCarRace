@@ -1,6 +1,7 @@
 extends RefCounted
 
 const MeshKit := preload("res://world/tracks/solana_strait/strait_mesh.gd")
+const Layout := preload("res://world/tracks/solana_strait/strait_layout.gd")
 const Crossing := preload("res://world/tracks/solana_strait/strait_crossing.gd")
 const Coast := preload("res://world/tracks/solana_strait/strait_coast.gd")
 const Seabirds := preload("res://world/tracks/solana_strait/strait_seabirds.gd")
@@ -13,14 +14,16 @@ const CLOUDS := preload("res://world/tracks/solana_strait/trade_clouds.png")
 const SUN := Vector3(0.81, 0.55, -0.29)
 
 
-func build(course: RaceTrack, quality: int, portals: Vector2, bridge: Vector2) -> void:
+func build(course: RaceTrack, quality: int, portals: Vector2, outbound: Vector2, inbound: Vector2) -> void:
 	var kit := MeshKit.new(course)
 	var wind := MeshKit.tiled_texture(WIND)
 	var road := ShaderMaterial.new()
 	road.shader = RoadShader
 	road.set_shader_parameter("aggregate", wind)
 	road.set_shader_parameter("portals", portals)
-	road.set_shader_parameter("road_half", course.half_width_at(0))
+	road.set_shader_parameter("rim", Vector2(outbound.y, inbound.x))
+	road.set_shader_parameter("highway", Vector2(Layout.ROAD_HALF, Layout.SHOULDER))
+	road.set_shader_parameter("coastal", Vector2(Layout.ISLAND_HALF, Layout.ISLAND_SHOULDER))
 	kit.materials["road"] = road
 	var lining := ShaderMaterial.new()
 	lining.shader = LiningShader
@@ -29,14 +32,14 @@ func build(course: RaceTrack, quality: int, portals: Vector2, bridge: Vector2) -
 	kit.materials["lining"] = lining
 
 	_daylight(course, quality)
-	Crossing.new().build(kit, portals, bridge)
+	Crossing.new().build(kit, portals, outbound, inbound)
 	var coast := Coast.new()
-	coast.build(kit, quality, portals, bridge, SUN)
+	coast.build(kit, quality, portals, outbound, inbound, SUN)
 	_sea(kit, coast.shoals, wind)
 	kit.flush()
 	var birds := Seabirds.new()
 	course.add_child(birds)
-	birds.populate(course, quality)
+	birds.populate(course, quality, outbound, inbound)
 
 
 func _daylight(course: RaceTrack, quality: int) -> void:
@@ -66,10 +69,20 @@ func _daylight(course: RaceTrack, quality: int) -> void:
 	sun.basis = Basis.looking_at(-SUN.normalized(), Vector3.UP)
 	sun.light_color = Color("#fff3da")
 	sun.light_energy = 0.85
-	# Even the short low-quality shadow covers the player's car under the tunnel roof.
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if quality > 0 else DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 105.0 if quality > 0 else 24.0
+	# Keep the first cascade around the car; the outer cascades cover the approach to the next tower.
+	if quality > 0:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_max_distance = 480.0
+		sun.directional_shadow_split_1 = 0.055
+		sun.directional_shadow_split_2 = 0.16
+		sun.directional_shadow_split_3 = 0.42
+	else:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = 260.0
+		sun.directional_shadow_split_1 = 0.10
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.65
 	course.add_child(sun)
 
 
@@ -79,14 +92,12 @@ func _sea(kit: MeshKit, chart: Image, wind: Texture2D) -> void:
 	water.set_shader_parameter("wind_map", wind)
 	water.set_shader_parameter("shoals", ImageTexture.create_from_image(chart))
 	water.set_shader_parameter("sun_direction", SUN.normalized())
-	for cut: Array in [["entry_cut", 126.0, 242.0], ["exit_cut", 462.0, 596.0]]:
-		var a := kit.point(cut[1])
-		var b := kit.point(cut[2])
-		water.set_shader_parameter(cut[0], Vector4(a.x, a.z, b.x, b.z))
+	water.set_shader_parameter("chart_center", Layout.CHART_CENTER)
+	water.set_shader_parameter("chart_size", Layout.CHART_SIZE)
 	var sea := MeshInstance3D.new()
 	sea.name = "StraitWater"
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(4200, 4200)
+	plane.size = Vector2(7400, 6400)
 	sea.mesh = plane
 	sea.material_override = water
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

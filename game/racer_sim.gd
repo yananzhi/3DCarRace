@@ -151,6 +151,7 @@ class Car extends RefCounted:
 var track: RaceTrack
 var target_laps := 3
 var authoritative_damage := true
+var body_damage := true
 
 func _init(course: RaceTrack = null, lap_count := 3) -> void:
 	track = course
@@ -611,7 +612,7 @@ func _record_impact(car: Car, normal_impulse: Vector3) -> void:
 		car.impact_strength = maxf(car.impact_strength, strength)
 		car.impact_count += 1
 		car.impact_kick = normal_impulse.normalized() * strength
-	if not authoritative_damage or car.wrecked():
+	if not authoritative_damage or not body_damage or car.wrecked():
 		return
 	# The same impulse hurts the lighter car more. Grazing impacts stay below the damage threshold.
 	var excess := change_in_speed - DAMAGE_SPEED_THRESHOLD

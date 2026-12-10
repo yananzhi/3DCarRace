@@ -5,6 +5,7 @@ signal lobby_changed
 signal notice(message: String)
 signal race_opened(entries: Dictionary, track_id: String)
 signal countdown_started
+signal damage_rule_changed(enabled: bool)
 signal player_left(id: int)
 signal input_received(id: int, sequence: int, command: Array)
 signal snapshot_received(state: Dictionary)
@@ -14,7 +15,7 @@ signal back_to_room
 enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
 const RACE_PORT := 28647
 const DISCOVERY_PORT := 28648
-const VERSION := 14
+const VERSION := 16
 const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION
@@ -28,6 +29,7 @@ var locked := false
 var selected := "luce_spider"
 var selected_paint := CarCatalog.FACTORY_PAINT
 var track_id := TrackCatalog.DEFAULT_ID
+var body_damage := true
 var bot_levels := PackedInt32Array()
 var default_bot_level: int = RaceAI.Level.STANDARD
 var bots: int:
@@ -66,8 +68,9 @@ func _ready() -> void:
 func local_id() -> int:
 	return multiplayer.get_unique_id() if mode == Mode.CLIENT else 1
 
-func open_room(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
+func open_room(car_id: String, paint_id := CarCatalog.FACTORY_PAINT, damage_enabled := true) -> void:
 	close_room(false)
+	body_damage = damage_enabled
 	selected = car_id
 	selected_paint = paint_id if CarCatalog.has_paint(paint_id) else CarCatalog.FACTORY_PAINT
 	_finder = PacketPeerUDP.new()
@@ -366,6 +369,22 @@ func toggle_ready() -> void:
 	elif mode == Mode.CLIENT:
 		_ready_up.rpc_id(1)
 
+func set_body_damage(enabled: bool) -> void:
+	if mode != Mode.HOST or body_damage == enabled:
+		return
+	body_damage = enabled
+	damage_rule_changed.emit(enabled)
+	if locked:
+		_damage_rule.rpc(enabled)
+	else:
+		_publish_lobby()
+
+@rpc("authority", "call_remote", "reliable")
+func _damage_rule(enabled: bool) -> void:
+	if mode == Mode.CLIENT:
+		body_damage = enabled
+		damage_rule_changed.emit(enabled)
+
 @rpc("any_peer", "call_remote", "reliable")
 func _choose(car_id: String, paint_id: String) -> void:
 	if mode == Mode.HOST:
@@ -393,11 +412,11 @@ func _toggle_driver(id: int) -> void:
 		_publish_lobby()
 
 func _publish_lobby() -> void:
-	_receive_lobby.rpc(roster, bot_levels, default_bot_level, track_id)
+	_receive_lobby.rpc(roster, bot_levels, default_bot_level, track_id, body_damage)
 	lobby_changed.emit()
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int, course_id: String) -> void:
+func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int, course_id: String, damage_enabled: bool) -> void:
 	if not TrackCatalog.find_track(course_id):
 		_incompatible_track.call_deferred()
 		return
@@ -409,6 +428,7 @@ func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level
 	if mode == Mode.CLIENT:
 		roster = entries
 		track_id = course_id
+		body_damage = damage_enabled
 		bot_levels = levels
 		bot_levels.resize(mini(bots, maxi(0, MAX_PLAYERS - roster.size())))
 		for i in bots:
@@ -462,17 +482,18 @@ func start_race() -> void:
 		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
 			"car": CarCatalog.CARS[(index + 1) % CarCatalog.CARS.size()].id, "ready": true, "difficulty": bot_levels[index]}
 	_prepare_trace()
-	_begin.rpc(entries, track_id)
+	_begin.rpc(entries, track_id, body_damage)
 	race_opened.emit(entries, track_id)
 
 @rpc("authority", "call_remote", "reliable")
-func _begin(entries: Dictionary, course_id: String) -> void:
+func _begin(entries: Dictionary, course_id: String, damage_enabled: bool) -> void:
 	if mode != Mode.CLIENT:
 		return
 	if not TrackCatalog.find_track(course_id):
 		_incompatible_track.call_deferred()
 		return
 	track_id = course_id
+	body_damage = damage_enabled
 	locked = true
 	_prepare_trace()
 	race_opened.emit(entries, track_id)

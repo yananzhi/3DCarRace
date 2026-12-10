@@ -2,6 +2,7 @@ class_name TrackSpec
 extends Resource
 
 @export var id: String
+@export_range(1, 100) var layout_revision := 1
 @export var display_name: String
 @export var description: String
 @export var course: PackedScene
@@ -13,3 +14,6 @@ extends Resource
 @export var nitro_pickups := PackedVector2Array()
 ## Extra places to draw during graphics warmup, measured in meters from the starting line.
 @export var graphics_warmup_stations := PackedFloat32Array()
+
+func record_id() -> String:
+	return id if layout_revision == 1 else "%s@%d" % [id, layout_revision]

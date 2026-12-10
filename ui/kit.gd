@@ -95,6 +95,19 @@ static func space(parent: Container, amount := 1, horizontal := false, expand :=
 static func steering_slider(value: float, on_change: Callable) -> VBoxContainer:
 	return percent_slider("转向灵敏度", value, on_change, DriverProfile.STEERING_MIN, DriverProfile.STEERING_MAX)
 
+static func damage_toggle(enabled: bool, on_change: Callable) -> CheckButton:
+	var toggle := CheckButton.new()
+	toggle.text = "车身伤害" if on_change.is_valid() else "车身伤害（房主设置）"
+	toggle.button_pressed = enabled
+	toggle.disabled = not on_change.is_valid()
+	toggle.custom_minimum_size.y = 40
+	toggle.add_theme_font_override("font", body_font())
+	toggle.add_theme_font_size_override("font_size", 19)
+	if not toggle.disabled:
+		toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		toggle.toggled.connect(on_change)
+	return toggle
+
 static func percent_slider(title: String, value: float, on_change: Callable,
 		minimum := 0.0, maximum := 1.0) -> VBoxContainer:
 	var box := box_vertical(4)

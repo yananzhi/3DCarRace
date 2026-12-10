@@ -145,7 +145,7 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 	var description := RaceUI.label(course.description, 16, RaceUI.SUBTLE)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(description)
-	var record := driver.best_lap(course.id, driver.car_id)
+	var record := driver.best_lap(course.record_id(), driver.car_id)
 	content.add_child(RaceUI.label("本车最快圈  " + (RaceUI.clock_label(record) if record > 0.0 else "—"), 15, RaceUI.MUTED))
 	_small_button(content, "进入计时赛", "practice_start", course.id, course.id == driver.practice_track_id)
 	return panel
@@ -291,6 +291,8 @@ func _room(finding: bool) -> void:
 		status.add_child(selector)
 	else:
 		status.add_child(RaceUI.label("%s   ·   %d 圈" % [course.display_name, course.race_laps], 17, RaceUI.SUBTLE))
+	var change_damage := func(enabled: bool) -> void: action.emit("room_damage", enabled)
+	pane.add_child(RaceUI.damage_toggle(options["room_damage"], change_damage if host else Callable()))
 	var paints := CarCatalog.race_paints(roster)
 	var drivers := roster.keys()
 	drivers.sort_custom(func(a: int, b: int) -> bool: return roster[a]["slot"] < roster[b]["slot"])
@@ -405,6 +407,8 @@ func _settings() -> void:
 	pane.add_child(slider)
 	pane.add_child(RaceUI.steering_slider(float(options["steering"]),
 		func(level: float) -> void: action.emit("steering", level)))
+	var profile: DriverProfile = options["profile"]
+	pane.add_child(RaceUI.damage_toggle(profile.body_damage, func(enabled: bool) -> void: action.emit("body_damage", enabled)))
 	pane.add_child(RaceUI.label("画质", 19))
 	var row := RaceUI.box_horizontal(8)
 	pane.add_child(row)

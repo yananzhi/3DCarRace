@@ -20,6 +20,8 @@ var health_value: Label
 var health_bar: ProgressBar
 var _health_fill: StyleBoxFlat
 var _previous_condition := -1
+var _durability_panel: Control
+var _damage_toggle: CheckButton
 var counter: Label
 var overlay: Control
 var settings_open := false
@@ -109,6 +111,7 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 
 	var durability_position := Rect2(0.032, 0.275, 0.21, 0.0) if mobile else Rect2(0.033, 0.795, 0.19, 0.0)
 	var durability := RaceUI.card(self, durability_position, Vector4.ZERO, 0.82, 5)
+	_durability_panel = durability.get_parent_control().get_parent_control()
 	var durability_row := RaceUI.box_horizontal(6)
 	durability.add_child(durability_row)
 	health_status = RaceUI.label("车况完好", 15)
@@ -275,7 +278,13 @@ func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 		_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
 
-func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable) -> void:
+func set_body_damage(enabled: bool) -> void:
+	_durability_panel.visible = enabled
+	if is_instance_valid(_damage_toggle):
+		_damage_toggle.set_pressed_no_signal(enabled)
+
+func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable,
+		damage_enabled: bool, on_damage_changed: Callable) -> void:
 	clear_overlay()
 	_overlay_base("设置")
 	settings_open = true
@@ -289,6 +298,8 @@ func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_
 	music.add_theme_font_size_override("font_size", 19)
 	music.toggled.connect(on_music_enabled)
 	content.add_child(music)
+	_damage_toggle = RaceUI.damage_toggle(damage_enabled, on_damage_changed)
+	content.add_child(_damage_toggle)
 	content.add_child(RaceUI.percent_slider("音乐音量", profile.music_volume, on_music_volume))
 	if _practice:
 		_overlay_button(content, DriftTutorial.HELP, "drift_help")

@@ -122,6 +122,9 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	add_child(track)
 	sim = RacerSim.new(track, 0 if is_practice else track_spec.race_laps)
 	sim.authoritative_damage = authority_game
+	sim.body_damage = profile.body_damage if is_practice else connection.body_damage
+	if connection:
+		connection.damage_rule_changed.connect(_apply_damage_rule)
 	if has_graphics:
 		track.build_visuals(profile.quality)
 	var human_count := 0
@@ -173,6 +176,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	layer.add_child(hud)
 	RaceUI.fit_android_safe_area(hud)
 	hud.setup(track, track_spec, is_practice, profile.keys)
+	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
 	if has_graphics:
@@ -416,7 +420,7 @@ func _step_authority() -> void:
 		var me: RacerSim.Car = cars[id]
 		if me.best_lap > 0.0 and me.best_lap != _saved_best:
 			_saved_best = me.best_lap
-			profile.record_lap(track_spec.id, me.spec.id, me.best_lap)
+			profile.record_lap(track_spec.record_id(), me.spec.id, me.best_lap)
 	else:
 		_advance_finish()
 
@@ -520,6 +524,9 @@ func accept_snapshot(state: Dictionary) -> void:
 		var car: RacerSim.Car = cars[peer]
 		var before := car.position
 		car.apply_snapshot(state["cars"][peer])
+		if not sim.body_damage:
+			car.health = car.spec.max_health
+			car.wreck_seconds_left = 0.0
 		if peer == id:
 			_server_impact_count = car.impact_count
 			_server_impact_strength = car.impact_strength
@@ -767,7 +774,7 @@ func _update_race_frame(delta: float) -> void:
 			marks.append([cars[peer].position, paints[peer], peer == id])
 	var remaining := maxf(0.0, finish_deadline - elapsed)
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
-		marks, profile.best_lap(track_spec.id, me.spec.id) if is_practice else 0.0, remaining)
+		marks, profile.best_lap(track_spec.record_id(), me.spec.id) if is_practice else 0.0, remaining)
 
 func _kick_camera(kick: Vector3, strength: float) -> void:
 	if strength < _camera_tremor:
@@ -940,6 +947,24 @@ func _set_music_volume(value: float) -> void:
 	if audio:
 		audio.set_music_volume(profile.music_volume)
 
+func _set_body_damage(enabled: bool) -> void:
+	if not authority_game:
+		return
+	profile.set_body_damage(enabled)
+	if connection:
+		connection.set_body_damage(enabled)
+	else:
+		_apply_damage_rule(enabled)
+
+func _apply_damage_rule(enabled: bool) -> void:
+	sim.body_damage = enabled
+	if not enabled:
+		for car: RacerSim.Car in cars.values():
+			car.health = car.spec.max_health
+			car.wreck_seconds_left = 0.0
+	if hud:
+		hud.set_body_damage(enabled)
+
 func _hud_action(event: String) -> void:
 	match event:
 		"toggle_pause":
@@ -956,7 +981,8 @@ func _hud_action(event: String) -> void:
 		"key_settings":
 			hud.show_key_settings(profile)
 		"settings":
-			hud.show_settings(profile, _set_music_enabled, _set_music_volume)
+			hud.show_settings(profile, _set_music_enabled, _set_music_volume, sim.body_damage,
+				_set_body_damage if authority_game else Callable())
 		"pause":
 			_show_pause()
 		"room":

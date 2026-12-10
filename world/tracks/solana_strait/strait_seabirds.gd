@@ -19,16 +19,20 @@ var _birds: Array[Gull] = []
 var _rng := RandomNumberGenerator.new()
 
 
-func populate(track: RaceTrack, quality: int) -> void:
+func populate(track: RaceTrack, quality: int, outbound: Vector2, inbound: Vector2) -> void:
 	name = "TradeWindGulls"
 	_rng.seed = 731011
 	var flock := MultiMesh.new()
 	flock.transform_format = MultiMesh.TRANSFORM_3D
 	flock.use_custom_data = true
 	flock.mesh = _gull_mesh()
-	for station: float in [41, 627, 728, 937, 1120, 1289, 1470, 1622, 1810, 2072, 2270]:
+	var stations := PackedFloat32Array([41, outbound.x + 30, outbound.x + 360, outbound.x + 715])
+	for i in 11:
+		stations.append(lerpf(outbound.y, inbound.x, (i + 0.35) / 11.0))
+	stations.append(inbound.y + 180)
+	for station: float in stations:
 		var count := _rng.randi_range(2, 4) if quality > 0 else _rng.randi_range(1, 2)
-		var side := -1.0 if _rng.randf() > 0.5 else 1.0
+		var side := 1.0 if station > outbound.y and station < inbound.x else signf(_rng.randf() - 0.5)
 		for i in count:
 			var g := Gull.new()
 			var s := station + _rng.randf_range(-15, 17)

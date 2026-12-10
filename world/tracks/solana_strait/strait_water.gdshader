@@ -3,20 +3,14 @@ render_mode unshaded, fog_disabled;
 
 uniform sampler2D wind_map : repeat_enable, filter_linear_mipmap;
 uniform sampler2D shoals : repeat_disable, filter_linear;
+uniform vec2 chart_center;
+uniform vec2 chart_size;
 uniform vec3 sun_direction;
-// Capsule ends in world XZ. The two covered landfalls contain dry road below sea level.
-uniform vec4 entry_cut;
-uniform vec4 exit_cut;
 uniform vec4 deep : source_color = vec4(0.016, 0.32, 0.57, 1.0);
 uniform vec4 lagoon : source_color = vec4(0.035, 0.73, 0.73, 1.0);
 uniform vec4 reef : source_color = vec4(0.39, 0.87, 0.78, 1.0);
 uniform vec4 horizon : source_color = vec4(0.20, 0.56, 0.72, 1.0);
 varying vec3 place;
-
-float distance_to_cut(vec2 p, vec4 line) {
-	vec2 v = line.zw - line.xy;
-	return length(p - line.xy - v * clamp(dot(p - line.xy, v) / dot(v, v), 0.0, 1.0));
-}
 
 void vertex() {
 	place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -24,7 +18,8 @@ void vertex() {
 
 void fragment() {
 	vec2 p = place.xz;
-	if (min(distance_to_cut(p, entry_cut), distance_to_cut(p, exit_cut)) < 14.6) {
+	vec3 chart = texture(shoals, (p - chart_center) / chart_size + 0.5).rgb;
+	if (chart.b > 0.40) {
 		discard;
 	}
 	vec3 eye = normalize(CAMERA_POSITION_WORLD - place);
@@ -38,7 +33,6 @@ void fragment() {
 		+ 0.18 * cos(dot(p, vec2(-0.069, 0.062)) + t);
 	vec2 slope = chop * 0.62 + cross_sea * 0.28 + vec2(0.054, 0.036) * swell;
 	vec3 normal = normalize(vec3(slope.x, 1.0, slope.y));
-	vec2 chart = texture(shoals, p / 1800.0 + 0.5).rg;
 	float depth = clamp(chart.r + 0.10 * sin(p.x * 0.020 + sin(p.y * 0.047)) + 0.07 * sin(p.y * 0.031), 0.0, 1.0);
 	vec3 water = mix(deep.rgb, lagoon.rgb, smoothstep(0.0, 0.82, depth));
 	water = mix(water, reef.rgb, smoothstep(0.72, 1.0, depth));
