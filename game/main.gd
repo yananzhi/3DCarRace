@@ -56,6 +56,8 @@ func _ready() -> void:
 	add_child(_notice_timer)
 	canvas = CanvasLayer.new()
 	add_child(canvas)
+	if OS.has_feature("android"):
+		get_viewport().size_changed.connect(_fit_menu)
 	_show_page("home")
 
 func _show_page(where: String) -> void:
@@ -74,7 +76,7 @@ func _show_page(where: String) -> void:
 		menu = GameMenu.new()
 		menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		canvas.add_child(menu)
-		menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_fit_menu()
 		menu.action.connect(choose)
 	showroom.set_garage(where == "garage")
 	menu.show_page(where, {
@@ -266,3 +268,14 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not race and event is InputEventKey and event.pressed and not event.echo \
 			and RaceKeyBindings.event_code(event) == KEY_ESCAPE:
 		_back()
+
+func _fit_menu() -> void:
+	if is_instance_valid(menu):
+		RaceUI.fit_android_safe_area(menu)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and OS.has_feature("android"):
+		if race:
+			race.toggle_pause()
+		else:
+			_back()

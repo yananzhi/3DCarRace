@@ -180,7 +180,8 @@ func _garage() -> void:
 	_small_button(controls, "刹车灯", "garage_brakes").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(pane, "驾驶这辆车", "confirm_car", car.id, true, 49)
 	var footer := _stack(Rect2(0.055, 0.9, 0.52, 0), Vector4.ZERO)
-	footer.add_child(RaceUI.label("拖动鼠标旋转  ·  滚轮缩放", 16, RaceUI.SUBTLE))
+	var orbit_hint := "单指拖动旋转" if OS.has_feature("android") else "拖动鼠标旋转  ·  滚轮缩放"
+	footer.add_child(RaceUI.label(orbit_hint, 16, RaceUI.SUBTLE))
 
 func _paint_picker(pane: VBoxContainer, car: CarSpec) -> void:
 	var heading := RaceUI.box_horizontal(10)
@@ -391,9 +392,13 @@ func _settings() -> void:
 	pane.add_child(row)
 	_small_button(row, "标准", "quality", 1, options["quality"] == 1).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(row, "流畅", "quality", 0, options["quality"] == 0).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_small_button(pane, "切换为窗口" if options["fullscreen"] else "切换为全屏", "fullscreen")
-	RaceUI.line(pane)
-	_small_button(pane, "键位设置    →", "key_settings")
+	if OS.has_feature("android"):
+		RaceUI.line(pane)
+		pane.add_child(RaceUI.label("左手拖动转向，右手在踏板间滑动。", 18, RaceUI.SUBTLE))
+	else:
+		_small_button(pane, "切换为窗口" if options["fullscreen"] else "切换为全屏", "fullscreen")
+		RaceUI.line(pane)
+		_small_button(pane, "键位设置    →", "key_settings")
 	RaceUI.space(pane, 0, false, true)
 	_small_button(pane, "←   返回首页", "back")
 	_small_button(pane, "退出游戏", "quit")

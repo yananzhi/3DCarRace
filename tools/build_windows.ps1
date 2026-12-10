@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  打出 Dusk Ridge 的 Windows 版，可选 macOS 通用版 ZIP。
+  打出 Dusk Ridge 的 Windows 版或 Android 调试 APK，可选 macOS 通用版 ZIP。
 .DESCRIPTION
   依赖全部收归在仓库的 DEPS/ 下（gitignore，不入库）：
     DEPS/godot-<version>/Godot_v<version>-stable_win64.exe
@@ -11,11 +11,13 @@
   tools/build_windows.ps1 -Preset Windows -GodotVersion 4.6.3
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -MacZip
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -Preset Android
 #>
 param(
   [string]$GodotVersion = "4.6.3",
   [string]$Preset = "Windows",
-  [string]$Output = "builds/DuskRidge-Windows.exe",
+  [string]$Output = "",
   [switch]$MacZip
 )
 
@@ -101,11 +103,12 @@ function Ensure-Templates([string[]]$Names) {
   }
 }
 
-function Export-Game([string]$ExportPreset, [string]$Path) {
+function Export-Game([string]$ExportPreset, [string]$Path, [switch]$DebugExport) {
   $outPath = Join-Path $RepoRoot $Path
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outPath) | Out-Null
   Write-Host "[build] 导出预设 $ExportPreset -> $outPath"
-  & $GodotConsole --headless --path $RepoRoot --export-release $ExportPreset $outPath
+  $mode = if ($DebugExport) { "--export-debug" } else { "--export-release" }
+  & $GodotConsole --headless --path $RepoRoot $mode $ExportPreset $outPath
   if ($LASTEXITCODE -ne 0) { throw "导出 $ExportPreset 失败，退出码 $LASTEXITCODE" }
   Get-Item -LiteralPath $outPath | Select-Object Name, Length, LastWriteTime
 }
@@ -113,8 +116,16 @@ function Export-Game([string]$ExportPreset, [string]$Path) {
 $templates = @(switch ($Preset) {
   "Windows" { "windows_release_x86_64.exe" }
   "Linux"   { "linux_release.x86_64" }
-  default   { throw "未知预设: $Preset（期望 Windows 或 Linux）" }
+  "Android" { "android_debug.apk" }
+  default   { throw "未知预设: $Preset（期望 Windows、Linux 或 Android）" }
 })
+if (-not $Output) {
+  $Output = switch ($Preset) {
+    "Windows" { "builds/DuskRidge-Windows.exe" }
+    "Linux"   { "builds/DuskRidge-Linux.x86_64" }
+    "Android" { "builds/DuskRidge-Android.apk" }
+  }
+}
 if ($MacZip) {
   $templates += "macos.zip"
   $projectConfig = Get-Content -LiteralPath (Join-Path $RepoRoot "project.godot") -Raw
@@ -124,6 +135,11 @@ if ($MacZip) {
 
 Ensure-Godot
 Ensure-Templates $templates
+# SDK 和下载缓存可能包含可导入的示例资源。
+$depsIgnore = Join-Path $DepsDir ".gdignore"
+if (-not (Test-Path -LiteralPath $depsIgnore)) {
+  New-Item -ItemType File -Path $depsIgnore | Out-Null
+}
 
 $ver = (& $GodotConsole --version 2>&1 | Out-String).Trim()
 Write-Host "[build] Godot 版本: $ver"
@@ -133,6 +149,6 @@ Write-Host "[build] 导入项目资源"
 & $GodotConsole --headless --path $RepoRoot --editor --import
 if ($LASTEXITCODE -ne 0) { throw "导入资源失败，退出码 $LASTEXITCODE" }
 
-Export-Game $Preset $Output
+Export-Game $Preset $Output -DebugExport:($Preset -eq "Android")
 if ($MacZip) { Export-Game "macOS" $macOutput }
 Write-Host "[build] 成功"

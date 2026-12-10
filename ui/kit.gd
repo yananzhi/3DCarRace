@@ -17,7 +17,7 @@ static func body_font() -> Font:
 			_body = load("res://art/fonts/InterfaceSC.ttf") as Font
 			_body.fallbacks = [preload("res://ui/controls_font.ttf"), preload("res://ui/ai_labels_font.woff2"),
 				preload("res://art/fonts/TrackLabelsSC.woff2"), preload("res://art/fonts/DrivingLabelsSC.woff2"),
-				preload("res://ui/music_labels_font.woff2")]
+				preload("res://ui/music_labels_font.woff2"), preload("res://ui/touch_labels_font.woff2")]
 		else:
 			var os_font := SystemFont.new()
 			os_font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial Unicode MS"])
@@ -134,6 +134,21 @@ static func anchors(node: Control, rect: Rect2, edges: Vector4 = Vector4.ZERO) -
 	node.offset_top = edges.y
 	node.offset_right = edges.z
 	node.offset_bottom = edges.w
+
+static func fit_android_safe_area(node: Control) -> void:
+	node.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not OS.has_feature("android"):
+		return
+	var safe_area := Rect2(DisplayServer.get_display_safe_area())
+	var viewport := node.get_viewport()
+	var visible_area := viewport.get_visible_rect()
+	var safe_view := (viewport.get_screen_transform().affine_inverse() * safe_area).intersection(visible_area)
+	if not safe_view.has_area():
+		return
+	node.offset_left = safe_view.position.x - visible_area.position.x
+	node.offset_top = safe_view.position.y - visible_area.position.y
+	node.offset_right = safe_view.end.x - visible_area.end.x
+	node.offset_bottom = safe_view.end.y - visible_area.end.y
 
 static func shade(parent: Control, direction := 0) -> void:
 	var rect := ColorRect.new()

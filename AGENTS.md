@@ -273,7 +273,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 - **引擎**：Godot 4.6.3，`gl_compatibility` 渲染器；不要引入 Forward+/Vulkan 专有特性。
 - **语言**：GDScript 用 TAB 缩进（与现有代码一致）；Python 工具用 4 空格。
 - **不改动无关格式**：不要顺手重排没改动的代码、不要批量替换引号风格。
-- **构建**：唯一的编译入口是 `tools/build_windows.ps1`（Windows）、`tools/build_linux.sh`（Linux）与
+- **构建**：唯一的编译入口是 `tools/build_windows.ps1`（Windows，使用 `-Preset Android` 可导出安卓调试 APK）、`tools/build_linux.sh`（Linux）与
   `tools/build_macos.sh`（macOS），
   不许用自己现拼的命令行导出。工具链（Godot 4.6.3 编辑器）收归在仓库 `DEPS/` 下（已 gitignore），
   缺依赖脚本会自动下载。`builds/` 与 `DEPS/` 都是导出产物/工具链，不要让它们进 git，

@@ -171,7 +171,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		audio.setup(track_spec.music, profile.music_volume)
 	hud = RaceHUD.new()
 	layer.add_child(hud)
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	RaceUI.fit_android_safe_area(hud)
 	hud.setup(track, track_spec, is_practice, profile.keys)
 	hud.action.connect(_hud_action)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
@@ -184,6 +184,8 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 			RenderingServer.frame_pre_draw.connect(_trace_draw_started)
 			RenderingServer.frame_post_draw.connect(_trace_draw_finished)
 	ready_to_render = true
+	if hud.touch:
+		hud.touch.show()
 	if _trace_race:
 		var ready_us := Time.get_ticks_usec()
 		var engine: Dictionary = Engine.get_version_info()
@@ -422,6 +424,12 @@ func gather_input() -> Array:
 	if paused_menu:
 		_steering_input = 0.0
 		return RacerSim.neutral(lamps, reset_token)
+	if hud.touch:
+		var pedal := hud.touch.pedal
+		var boost := pedal == RaceTouchDrive.Pedal.BOOST
+		_steering_input = hud.touch.steering * profile.steering_sensitivity
+		return [_steering_input, pedal == RaceTouchDrive.Pedal.GAS or boost, false,
+			pedal == RaceTouchDrive.Pedal.HANDBRAKE, boost, lamps, reset_token, pedal == RaceTouchDrive.Pedal.BRAKE]
 	var keys := profile.keys
 	var left := keys.held(RaceKeyBindings.Action.LEFT)
 	var right := keys.held(RaceKeyBindings.Action.RIGHT)
@@ -871,30 +879,48 @@ func key(event: InputEventKey) -> bool:
 		return false
 	var code := RaceKeyBindings.event_code(event)
 	var keys := profile.keys
-	if keys.matches(RaceKeyBindings.Action.PAUSE, code) and stage != Stage.RESULTS:
-		if hud.settings_open:
-			_show_pause()
-			return true
-		paused_menu = not paused_menu
-		if paused_menu:
-			_show_pause()
-		else:
-			hud.clear_overlay()
-		return true
+	if keys.matches(RaceKeyBindings.Action.PAUSE, code):
+		return toggle_pause()
 	if paused_menu:
 		return false
-	if keys.matches(RaceKeyBindings.Action.CAMERA, code) and stage != Stage.RESULTS:
-		_cycle_view()
-		return true
+	if keys.matches(RaceKeyBindings.Action.CAMERA, code):
+		return _camera_action()
 	if keys.matches(RaceKeyBindings.Action.LIGHTS, code):
-		lamps = not lamps
-		if stage != Stage.RUNNING:
-			cars[id].lamps = lamps
+		_toggle_lights()
 		return true
-	if keys.matches(RaceKeyBindings.Action.RESET, code) and stage == Stage.RUNNING:
-		reset_token += 1
-		return true
+	if keys.matches(RaceKeyBindings.Action.RESET, code):
+		return _reset_action()
 	return false
+
+func toggle_pause() -> bool:
+	if not ready_to_render or stage == Stage.RESULTS:
+		return false
+	if hud.settings_open:
+		_show_pause()
+		return true
+	paused_menu = not paused_menu
+	if paused_menu:
+		_show_pause()
+	else:
+		hud.clear_overlay()
+	return true
+
+func _camera_action() -> bool:
+	if stage == Stage.RESULTS:
+		return false
+	_cycle_view()
+	return true
+
+func _toggle_lights() -> void:
+	lamps = not lamps
+	if stage != Stage.RUNNING:
+		cars[id].lamps = lamps
+
+func _reset_action() -> bool:
+	if stage != Stage.RUNNING:
+		return false
+	reset_token += 1
+	return true
 
 func _show_pause() -> void:
 	hud.update_key_labels(profile.keys)
@@ -913,6 +939,14 @@ func _set_music_volume(value: float) -> void:
 
 func _hud_action(event: String) -> void:
 	match event:
+		"toggle_pause":
+			toggle_pause()
+		"camera":
+			_camera_action()
+		"lights":
+			_toggle_lights()
+		"reset":
+			_reset_action()
 		"continue":
 			paused_menu = false
 			hud.clear_overlay()

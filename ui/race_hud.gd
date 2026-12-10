@@ -34,6 +34,7 @@ var _reported_pickups := 0
 var _refill_until := 0.0
 var _view_hint: Label
 var _view_hint_until := 0
+var touch: RaceTouchDrive
 
 func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBindings) -> void:
 	_practice = practice
@@ -62,7 +63,9 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 	fps = RaceUI.label("", 14, RaceUI.SUBTLE, true)
 	route.add_child(fps)
 
-	var dash := RaceUI.card(self, Rect2(0.765, 0.765, 0.205, 0.0), Vector4.ZERO, 0.82, 3)
+	var mobile := OS.has_feature("android")
+	var dash_position := Rect2(0.38, 0.79, 0.24, 0.0) if mobile else Rect2(0.765, 0.765, 0.205, 0.0)
+	var dash := RaceUI.card(self, dash_position, Vector4.ZERO, 0.82, 3)
 	var speed_row := RaceUI.box_horizontal()
 	dash.add_child(speed_row)
 	speed = RaceUI.label("000", 62, RaceUI.TEXT, true)
@@ -95,7 +98,8 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 		reserve.add_child(segment)
 		nitro_segments.append(segment)
 
-	var durability := RaceUI.card(self, Rect2(0.033, 0.795, 0.19, 0.0), Vector4.ZERO, 0.82, 5)
+	var durability_position := Rect2(0.032, 0.245, 0.21, 0.0) if mobile else Rect2(0.033, 0.795, 0.19, 0.0)
+	var durability := RaceUI.card(self, durability_position, Vector4.ZERO, 0.82, 5)
 	var durability_row := RaceUI.box_horizontal(6)
 	durability.add_child(durability_row)
 	health_status = RaceUI.label("车况完好", 15)
@@ -139,8 +143,18 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 	_view_hint.add_theme_color_override("font_outline_color", RaceUI.INK)
 	_view_hint.add_theme_constant_override("outline_size", 7)
 	add_child(_view_hint)
-	RaceUI.anchors(_view_hint, Rect2(0.33, 0.085, 0.34, 0.055))
+	RaceUI.anchors(_view_hint, Rect2(0.33, 0.12 if mobile else 0.085, 0.34, 0.055))
+	if mobile:
+		get_viewport().size_changed.connect(_fit_safe_area)
+		touch = RaceTouchDrive.new()
+		touch.hide()
+		add_child(touch)
+		touch.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+		touch.action.connect(action.emit)
 	update_key_labels(keys)
+
+func _fit_safe_area() -> void:
+	RaceUI.fit_android_safe_area(self)
 
 func flash_view(title: String) -> void:
 	_view_hint.text = title
@@ -148,6 +162,13 @@ func flash_view(title: String) -> void:
 	_view_hint_until = Time.get_ticks_msec() + 1550
 
 func update_key_labels(keys: RaceKeyBindings) -> void:
+	if touch:
+		_boost_hint = "氮气"
+		_drift_hint = "漂移蓄能"
+		_reset_hint = "逆行   ·   点回检查点"
+		early_hint.hide()
+		nitro_title.text = _boost_hint
+		return
 	var boost_key := keys.main_label(RaceKeyBindings.Action.BOOST)
 	_boost_hint = "氮气  /  " + boost_key
 	_drift_hint = "漂移蓄能  ·  %s 收漂" % boost_key
@@ -184,7 +205,7 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 	if record > 0.0 and (record_time == 0.0 or record < record_time):
 		record_time = record
 	best.text = "最快圈  " + (RaceUI.clock_label(record_time) if record_time > 0.0 else "—")
-	early_hint.visible = elapsed < 15.0
+	early_hint.visible = touch == null and elapsed < 15.0
 	_view_hint.visible = Time.get_ticks_msec() < _view_hint_until
 	fps.text = "%d FPS" % Engine.get_frames_per_second()
 	notice.text = ""
@@ -239,7 +260,8 @@ func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 	content.add_child(RaceUI.steering_slider(steering, on_steering))
 	_overlay_button(content, "继续比赛", "continue", true)
 	_overlay_button(content, "设置", "settings")
-	_overlay_button(content, "键位设置", "key_settings")
+	if not touch:
+		_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
 
 func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable) -> void:
@@ -288,6 +310,8 @@ func show_results(order: Array, id: int, host: bool) -> void:
 	_overlay_button(content, "退出房间", "leave")
 
 func _overlay_base(title: String) -> void:
+	if touch:
+		touch.hide()
 	var layer := Control.new()
 	layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(layer)
@@ -311,6 +335,8 @@ func _overlay_button(content: Container, text: String, event: String, primary :=
 
 func clear_overlay() -> void:
 	settings_open = false
+	if touch:
+		touch.show()
 	if overlay:
 		remove_child(overlay)
 		overlay.queue_free()

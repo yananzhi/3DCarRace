@@ -59,13 +59,14 @@
 
 ## 构建（Build）
 
-工具链版本锁死：**Godot 4.6.3 stable**（编辑器 + 同版本导出模板），与 `export_presets.cfg` 的三个预设配套：
+工具链使用 **Godot 4.6.3 stable**（编辑器和同版本导出模板），与 `export_presets.cfg` 中的预设配套。
 
 | 预设 | 产物 | 说明 |
 | --- | --- | --- |
 | `Windows` | `builds/DuskRidge-Windows.exe` | Windows x64，内嵌 PCK |
 | `Linux` | `builds/DuskRidge-Linux.x86_64` | Linux x86_64 |
 | `macOS` | Windows 上生成 `builds/Dusk Ridge <版本>.zip`，macOS 上生成同名 `.app` 和 `.dmg` | Intel 和 Apple 芯片通用，产物名称取自 `project.godot` 的版本号 |
+| `Android` | `builds/DuskRidge-Android.apk` | ARM64 调试包，支持 Android 7.0 及以上 |
 
 依赖来源（全部可自动下载，无需手动装）：
 - 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip` / `Godot_v4.6.3-stable_macos.universal.zip`
@@ -81,6 +82,9 @@ powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1
 
 # 导出 Windows，并额外生成 macOS 通用版 ZIP
 powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -MacZip
+
+# 导出 Android 调试 APK
+powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -Preset Android
 ```
 
 ```bash
