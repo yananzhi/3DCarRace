@@ -14,6 +14,8 @@ var garage_lamps := true
 var garage_brake := false
 var message := ""
 var _notice_timer: Timer
+var _drift_tutorial: DriftTutorial
+var _paused_before_tutorial := false
 
 func _ready() -> void:
 	profile.load_local()
@@ -58,6 +60,7 @@ func _ready() -> void:
 	add_child(canvas)
 	if OS.has_feature("android"):
 		get_viewport().size_changed.connect(_fit_menu)
+		get_viewport().size_changed.connect(_fit_tutorial)
 	_show_page("home")
 
 func _show_page(where: String) -> void:
@@ -156,6 +159,8 @@ func choose(event: String, value: Variant = null) -> void:
 			_back()
 		"settings":
 			_show_page("settings")
+		"drift_help":
+			_show_drift_tutorial()
 		"key_settings":
 			_show_page("key_settings")
 		"quality":
@@ -232,6 +237,7 @@ func _launch_online(entries: Dictionary, track_id: String) -> void:
 	_launch(entries, network, TrackCatalog.find_track(track_id))
 
 func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec) -> void:
+	_close_drift_tutorial()
 	page = "race"
 	_apply_quality()
 	if menu:
@@ -261,11 +267,17 @@ func _apply_quality() -> void:
 	viewport.scaling_3d_scale = 1.0 if page != "race" or profile.quality > 0 else 0.75
 
 func _input(event: InputEvent) -> void:
+	if _drift_tutorial:
+		if event is InputEventKey and event.pressed and not event.echo \
+				and RaceKeyBindings.event_code(event) == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
+			_close_drift_tutorial()
+		return
 	if race and event is InputEventKey and race.key(event):
 		get_viewport().set_input_as_handled()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not race and event is InputEventKey and event.pressed and not event.echo \
+	if not _drift_tutorial and not race and event is InputEventKey and event.pressed and not event.echo \
 			and RaceKeyBindings.event_code(event) == KEY_ESCAPE:
 		_back()
 
@@ -275,7 +287,40 @@ func _fit_menu() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and OS.has_feature("android"):
-		if race:
+		if _drift_tutorial:
+			_close_drift_tutorial()
+		elif race:
 			race.toggle_pause()
 		else:
 			_back()
+
+func _show_drift_tutorial() -> void:
+	if _drift_tutorial or (race and (not race.is_practice or not race.ready_to_render)):
+		return
+	if race:
+		_paused_before_tutorial = race.paused_menu
+		race.paused_menu = true
+		race.hud.hide()
+	elif menu:
+		menu.hide()
+	_drift_tutorial = DriftTutorial.new()
+	canvas.add_child(_drift_tutorial)
+	_fit_tutorial()
+	_drift_tutorial.setup(profile.keys)
+	_drift_tutorial.closed.connect(_close_drift_tutorial)
+
+func _fit_tutorial() -> void:
+	if _drift_tutorial:
+		RaceUI.fit_android_safe_area(_drift_tutorial)
+
+func _close_drift_tutorial() -> void:
+	if not _drift_tutorial:
+		return
+	canvas.remove_child(_drift_tutorial)
+	_drift_tutorial.queue_free()
+	_drift_tutorial = null
+	if race and race.is_practice:
+		race.paused_menu = _paused_before_tutorial
+		race.hud.show()
+	elif menu:
+		menu.show()

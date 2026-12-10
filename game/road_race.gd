@@ -425,11 +425,14 @@ func gather_input() -> Array:
 		_steering_input = 0.0
 		return RacerSim.neutral(lamps, reset_token)
 	if hud.touch:
+		if not hud.touch.can_drive():
+			_steering_input = 0.0
+			return RacerSim.neutral(lamps, reset_token)
 		var pedal := hud.touch.pedal
-		var boost := pedal == RaceTouchDrive.Pedal.BOOST
+		var brake := pedal == RaceTouchDrive.Pedal.BRAKE
 		_steering_input = hud.touch.steering * profile.steering_sensitivity
-		return [_steering_input, pedal == RaceTouchDrive.Pedal.GAS or boost, false,
-			pedal == RaceTouchDrive.Pedal.HANDBRAKE, boost, lamps, reset_token, pedal == RaceTouchDrive.Pedal.BRAKE]
+		return [_steering_input, not brake, false, false, pedal == RaceTouchDrive.Pedal.BOOST,
+			lamps, reset_token, brake]
 	var keys := profile.keys
 	var left := keys.held(RaceKeyBindings.Action.LEFT)
 	var right := keys.held(RaceKeyBindings.Action.RIGHT)
@@ -959,7 +962,7 @@ func _hud_action(event: String) -> void:
 		"room":
 			if not is_practice:
 				connection.reopen_room()
-		"leave", "quit":
+		"leave", "quit", "drift_help":
 			action.emit(event)
 
 func _exit_tree() -> void:

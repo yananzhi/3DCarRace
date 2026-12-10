@@ -33,6 +33,10 @@ func show_page(page: String, data: Dictionary) -> void:
 		_:
 			_home()
 	_build_toast(str(data.get("notice", "")))
+	var help_button := RaceUI.button(DriftTutorial.HELP, false, 44)
+	add_child(help_button)
+	RaceUI.anchors(help_button, Rect2(1.0, 0.0, 0.0, 0.0), Vector4(-184.0, 14.0, -28.0, 58.0))
+	help_button.pressed.connect(func() -> void: action.emit("drift_help", null))
 	# Tab and Enter work without stealing the mouse's initial hover state.
 
 func _stack(rect: Rect2, offsets: Vector4, spacing := 9) -> VBoxContainer:
@@ -394,7 +398,7 @@ func _settings() -> void:
 	_small_button(row, "流畅", "quality", 0, options["quality"] == 0).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if OS.has_feature("android"):
 		RaceUI.line(pane)
-		pane.add_child(RaceUI.label("左手拖动转向，右手在踏板间滑动。", 18, RaceUI.SUBTLE))
+		pane.add_child(RaceUI.label("默认给油 · 左手转向 · 右手脚刹和氮气", 18, RaceUI.SUBTLE))
 	else:
 		_small_button(pane, "切换为窗口" if options["fullscreen"] else "切换为全屏", "fullscreen")
 		RaceUI.line(pane)

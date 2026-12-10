@@ -34,11 +34,13 @@ var _reported_pickups := 0
 var _refill_until := 0.0
 var _view_hint: Label
 var _view_hint_until := 0
+var _drift_help_button: Button
 var touch: RaceTouchDrive
 
 func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBindings) -> void:
 	_practice = practice
 	_lap_count = course.race_laps
+	var mobile := OS.has_feature("android")
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var timing := RaceUI.card(self, Rect2(0.032, 0.052, 0.23, 0.0), Vector4.ZERO, 0.82, 3)
 	var header := RaceUI.box_horizontal()
@@ -56,15 +58,22 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 	var route := RaceUI.card(self, Rect2(0.80, 0.052, 0.17, 0.0), Vector4.ZERO, 0.74, 3)
 	route.add_child(RaceUI.label(course.display_name, 16, RaceUI.AMBER))
 	map = RaceMap.new()
-	map.custom_minimum_size = Vector2(125, 115)
+	map.custom_minimum_size = Vector2(125, 84 if mobile else 115)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map.set_route(track)
 	route.add_child(map)
 	fps = RaceUI.label("", 14, RaceUI.SUBTLE, true)
 	route.add_child(fps)
+	if practice:
+		if mobile:
+			_drift_help_button = RaceUI.button(DriftTutorial.HELP, false, 47)
+			add_child(_drift_help_button)
+			RaceUI.anchors(_drift_help_button, Rect2(0.80, 0.0, 0.0, 0.0), Vector4(-144.0, 98.0, -12.0, 145.0))
+			_drift_help_button.pressed.connect(func() -> void: action.emit("drift_help"))
+		else:
+			_drift_help_button = _overlay_button(route, DriftTutorial.HELP, "drift_help")
 
-	var mobile := OS.has_feature("android")
-	var dash_position := Rect2(0.38, 0.79, 0.24, 0.0) if mobile else Rect2(0.765, 0.765, 0.205, 0.0)
+	var dash_position := Rect2(0.435, 0.745, 0.22, 0.0) if mobile else Rect2(0.765, 0.765, 0.205, 0.0)
 	var dash := RaceUI.card(self, dash_position, Vector4.ZERO, 0.82, 3)
 	var speed_row := RaceUI.box_horizontal()
 	dash.add_child(speed_row)
@@ -98,7 +107,7 @@ func setup(track: RaceTrack, course: TrackSpec, practice: bool, keys: RaceKeyBin
 		reserve.add_child(segment)
 		nitro_segments.append(segment)
 
-	var durability_position := Rect2(0.032, 0.245, 0.21, 0.0) if mobile else Rect2(0.033, 0.795, 0.19, 0.0)
+	var durability_position := Rect2(0.032, 0.275, 0.21, 0.0) if mobile else Rect2(0.033, 0.795, 0.19, 0.0)
 	var durability := RaceUI.card(self, durability_position, Vector4.ZERO, 0.82, 5)
 	var durability_row := RaceUI.box_horizontal(6)
 	durability.add_child(durability_row)
@@ -260,6 +269,8 @@ func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
 	content.add_child(RaceUI.steering_slider(steering, on_steering))
 	_overlay_button(content, "继续比赛", "continue", true)
 	_overlay_button(content, "设置", "settings")
+	if not online:
+		_overlay_button(content, DriftTutorial.HELP, "drift_help")
 	if not touch:
 		_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
@@ -279,6 +290,8 @@ func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_
 	music.toggled.connect(on_music_enabled)
 	content.add_child(music)
 	content.add_child(RaceUI.percent_slider("音乐音量", profile.music_volume, on_music_volume))
+	if _practice:
+		_overlay_button(content, DriftTutorial.HELP, "drift_help")
 	_overlay_button(content, "返回", "pause")
 	_overlay_button(content, "退出游戏", "quit")
 	music.grab_focus()
@@ -312,6 +325,8 @@ func show_results(order: Array, id: int, host: bool) -> void:
 func _overlay_base(title: String) -> void:
 	if touch:
 		touch.hide()
+	if _drift_help_button:
+		_drift_help_button.hide()
 	var layer := Control.new()
 	layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(layer)
@@ -337,6 +352,8 @@ func clear_overlay() -> void:
 	settings_open = false
 	if touch:
 		touch.show()
+	if _drift_help_button:
+		_drift_help_button.show()
 	if overlay:
 		remove_child(overlay)
 		overlay.queue_free()

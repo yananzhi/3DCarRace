@@ -115,7 +115,7 @@ func _restore_defaults() -> void:
 	_finish_capture("已恢复默认键位")
 
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed:
+	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed:
 		return
 	var code := RaceKeyBindings.event_code(event)
 	if _action < 0:
