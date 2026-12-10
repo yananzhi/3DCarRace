@@ -22,17 +22,27 @@ void vertex() {
 
 void fragment() {
 	float footprint = max(length(dFdx(world_xz)), length(dFdy(world_xz)));
-	float grit = (noise2(world_xz * 28.0) - 0.5) * (1.0 - smoothstep(0.03, 0.22, footprint));
-	float patch = noise2(world_xz * 0.30) - 0.5;
-	float wheelpath = exp(-pow((UV.x - 0.25) * 9.5, 2.0)) + exp(-pow((UV.x - 0.75) * 9.5, 2.0));
-	float joint = exp(-abs(UV.x - 0.5) * 180.0) * 0.032;
-	ALBEDO = vec3(0.113, 0.121, 0.137) * (1.0 + grit * 0.19 + patch * 0.20 - wheelpath * 0.10 - joint);
-	ROUGHNESS = 0.86 + grit * 0.07;
-	SPECULAR = 0.22;
+	float grit = (noise2(world_xz * 26.0) - 0.5) * (1.0 - smoothstep(0.014, 0.06, footprint));
+	float stone = (noise2(world_xz * 3.1) - 0.5) * (1.0 - smoothstep(0.12, 0.50, footprint));
+	float binder = noise2(world_xz * 0.24);
+	// Four tire paths across the two lanes, drifting slightly along the road.
+	float wander = 0.016 * sin(UV.y * 0.048) + 0.010 * sin(UV.y * 0.091);
+	float lane = abs(fract((UV.x + wander) * 2.0) - 0.5);
+	float tread = (1.0 - smoothstep(0.02, 0.15, abs(lane - 0.19))) * (1.0 - smoothstep(0.015, 0.065, fwidth(UV.x)));
+	float damp = smoothstep(0.46, 0.79, noise2(world_xz * 0.051)) * tread;
+	float repair = smoothstep(0.61, 0.71, noise2(vec2(UV.x * 4.4, UV.y * 0.085)) + (binder - 0.5) * 0.16);
+	float tone = 1.0 + grit * 0.34 + stone * 0.18 + (binder - 0.5) * 0.14 - repair * 0.13 - tread * 0.07 - damp * 0.09;
+	ALBEDO = vec3(0.14, 0.145, 0.153) * tone;
+	ROUGHNESS = 0.87 - damp * 0.34;
+	SPECULAR = 0.24;
 }
 
 void light() {
 	float incoming = max(dot(NORMAL, LIGHT), 0.0);
 	float spread = LIGHT_IS_DIRECTIONAL ? incoming * 0.34 : pow(incoming, 0.55) * 0.46;
 	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * spread;
+	vec3 halfway = normalize(VIEW + LIGHT);
+	float gloss = clamp((0.87 - ROUGHNESS) / 0.34, 0.0, 1.0);
+	float sheen = pow(max(dot(NORMAL, halfway), 0.0), mix(13.0, 40.0, gloss));
+	SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * sheen * (0.003 + 0.04 * gloss) * smoothstep(0.0, 0.15, incoming);
 }

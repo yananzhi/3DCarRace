@@ -6,11 +6,23 @@ const REFLECTOR := preload("res://world/tracks/moonlit_pass/reflector.gdshader")
 const HILLSIDE := preload("res://world/tracks/moonlit_pass/hillside.gdshader")
 const GRAIN := preload("res://world/tracks/moonlit_pass/hillside_grain.png")
 const FOREST := preload("res://world/tracks/moonlit_pass/forest_atlas.png")
-const MARK_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
+const Woodland := preload("res://world/tracks/moonlit_pass/moonlit_woodland.gd")
+const Landmarks := preload("res://world/tracks/moonlit_pass/moonlit_landmarks.gd")
+const MOON_DIRECTION := Vector3(0.76, 0.25, -0.60)
 const GROUND_ORIGIN := Vector2(-616.0, -624.0)
 const GROUND_STEP := 8.5
 const COLUMNS := 142
 const ROWS := 137
+const FOOTHILLS := [
+	# Center, ellipse radii, bearing, rise above the surrounding ground.
+	[Vector2(357.0, -431.0), Vector2(76.0, 129.0), 0.48, 39.0],
+	[Vector2(430.0, -264.0), Vector2(60.0, 124.0), -0.54, 31.0],
+	[Vector2(507.0, -93.0), Vector2(67.0, 111.0), 0.26, 52.0],
+	[Vector2(-461.0, -14.0), Vector2(65.0, 130.0), -0.61, 37.0],
+	[Vector2(-104.0, -147.0), Vector2(53.0, 92.0), -0.48, 26.0],
+	[Vector2(-140.0, 411.0), Vector2(145.0, 53.0), -0.25, 35.0],
+	[Vector2(209.0, 376.0), Vector2(100.0, 61.0), 0.43, 22.0],
+]
 
 var _track: RaceTrack
 var _switchbacks: Array[float]
@@ -52,34 +64,41 @@ func build(track: RaceTrack, quality: int, switchbacks: Array[float], tight_bend
 	_build_environment(quality)
 	_build_ground()
 	_build_road()
+	_build_rock_cuts()
 	_build_forest(quality)
+	Woodland.new().build(_track, quality, _height_at, _clearance_at)
 	_build_markers()
 	_build_start()
+	Landmarks.new().build(_track, quality, _height_at)
+	_build_valley_settlement()
 
 
 func _build_environment(quality: int) -> void:
 	var material := ShaderMaterial.new()
 	material.shader = SKY
+	material.set_shader_parameter("moon_direction", MOON_DIRECTION.normalized())
 	var sky := Sky.new()
 	sky.sky_material = material
 	var env := Environment.new()
 	env.sky = sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#a6bdea")
-	env.ambient_light_energy = 0.30
+	env.ambient_light_color = Color("#b0c5e0")
+	env.ambient_light_energy = 0.25
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color("#1e2842")
-	env.fog_density = 0.0020
-	env.fog_sky_affect = 0.07
+	env.fog_light_color = Color("#2b3949")
+	env.fog_density = 0.0012
+	env.fog_sky_affect = 0.0
+	env.fog_height = 19.0
+	env.fog_height_density = 0.0038
 	var world := WorldEnvironment.new()
 	world.environment = env
 	_track.add_child(world)
 	var moon := DirectionalLight3D.new()
-	moon.rotation_degrees = Vector3(-32.0, 33.0, 0.0)
-	moon.light_color = Color("#bacffc")
-	moon.light_energy = 0.34
+	moon.basis = Basis.looking_at(-MOON_DIRECTION)
+	moon.light_color = Color("#bccde5")
+	moon.light_energy = 0.31
 	moon.shadow_enabled = quality > 0
 	moon.directional_shadow_max_distance = 85.0
 	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -88,26 +107,94 @@ func _build_environment(quality: int) -> void:
 
 
 func _build_horizon() -> void:
-	for layer in 3:
+	var foot_colors := [Color("#202c36"), Color("#2b3a47"), Color("#344554")]
+	var crest_colors := [Color("#0d1219"), Color("#141d27"), Color("#202d3a")]
+	var forest := RandomNumberGenerator.new()
+	forest.seed = 72531
+	for layer in foot_colors.size():
 		var ridge := _surface()
-		var radius := 720.0 + 290.0 * float(layer)
-		var color := [Color("#1a2337"), Color("#242e47"), Color("#303a51")][layer] as Color
 		var distant := _colored(1.0, true)
 		distant.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		for i in 96:
-			var a := TAU * float(i) / 96.0
-			var b := TAU * float(i + 1) / 96.0
-			var va := Vector3(cos(a) * radius, -34.0, sin(a) * radius)
-			var vb := Vector3(cos(b) * radius, -34.0, sin(b) * radius)
-			var ha := _ridge_height(a, layer)
-			var hb := _ridge_height(b, layer)
-			_quad(ridge, va, vb, va + Vector3.UP * ha, vb + Vector3.UP * hb, color)
-		_mesh("DistantRidge%d" % layer, ridge, distant)
+		# The far ridges have their own wash. World fog is still used over the valley.
+		distant.disable_fog = true
+		var radius := 690.0 + 196.0 * float(layer)
+		const SLICES := 360
+		for i in SLICES:
+			var a := TAU * float(i) / float(SLICES)
+			var b := TAU * float(i + 1) / float(SLICES)
+			var foot: Color = foot_colors[layer]
+			var crest: Color = crest_colors[layer]
+			var lower_a := _ridge_point(a, layer, radius, 0.0)
+			var lower_b := _ridge_point(b, layer, radius, 0.0)
+			var lower_ink_a := foot
+			var lower_ink_b := foot
+			for band: float in [0.37, 0.66, 0.86, 1.0]:
+				var slope_a := band + sin(a * 15.0 + float(layer)) * sin(band * PI) * 0.09
+				var slope_b := band + sin(b * 15.0 + float(layer)) * sin(band * PI) * 0.09
+				var upper_a := _ridge_point(a, layer, radius, slope_a)
+				var upper_b := _ridge_point(b, layer, radius, slope_b)
+				var strength := sin(band * PI) * 0.77
+				var ink_a := crest.lerp(foot, (1.0 - band) * 0.68 + _ridge_wash(a, layer, band) * strength)
+				var ink_b := crest.lerp(foot, (1.0 - band) * 0.68 + _ridge_wash(b, layer, band) * strength)
+				_gradient_quad(ridge, lower_a, lower_b, upper_a, upper_b, lower_ink_a, lower_ink_b, ink_a, ink_b)
+				lower_a = upper_a
+				lower_b = upper_b
+				lower_ink_a = ink_a
+				lower_ink_b = ink_b
+
+			var canopy := smoothstep(0.25, 0.73, _ridge_wash((a + b) * 0.5 + 0.31, layer, 1.0))
+			if forest.randf() < canopy * (0.88 - 0.12 * float(layer)):
+				var root := lower_a.lerp(lower_b, forest.randf_range(0.12, 0.88))
+				var tangent := Vector3(-sin(a), 0.0, cos(a))
+				var height := forest.randf_range(5.0, 11.5) * (1.0 - float(layer) * 0.14)
+				_ridge_tree(ridge, root, tangent, height, forest.randf_range(-0.15, 0.15), crest)
+				if forest.randf() < 0.47:
+					_ridge_tree(ridge, root + tangent * height * 0.37, tangent, height * 0.61, 0.10, crest)
+		_mesh("DistantMassif%d" % layer, ridge, distant)
 
 
-func _ridge_height(angle: float, layer: int) -> float:
-	return 111.0 + float(layer) * 42.0 + 45.0 * sin(angle * 5.0 + float(layer) * 1.6) \
-		+ 22.0 * sin(angle * 9.0) + 16.0 * sin(angle * 19.0 - float(layer))
+func _ridge_point(angle: float, layer: int, radius: float, altitude: float) -> Vector3:
+	var phase := float(layer) * 2.3
+	var peak := 124.0 + float(layer) * 65.0
+	peak += 38.0 * sin(angle * 3.0 + phase) + 24.0 * sin(angle * 7.0 - phase)
+	peak += 20.0 * sin(angle * 13.0 + phase) + 7.2 * sin(angle * 37.0 - phase)
+	peak += 3.0 * sin(angle * 83.0 + phase) + 1.0 * sin(angle * 141.0 - phase)
+	var distance := radius + altitude * 115.0 + 20.0 * sin(angle * 9.0 + phase)
+	distance += 64.0 * (1.0 - altitude) * sin(angle * 17.0 + phase)
+	distance += sin(altitude * PI) * (29.0 * sin(angle * 11.0 + phase) + 15.0 * cos(angle * 31.0))
+	var fold := sin(angle * 11.0 + phase - altitude * 1.3) * sin(altitude * PI) * 14.0
+	return Vector3(cos(angle) * distance, lerpf(-36.0, peak, altitude) + fold, sin(angle) * distance)
+
+
+func _ridge_wash(angle: float, layer: int, altitude: float) -> float:
+	var phase := float(layer) * 2.3
+	var shoulder := sin(angle * 11.0 + phase - altitude * 1.3) * 0.26
+	var gullies := sin(angle * 31.0 + cos(angle * 8.0 - phase) - altitude * 3.1) * 0.18
+	return 0.46 + shoulder + gullies
+
+
+func _ridge_tree(batch: SurfaceTool, crest: Vector3, tangent: Vector3, height: float, lean: float, ink: Color) -> void:
+	# Three overlapping sprays read as a cedar at a few pixels tall.
+	var root := crest - Vector3.UP * (height * 0.23)
+	var tip := (Vector3.UP + tangent * lean) * height
+	_triangle(batch, root - tangent * height * 0.045, root + tangent * height * 0.045, root + tip * 0.62, ink)
+	for tier in 3:
+		var rise := float(tier) * 0.19
+		var center := root + tip * (0.34 + rise)
+		var spread := tangent * height * (0.23 - rise * 0.30)
+		_triangle(batch, center - spread - Vector3.UP * height * 0.05, center + spread * 0.82,
+			root + tip * (0.65 + rise * 0.92), ink)
+
+
+func _gradient_quad(batch: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		low_a: Color, low_b: Color, high_a: Color, high_b: Color) -> void:
+	var normal := (c - a).cross(b - a).normalized()
+	_vertex(batch, a, normal, low_a)
+	_vertex(batch, b, normal, low_b)
+	_vertex(batch, c, normal, high_a)
+	_vertex(batch, c, normal, high_a)
+	_vertex(batch, b, normal, low_b)
+	_vertex(batch, d, normal, high_b)
 
 
 func _build_ground() -> void:
@@ -141,13 +228,16 @@ func _build_ground() -> void:
 			var index := z * COLUMNS + x
 			var p := _ground_xz(x, z)
 			var north := 1.0 - smoothstep(-460.0, 275.0, p.y)
-			var height := 4.0 + 74.0 * north + 22.0 * _noise.get_noise_2d(p.x, p.y)
-			height += 55.0 * _hill(p, Vector2(-505.0, -280.0), 175.0)
-			height += 44.0 * _hill(p, Vector2(45.0, -515.0), 150.0)
-			height += 30.0 * _hill(p, Vector2(470.0, -237.0), 144.0)
-			height -= 37.0 * _hill(p, Vector2(109.0, -105.0), 185.0)
-			height -= 17.0 * _hill(p, Vector2(-80.0, 127.0), 133.0)
+			var height := 5.0 + 74.0 * north + 21.0 * _noise.get_noise_2d(p.x, p.y)
+			height += 88.0 * _hill(p, Vector2(-458.0, -303.0), 107.0)
+			height += 86.0 * _hill(p, Vector2(4.0, -519.0), 122.0)
+			height += 49.0 * _hill(p, Vector2(470.0, -236.0), 118.0)
+			height += 32.0 * _hill(p, Vector2(-300.0, -265.0), 91.0)
+			height -= 42.0 * _hill(p, Vector2(20.0, -105.0), 211.0)
+			height -= 23.0 * _hill(p, Vector2(-80.0, 127.0), 133.0)
 			var gap := sqrt(center_distances_squared[index]) - road_extent[index]
+			if gap > 33.0:
+				height += _foothill_rise(p) * smoothstep(33.0, 62.0, gap)
 			_verge_distances[index] = minf(gap, 80.0)
 			_heights[index] = lerpf(road_height[index] - 0.75, height, smoothstep(4.8, 35.3, gap))
 	const TERRAIN_CHUNK := 24
@@ -158,11 +248,26 @@ func _build_ground() -> void:
 				for x in range(start_x, mini(start_x + TERRAIN_CHUNK, COLUMNS - 1)):
 					for offset: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1)]:
 						_ground_vertex(batch, x + offset.x, z + offset.y)
+			batch.index()
 			_mesh("Hillside", batch, _ground)
 
 
 func _hill(point: Vector2, center: Vector2, radius: float) -> float:
 	return exp(-point.distance_squared_to(center) / (radius * radius))
+
+
+func _foothill_rise(point: Vector2) -> float:
+	var rise := 0.0
+	for hill: Array in FOOTHILLS:
+		var center: Vector2 = hill[0]
+		var radii: Vector2 = hill[1]
+		var offset := point - center
+		if offset.length_squared() > maxf(radii.x, radii.y) ** 2 * 7.0:
+			continue
+		var ellipse := offset.rotated(-float(hill[2])) / radii
+		var erosion := _noise.get_noise_2d(point.x * 2.60, point.y * 2.60)
+		rise += exp(-ellipse.length_squared() * 1.6) * (1.0 + 0.27 * erosion) * float(hill[3])
+	return rise
 
 
 func _ground_xz(x: int, z: int) -> Vector2:
@@ -176,9 +281,15 @@ func _ground_vertex(batch: SurfaceTool, x: int, z: int) -> void:
 	var dz := _heights[mini(z + 1, ROWS - 1) * COLUMNS + x] - _heights[maxi(z - 1, 0) * COLUMNS + x]
 	var normal := Vector3(-dx, GROUND_STEP * 2.0, -dz).normalized()
 	var mottled := _noise.get_noise_2d(p.x * 2.1, p.y * 2.1) * 0.5 + 0.5
-	var grassy := Color("#434637").lerp(Color("#5c6047"), mottled)
-	var cliff := Color("#69656a").lerp(Color("#888177"), mottled)
+	var grassy := Color(0.17, 0.23, 0.19).lerp(Color(0.31, 0.34, 0.25), mottled)
+	var cliff := Color(0.24, 0.24, 0.24).lerp(Color(0.37, 0.35, 0.30), mottled)
+	var duff := smoothstep(-0.10, 0.22, _noise.get_noise_2d(p.x * 0.53 + 27.0, p.y * 0.61))
+	grassy = grassy.lerp(Color(0.30, 0.26, 0.22), duff * 0.58)
 	var color := grassy.lerp(cliff, 1.0 - smoothstep(0.68, 0.96, normal.y))
+	var canopy_noise := _noise.get_noise_2d(p.x * 0.93 + 31.0, p.y * 0.93 - 54.0)
+	var canopy := smoothstep(-0.32, 0.23, canopy_noise)
+	var midground := smoothstep(36.0, 75.0, _verge_distances[index])
+	color = color.lerp(color * Color("#71867f"), midground * canopy * 0.56)
 	_vertex(batch, Vector3(p.x, _heights[index], p.y), normal, color)
 
 
@@ -214,8 +325,8 @@ func _build_road() -> void:
 			var t := lerpf(start, finish, float(step + 1) / float(count))
 			var width_s := _track.half_width_at(s)
 			var width_t := _track.half_width_at(t)
-			_flat_strip(road, s, t, -width_s, width_s, -width_t, width_t, 0.0, Color.WHITE)
-			var hill := Color("#56584a").lerp(Color("#777068"), 0.5 + 0.5 * sin(s * 0.046))
+			_asphalt_quad(road, s, t, width_s, width_t)
+			var hill := Color("#46463d").lerp(Color("#736957"), 0.5 + 0.5 * sin(s * 0.046))
 			for side: float in [-1.0, 1.0]:
 				_shoulder(margin, s, t, side, width_s, width_t, hill)
 				var a := side * (width_s - 0.19)
@@ -235,8 +346,13 @@ func _build_road() -> void:
 					if post % 2 == 0:
 						_box(eyes, _at(s, side * (edge - 0.1), 0.61), heading, Vector3(0.09, 0.095, 0.19),
 							Color("#f4ba61") if side > 0.0 else Color("#dcf1f3"))
+				elif post % 4 == 0 and s > 53.0 and s < _track.length - 46.0:
+					_box(steel, _at(s, side * (edge + 0.23), 0.29), heading,
+						Vector3(0.095, 0.90, 0.085), Color("#8e9290"))
+					_box(eyes, _at(s, side * (edge + 0.23), 0.64), heading,
+						Vector3(0.103, 0.14, 0.093), Color("#ddcb9e"))
 		_mesh("Asphalt", road, _road_material)
-		_mesh("RoadCut", margin, _earth)
+		_mesh("RoadCut", margin, _ground)
 		_mesh("RoadPaint", lines, _reflective)
 		_mesh("Guardrail", steel, _steel)
 		_mesh("RoadReflectors", eyes, _reflective)
@@ -257,8 +373,10 @@ func _shoulder(batch: SurfaceTool, s: float, t: float, side: float, width_s: flo
 	var b := _at(t, side * outer_t)
 	var height_s := _ground_at(Vector2(a.x, a.z), _heights) - a.y - 0.06
 	var height_t := _ground_at(Vector2(b.x, b.z), _heights) - b.y - 0.06
-	_side_strip(batch, s, t, side, Vector2(ditch_s, outer_s), Vector2(ditch_t, outer_t),
-		Vector2(-0.46, height_s), Vector2(-0.46, height_t), hill.darkened(0.12))
+	_side_strip(batch, s, t, side, Vector2(ditch_s, ditch_s + 0.29), Vector2(ditch_t, ditch_t + 0.29),
+		Vector2(-0.46, -0.48), Vector2(-0.46, -0.48), Color("#393d3b"))
+	_side_strip(batch, s, t, side, Vector2(ditch_s + 0.29, outer_s), Vector2(ditch_t + 0.29, outer_t),
+		Vector2(-0.48, height_s), Vector2(-0.48, height_t), hill.darkened(0.18))
 
 
 func _side_strip(batch: SurfaceTool, s: float, t: float, side: float, a: Vector2, b: Vector2, ah: Vector2, bh: Vector2, color: Color) -> void:
@@ -313,6 +431,77 @@ func _flat_strip(batch: SurfaceTool, s: float, t: float, left_s: float, right_s:
 	_quad(batch, _at(s, left_s, height), _at(t, left_t, height), _at(s, right_s, height), _at(t, right_t, height), color)
 
 
+func _asphalt_quad(batch: SurfaceTool, s: float, t: float, width_s: float, width_t: float) -> void:
+	var a := _at(s, -width_s)
+	var b := _at(t, -width_t)
+	var c := _at(s, width_s)
+	var d := _at(t, width_t)
+	var normal := (c - a).cross(b - a).normalized()
+	_vertex(batch, a, normal, Color.WHITE, Vector2(0.0, s))
+	_vertex(batch, b, normal, Color.WHITE, Vector2(0.0, t))
+	_vertex(batch, c, normal, Color.WHITE, Vector2(1.0, s))
+	_vertex(batch, c, normal, Color.WHITE, Vector2(1.0, s))
+	_vertex(batch, b, normal, Color.WHITE, Vector2(0.0, t))
+	_vertex(batch, d, normal, Color.WHITE, Vector2(1.0, t))
+
+
+func _build_rock_cuts() -> void:
+	_rock_cut(365.0, 450.0, -1.0, 9.8)
+	_rock_cut(481.0, 546.0, 1.0, 9.0)
+	_rock_cut(673.0, 743.0, -1.0, 7.4)
+	_rock_cut(1274.0, 1355.0, -1.0, 11.4)
+	_rock_cut(1666.0, 1710.0, 1.0, 5.2)
+
+
+func _rock_cut(start: float, end: float, side: float, height: float) -> void:
+	var cut := _surface()
+	var steps := ceili((end - start) / 2.25)
+	var last := PackedVector3Array()
+	for i in range(steps + 1):
+		var s := lerpf(start, end, float(i) / steps)
+		var edge := _track.half_width_at(s) + _track.shoulder_width_at(s) + 1.34
+		var taper := smoothstep(0.0, 14.0, minf(s - start, end - s))
+		var crest := _noise.get_noise_1d(s * 17.3)
+		var buttress := 0.45 + 0.55 * sin(s * 0.34 + crest * 1.8)
+		var peak := height * taper * (0.79 + 0.19 * crest + 0.15 * sin(s * 0.15))
+		var shelf := PackedVector3Array()
+		for level in 9:
+			var fraction := float(level) / 7.0
+			var uneven := _noise.get_noise_2d(s * 17.0, level * 35.0)
+			var ledge := 0.29 if level in [2, 5] else -0.14
+			var offset := edge + fraction * (2.0 + peak * 0.49)
+			offset += (uneven * 1.12 + buttress + ledge) * taper
+			var station := clampf(s + (fraction * peak * 0.17 + uneven * 0.75) * taper, start, end)
+			var point := _at(station, side * offset, -0.84 + fraction * peak + uneven * taper * 1.84)
+			var ground := _height_at(Vector2(point.x, point.z))
+			if level == 8:
+				point = _at(s, side * (offset + 8.0))
+				point.y = _height_at(Vector2(point.x, point.z)) - 0.12
+			else:
+				point.y = lerpf(ground - 0.12, maxf(point.y, ground - 0.06), taper)
+			shelf.append(point)
+		if not last.is_empty():
+			for level in 8:
+				var tone := 0.5 + 0.5 * _noise.get_noise_2d(s * 7.2, float(level) * 41.7)
+				var shale := Color(0.23, 0.23, 0.23).lerp(Color(0.43, 0.39, 0.33), tone)
+				if level == 7:
+					shale = shale.lerp(Color(0.31, 0.33, 0.25), 0.45)
+				if side > 0.0:
+					_quad(cut, last[level], shelf[level], last[level + 1], shelf[level + 1], shale)
+				else:
+					_quad(cut, shelf[level], last[level], shelf[level + 1], last[level + 1], shale)
+		last = shelf
+	_mesh("ExposedSchist", cut, _ground)
+
+
+func _height_at(point: Vector2) -> float:
+	return _ground_at(point, _heights)
+
+
+func _clearance_at(point: Vector2) -> float:
+	return _ground_at(point, _verge_distances)
+
+
 func _build_forest(quality: int) -> void:
 	var trees: Array[ArrayMesh] = [_tree(false), _tree(true)]
 	var cliff := _rock_mesh()
@@ -321,7 +510,7 @@ func _build_forest(quality: int) -> void:
 	for i in count:
 		var point := Vector2(_random.randf_range(-537.0, 535.0), _random.randf_range(-580.0, 511.0))
 		var clearance := _ground_at(point, _verge_distances)
-		if clearance < 7.3 or _under_start(point):
+		if clearance < 24.0 or _open_scenery(point):
 			continue
 		var clustered := _noise.get_noise_2d(point.x * 0.74, point.y * 0.74)
 		if clustered < -0.20 and _random.randf() < 0.82:
@@ -329,20 +518,18 @@ func _build_forest(quality: int) -> void:
 		var kind := 1 if clustered > 0.19 or _random.randf() < 0.21 else 0
 		var height := _random.randf_range(0.59, 1.43)
 		_scatter(patches, point, kind, Vector3(height, height, height))
-	# Trees and split stones in the verge stay visible even on the lower quality preset.
-	for meter in range(48, floori(_track.length) - 53, 7):
+	# Scree sits below the tree line. Keep the outside of the ridge open over the valley.
+	for meter in range(54, floori(_track.length) - 65, 10):
 		var distance := float(meter) + _random.randf_range(-2.8, 2.8)
 		var road_edge := _track.half_width_at(distance) + _track.shoulder_width_at(distance)
 		for side: float in [-1.0, 1.0]:
 			var at := _at(distance, side * (road_edge + _random.randf_range(6.3, 18.3)))
 			var point := Vector2(at.x, at.z)
-			if _ground_at(point, _verge_distances) < 4.3:
+			if _clearance_at(point) < 4.3 or _open_scenery(point):
 				continue
-			if _random.randf() < 0.20:
+			if _random.randf() < 0.55:
 				_scatter(patches, point, 2, Vector3(_random.randf_range(1.5, 4.3), _random.randf_range(0.75, 2.6), _random.randf_range(1.2, 3.4)))
-			elif _random.randf() < 0.69:
-				var height := _random.randf_range(0.66, 1.29)
-				_scatter(patches, point, int(_random.randf() < 0.28), Vector3(height, height, height))
+	_scatter_foothill_groves(patches, quality)
 	for key: Vector3i in patches:
 		var transforms: Array = patches[key]
 		var instances := MultiMesh.new()
@@ -359,9 +546,37 @@ func _build_forest(quality: int) -> void:
 		_track.add_child(node)
 
 
-func _under_start(point: Vector2) -> bool:
-	var start := _at(-8.0, -13.0)
-	return point.distance_squared_to(Vector2(start.x, start.z)) < 32.0 * 32.0
+func _scatter_foothill_groves(patches: Dictionary, quality: int) -> void:
+	var forest := RandomNumberGenerator.new()
+	forest.seed = 172011
+	var bounds := Rect2(GROUND_ORIGIN + Vector2.ONE * 12.0, Vector2(COLUMNS - 1, ROWS - 1) * GROUND_STEP - Vector2.ONE * 24.0)
+	for hill: Array in FOOTHILLS:
+		var center: Vector2 = hill[0]
+		var radii: Vector2 = hill[1]
+		# Separate clumps along the slopes let the folds show through the trees.
+		for grove in 5:
+			var angle := float(hill[2]) + forest.randf_range(0.0, TAU)
+			var anchor := center + (Vector2.from_angle(angle) * radii * forest.randf_range(0.22, 0.65))
+			for tree in 21:
+				var offset := Vector2(forest.randfn(0.0, 16.5), forest.randfn(0.0, 24.0))
+				var point := anchor + offset.rotated(angle)
+				var scale := forest.randf_range(0.58, 0.98)
+				var kind := int(forest.randf() < 0.21)
+				if quality == 0 and tree % 3 == 0:
+					continue
+				if not bounds.has_point(point) or _clearance_at(point) < 45.0 or _open_scenery(point):
+					continue
+				_scatter(patches, point, kind, Vector3.ONE * scale)
+
+
+func _open_scenery(point: Vector2) -> bool:
+	# Broad clearing on the valley side of the ridge, feathered by its shape.
+	var x := (point.x - 62.0) / 207.0
+	var z := (point.y + 255.0) / 77.0
+	if x * x + z * z < 1.0 + 0.20 * _noise.get_noise_2d(point.x * 2.0, point.y * 2.0):
+		return true
+	var starter := _at(24.0, -14.0)
+	return point.distance_squared_to(Vector2(starter.x, starter.z)) < 25.0 * 25.0
 
 
 func _scatter(patches: Dictionary, point: Vector2, kind: int, size: Vector3) -> void:
@@ -423,6 +638,17 @@ func _build_markers() -> void:
 			_box(boards, base + Vector3.UP * 1.89, facing, Vector3(1.33, 0.55, 0.10), Color("#393d4c"))
 			_sign_panel(stripes, face, facing, Vector2(1.21, 0.45), Color("#efd29a"))
 			_arrow(boards, face + facing.z * 0.006, facing, -outer)
+	for apex: float in _tight_bends:
+		var outer := signf(_track.forward_at(apex - 10.0).cross(_track.forward_at(apex + 10.0)).y)
+		var s := apex - 32.0
+		var edge := _track.half_width_at(s) + _track.shoulder_width_at(s)
+		var base := _at(s, outer * (edge + 0.48))
+		var facing := _frame(s - 13.0)
+		_box(posts, base + Vector3.UP * 0.87, facing, Vector3(0.078, 2.09, 0.085), Color("#a7a9a6"))
+		var face := base + Vector3.UP * 1.86 + facing.z * 0.048
+		_box(boards, face - facing.z * 0.048, facing, Vector3(0.91, 0.47, 0.085), Color("#343943"))
+		_sign_panel(stripes, face, facing, Vector2(0.85, 0.40), Color("#ead2a1"))
+		_arrow(boards, face + facing.z * 0.009, facing, -outer)
 	_mesh("SignPosts", posts, _steel)
 	_mesh("CurveBoards", boards, _colored(0.92, true))
 	_mesh("ReflectiveSigns", stripes, _reflective)
@@ -488,40 +714,47 @@ func _build_start() -> void:
 	_mesh("GridAndTimingLine", stripes, _reflective)
 	_lantern(-25.0, 1.0, 6.2, 3.1)
 	_lantern(8.0, -1.0, 6.2, 3.1)
-	var s := -9.0
-	var frame := _frame(s)
-	var home := _at(s, -13.8, 0.10)
-	var structure := _surface()
-	var olive := Color("#636c69")
-	var wood := Color("#65534a")
-	var plaster := Color("#a39b8f")
-	_box(structure, home - Vector3.UP * 0.32, frame, Vector3(12.8, 0.60, 16.2), Color("#555756"))
-	_box(structure, home + Vector3.UP * 1.42, frame, Vector3(3.7, 3.31, 7.3), plaster)
-	for i in 13:
-		var z := (float(i) - 6.0) * 0.56
-		_box(structure, home + Vector3.UP * 0.80 + frame.z * z + frame.x * 1.87, frame, Vector3(0.105, 1.97, 0.51), wood.darkened(float(i % 3) * 0.09))
-	_box(structure, home + Vector3.UP * 3.07, frame, Vector3(4.48, 0.28, 7.81), olive)
-	_box(structure, home + Vector3.UP * 3.31, frame, Vector3(3.82, 0.25, 7.40), olive.darkened(0.24))
-	_box(structure, home + frame.x * 1.91 + Vector3.UP * 1.47 + frame.z * 2.51, frame, Vector3(0.12, 1.96, 1.03), olive)
-	var panes := _surface()
-	for i in 5:
-		_box(panes, home + frame.x * 1.93 + Vector3.UP * 1.94 + frame.z * (float(i - 2) * 0.48),
-			frame, Vector3(0.065, 0.77, 0.40), Color("#eabd81"))
-	_mesh("ValleyMaintenanceHut", structure, _earth)
-	var luminous := _colored(1.0, true)
-	luminous.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_mesh("LitHutWindows", panes, luminous)
-	var placard := Label3D.new()
-	placard.text = "MOONLIT PASS"
-	placard.font = MARK_FONT
-	placard.font_size = 48
-	placard.pixel_size = 0.011
-	placard.modulate = Color("#e9d9c2")
-	placard.outline_size = 3
-	placard.position = home + frame.x * 1.945 + Vector3.UP * 2.74
-	placard.basis = Basis(-frame.z, Vector3.UP, frame.x)
-	_track.add_child(placard)
 
+
+func _build_valley_settlement() -> void:
+	var houses := _surface()
+	var windows := _surface()
+	for i in 16:
+		var x := -23.0 + float((i * 43) % 127) * 0.93
+		var z := -99.0 + float((i * 31) % 110) * 1.11
+		var wherever := Vector2(x, z)
+		if _clearance_at(wherever) < 13.0:
+			continue
+		var p := Vector3(x, _height_at(wherever) - 0.18, z)
+		var frame := Basis(Vector3.UP, float(i % 5 - 2) * 0.17)
+		var width := 2.3 + float(i % 4) * 0.55
+		var length := 6.0 + float(i % 5)
+		var wall_height := 3.1 + float(i % 3) * 0.8
+		var wall := Color("#3d4240").lerp(Color("#736654"), float(i % 7) / 6.0)
+		var roof := Color("#2c3741").lerp(Color("#4b4140"), float(i % 5) / 4.0)
+		_box(houses, p + Vector3.UP * (wall_height * 0.5), frame, Vector3(width * 2.0, wall_height, length), wall)
+		var eaves := p + Vector3.UP * wall_height
+		var crest := eaves + Vector3.UP * (1.2 + float(i % 3) * 0.3)
+		for side: float in [-1.0, 1.0]:
+			var overhang := frame.x * (width + 0.36) * side
+			var gable := frame.z * (length * 0.5 + 0.38)
+			if side > 0.0:
+				_quad(houses, crest - gable, crest + gable, eaves + overhang - gable, eaves + overhang + gable, roof)
+			else:
+				_quad(houses, crest + gable, crest - gable, eaves + overhang + gable, eaves + overhang - gable, roof)
+			var gable_end := frame.z * (length * 0.5) * side
+			_triangle(houses, eaves + gable_end - frame.x * width, crest + gable_end,
+				eaves + gable_end + frame.x * width, wall)
+			var glow := Color("#b27c50").lerp(Color("#f4c991"), float((i * 7) % 9) / 8.0)
+			var mid := p + frame.x * (width + 0.018) * side + Vector3.UP * 1.7
+			_box(windows, mid - frame.z * (length * 0.24), frame, Vector3(0.045, 0.76, 1.10), glow)
+			_box(windows, mid + frame.z * (length * 0.24), frame, Vector3(0.045, 0.69, 0.98), glow.darkened(0.25))
+			var end := p + frame.z * (length * 0.5 + 0.019) * side + Vector3.UP * 1.7
+			_box(windows, end, frame, Vector3(1.15, 0.69, 0.045), glow)
+	_mesh("ValleyRoofs", houses, _colored(0.91, true))
+	var interior := _colored(1.0, true)
+	interior.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mesh("ValleyWindowLights", windows, interior)
 
 func _colored(roughness: float, double_sided := false) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
