@@ -107,6 +107,8 @@ bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 `authoring/*.blend` 有 `.gdignore`，根目录两份 Luce-Spider 原作是 `importer="skip"`，
 都不会触发 Blender。
 
+安卓所需的 JDK、SDK、导出模板和真机调试步骤见[安卓开发环境](docs/安卓开发环境.md)。
+
 公路磨胎音效剪辑自 audible-edge（Tom Haigh）的轮胎实录。[原始录音](https://freesound.org/people/audible-edge/sounds/71739/) · [CC0 许可](https://creativecommons.org/publicdomain/zero/1.0/)
 
 氮气音效使用 Iwan Gabovitch 的赛车加速音效，持续喷射混入 NickPeeters 的燃气喷头实录。[音效来源与许可](game/audio/CREDITS.txt)
