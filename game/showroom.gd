@@ -1,6 +1,8 @@
 class_name CarShowroom
 extends Node3D
 
+const STUDIO_CAMERA_CLEARANCE := 0.35
+
 var camera: Camera3D
 var car: RoadCarVisual
 var orbit_yaw := -0.64
@@ -15,6 +17,10 @@ var _dragging := false
 var _idle := 0.0
 var _spec: CarSpec
 var _contact_plane: PlaneMesh
+var _rear_wall: Node3D
+var _side_wall: Node3D
+var _light_rig: Node3D
+var _studio_inner_edge: Vector3
 
 func setup(spec: CarSpec, quality: int, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	if DisplayServer.get_name() == "headless":
@@ -76,6 +82,11 @@ func _place_camera(weight: float) -> void:
 	_anchor = _anchor.lerp(Vector3(0, 0.62, 0) + horizontal_right * framing, weight)
 	camera.position = _anchor + offset
 	camera.look_at(_anchor)
+	# Hide the scenery on the camera side before it can block the view of the car.
+	var eye := camera.position
+	_rear_wall.visible = eye.z < _studio_inner_edge.z - STUDIO_CAMERA_CLEARANCE
+	_side_wall.visible = eye.x < _studio_inner_edge.x - STUDIO_CAMERA_CLEARANCE
+	_light_rig.visible = eye.y < _studio_inner_edge.y - STUDIO_CAMERA_CLEARANCE
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not garage or not camera:
@@ -103,22 +114,29 @@ func _build_studio() -> void:
 	var led := DuskLighting.material(Color("#e8dbe0"), 0, 0.5, true)
 	var dark_edge := DuskLighting.material(Color("#5a454c"), 0, 0.5, true)
 
-	DuskLighting.box(self, Vector3(45, 8, 0.16), Vector3(0, 4, 8.4), concrete)
-	DuskLighting.box(self, Vector3(0.18, 8, 19), Vector3(10.2, 4, 0.8), concrete)
-	DuskLighting.box(self, Vector3(45, 0.4, 0.26), Vector3(0, 0.2, 8.23), charcoal)
-	DuskLighting.box(self, Vector3(45, 0.75, 0.3), Vector3(0, 6.45, 8.24), charcoal)
+	_rear_wall = Node3D.new()
+	_side_wall = Node3D.new()
+	_light_rig = Node3D.new()
+	add_child(_rear_wall)
+	add_child(_side_wall)
+	add_child(_light_rig)
+	DuskLighting.box(_rear_wall, Vector3(45, 8, 0.16), Vector3(0, 4, 8.4), concrete)
+	DuskLighting.box(_side_wall, Vector3(0.18, 8, 19), Vector3(10.2, 4, 0.8), concrete)
+	DuskLighting.box(_rear_wall, Vector3(45, 0.4, 0.26), Vector3(0, 0.2, 8.23), charcoal)
+	DuskLighting.box(_rear_wall, Vector3(45, 0.75, 0.3), Vector3(0, 6.45, 8.24), charcoal)
 	for x: float in [-12.0, -5.6, 0.8, 7.2, 13.6]:
-		DuskLighting.box(self, Vector3(0.26, 6.3, 0.36), Vector3(x, 3.15, 8.08), steel)
-		DuskLighting.box(self, Vector3(6.08, 0.095, 0.13), Vector3(x - 3.2, 3.6, 8.2), dark_edge)
-		DuskLighting.box(self, Vector3(3.2, 0.055, 0.18), Vector3(x - 3.2, 3.59, 8.08), warm_white)
-		DuskLighting.box(self, Vector3(5.8, 1.65, 0.08), Vector3(x - 3.2, 2.66, 8.3), charcoal)
+		DuskLighting.box(_rear_wall, Vector3(0.26, 6.3, 0.36), Vector3(x, 3.15, 8.08), steel)
+		DuskLighting.box(_rear_wall, Vector3(6.08, 0.095, 0.13), Vector3(x - 3.2, 3.6, 8.2), dark_edge)
+		DuskLighting.box(_rear_wall, Vector3(3.2, 0.055, 0.18), Vector3(x - 3.2, 3.59, 8.08), warm_white)
+		DuskLighting.box(_rear_wall, Vector3(5.8, 1.65, 0.08), Vector3(x - 3.2, 2.66, 8.3), charcoal)
 		for rib in range(7):
-			DuskLighting.box(self, Vector3(0.085, 1.6, 0.08), Vector3(x - 5.5 + rib * 0.76, 2.66, 8.23), steel)
+			DuskLighting.box(_rear_wall, Vector3(0.085, 1.6, 0.08), Vector3(x - 5.5 + rib * 0.76, 2.66, 8.23), steel)
 	for x: float in [-4.3, 4.3]:
-		DuskLighting.box(self, Vector3(0.16, 0.1, 14.0), Vector3(x, 4.68, 0.4), steel)
-		DuskLighting.box(self, Vector3(0.095, 0.045, 10.5), Vector3(x, 4.60, -0.3), led)
+		DuskLighting.box(_light_rig, Vector3(0.16, 0.1, 14.0), Vector3(x, 4.68, 0.4), steel)
+		DuskLighting.box(_light_rig, Vector3(0.095, 0.045, 10.5), Vector3(x, 4.60, -0.3), led)
 	for z: float in [-2.4, 3.6]:
-		DuskLighting.box(self, Vector3(17, 0.27, 0.20), Vector3(0, 5.1, z), steel)
+		DuskLighting.box(_light_rig, Vector3(17, 0.27, 0.20), Vector3(0, 5.1, z), steel)
+	_studio_inner_edge = Vector3(_inside_edge(_side_wall, 0), _inside_edge(_light_rig, 1), _inside_edge(_rear_wall, 2))
 	for side: float in [-1.0, 1.0]:
 		for z: float in [-3.5, 3.2]:
 			DuskLighting.box(self, Vector3(0.035, 0.006, 1.12), Vector3(side * 2.23, -0.047, z), warm_white)
@@ -142,6 +160,13 @@ func _build_studio() -> void:
 	key.light_color = Color("#ffe0cd")
 	key.light_energy = 0.55
 	add_child(key)
+
+func _inside_edge(group: Node3D, axis: int) -> float:
+	var edge := INF
+	for mesh: MeshInstance3D in group.get_children():
+		var bounds := mesh.transform * mesh.get_aabb()
+		edge = minf(edge, bounds.position[axis])
+	return edge
 
 func _light(point: Vector3, color: Color, energy: float, radius: float) -> void:
 	var light := OmniLight3D.new()

@@ -8,6 +8,7 @@ signal countdown_started
 signal damage_rule_changed(enabled: bool)
 signal player_left(id: int)
 signal input_received(id: int, sequence: int, command: Array)
+signal self_destruct_requested(id: int, expected_wreck_count: int)
 signal snapshot_received(state: Dictionary)
 signal race_finished(order: Array)
 signal back_to_room
@@ -15,7 +16,7 @@ signal back_to_room
 enum Mode { IDLE, SCANNING, CONNECTING, HOST, CLIENT }
 const RACE_PORT := 28647
 const DISCOVERY_PORT := 28648
-const VERSION := 18
+const VERSION := 19
 const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION
@@ -569,6 +570,16 @@ func _countdown() -> void:
 func report_input(sequence: int, command: Array) -> void:
 	if mode == Mode.CLIENT and locked and _racing:
 		_input_frame.rpc_id(1, sequence, command)
+
+func request_self_destruct(expected_wreck_count: int) -> void:
+	if mode == Mode.CLIENT and locked and _racing and not _results:
+		_self_destruct.rpc_id(1, expected_wreck_count)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _self_destruct(expected_wreck_count: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode == Mode.HOST and _racing and not _results and roster.has(id):
+		self_destruct_requested.emit(id, expected_wreck_count)
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func _input_frame(sequence: int, command: Array) -> void:

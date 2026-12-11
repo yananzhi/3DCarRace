@@ -6,6 +6,7 @@ signal action(name: String)
 enum Stage { WAITING, COUNTDOWN, RUNNING, RESULTS }
 enum View { FOLLOW, BUMPER, CABIN }
 const START_DELAY := 3.0
+const SELF_DESTRUCT_TAP_MS := 400
 const SNAPSHOT_TICKS := 2
 const REMOTE_CONTACT_HORIZON := 0.05
 const REMOTE_VISUAL_HORIZON := 0.12
@@ -57,10 +58,17 @@ var finish_deadline := 0.0
 var result_remaining := 0.0
 var is_practice := true
 var authority_game := true
-var paused_menu := false
+var paused_menu := false:
+	set(value):
+		paused_menu = value
+		if value:
+			_first_destruct_key = 0
 var ready_to_render := false
 var lamps := true
 var reset_token := 0
+var _first_destruct_key := 0
+var _destruct_key_released := false
+var _destruct_deadline_ms := 0
 var profile: DriverProfile
 var connection: RaceLan
 var hud: RaceHUD
@@ -133,6 +141,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	sim.body_damage = profile.body_damage if is_practice else connection.body_damage
 	if connection:
 		connection.damage_rule_changed.connect(_apply_damage_rule)
+		connection.self_destruct_requested.connect(_self_destruct)
 	if has_graphics:
 		track.build_visuals(profile.quality)
 	var human_count := 0
@@ -381,9 +390,9 @@ func remove_driver(peer: int) -> void:
 	_lap_recorders.erase(peer)
 	if cars.has(peer):
 		var car: RacerSim.Car = cars[peer]
-		if car.finished_at == 0.0:
-			car.retired = true
-			car.velocity = Vector3.ZERO
+		# Remove the car from the simulation while keeping any recorded finish time.
+		car.retired = true
+		car.velocity = Vector3.ZERO
 		if visuals.has(peer):
 			visuals[peer].visible = false
 
@@ -497,7 +506,7 @@ func _simulate_local(command: Array, at_time: float) -> void:
 	var nearby: Array[RacerSim.Car] = []
 	for peer: int in _contact_proxies:
 		var remote: RacerSim.Car = cars[peer]
-		if remote.retired or remote.finished_at > 0.0 or remote.wrecked():
+		if remote.retired or remote.wrecked():
 			continue
 		var forecast := remote.position + remote.velocity * ahead
 		if forecast.distance_squared_to(car.position) > 64.0:
@@ -551,7 +560,7 @@ func accept_snapshot(state: Dictionary) -> void:
 		var car: RacerSim.Car = cars[peer]
 		var before := car.position
 		car.apply_snapshot(state["cars"][peer])
-		if not sim.body_damage:
+		if not sim.body_damage and not car.self_destructed:
 			car.health = car.spec.max_health
 			car.wreck_seconds_left = 0.0
 		if peer == id:
@@ -912,10 +921,14 @@ func _set_view(next_view: View) -> void:
 		_update_camera(cars[id], 1.0, true)
 
 func key(event: InputEventKey) -> bool:
-	if not event.pressed or event.echo or not ready_to_render or hud.overlay is RaceKeyEditor:
+	if event.echo or not ready_to_render or hud.overlay is RaceKeyEditor:
 		return false
 	var code := RaceKeyBindings.event_code(event)
 	var keys := profile.keys
+	if keys.matches(RaceKeyBindings.Action.SELF_DESTRUCT, code):
+		return _destruct_key_event(code, event.pressed)
+	if not event.pressed:
+		return false
 	if keys.matches(RaceKeyBindings.Action.PAUSE, code):
 		return toggle_pause()
 	if paused_menu:
@@ -928,6 +941,35 @@ func key(event: InputEventKey) -> bool:
 	if keys.matches(RaceKeyBindings.Action.RESET, code):
 		return _reset_action()
 	return false
+
+func _destruct_key_event(code: int, pressed: bool) -> bool:
+	var car: RacerSim.Car = cars[id]
+	if stage != Stage.RUNNING or paused_menu or car.retired or car.finished_at > 0.0 or car.wrecked():
+		_first_destruct_key = 0
+		return false
+	if not pressed:
+		if code == _first_destruct_key:
+			_destruct_key_released = true
+		return false
+	var now := Time.get_ticks_msec()
+	if code == _first_destruct_key:
+		if not _destruct_key_released:
+			return true
+		if now <= _destruct_deadline_ms:
+			_first_destruct_key = 0
+			if authority_game:
+				_self_destruct(id, car.wreck_count)
+			else:
+				connection.request_self_destruct(car.wreck_count)
+			return true
+	_first_destruct_key = code
+	_destruct_key_released = false
+	_destruct_deadline_ms = now + SELF_DESTRUCT_TAP_MS
+	return true
+
+func _self_destruct(peer: int, expected_wreck_count: int) -> void:
+	if authority_game and stage == Stage.RUNNING and cars.has(peer):
+		sim.self_destruct(cars[peer], expected_wreck_count)
 
 func toggle_pause() -> bool:
 	if not ready_to_render or stage == Stage.RESULTS:
@@ -987,6 +1029,8 @@ func _apply_damage_rule(enabled: bool) -> void:
 	sim.body_damage = enabled
 	if not enabled:
 		for car: RacerSim.Car in cars.values():
+			if car.self_destructed:
+				continue
 			car.health = car.spec.max_health
 			car.wreck_seconds_left = 0.0
 	if hud:

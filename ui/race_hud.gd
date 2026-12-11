@@ -228,7 +228,8 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 	elif phase == RoadRace.Stage.RUNNING:
 		counter.text = "GO" if elapsed < 0.8 else ""
 		if car.wrecked():
-			notice.text = "车辆撞毁  ·  %d 秒后回检查点" % maxi(1, ceili(car.wreck_seconds_left))
+			var cause := "主动自毁" if car.self_destructed else "车辆撞毁"
+			notice.text = "%s  ·  %d 秒后回检查点" % [cause, maxi(1, ceili(car.wreck_seconds_left))]
 		elif car.wrong_way:
 			notice.text = _reset_hint
 		elif car.finished_at > 0.0:

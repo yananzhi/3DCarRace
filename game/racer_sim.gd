@@ -63,6 +63,7 @@ class Car extends RefCounted:
 	var health := 100.0
 	var wreck_seconds_left := 0.0
 	var wreck_count := 0
+	var self_destructed := false
 
 	func health_ratio() -> float:
 		return clampf(health / spec.max_health, 0.0, 1.0)
@@ -96,7 +97,7 @@ class Car extends RefCounted:
 	func serialize() -> Array:
 		var flags := (1 if drifting else 0) | (2 if boost else 0) | (4 if brake else 0) \
 			| (8 if lamps else 0) | (16 if dirt else 0) | (32 if wrong_way else 0) \
-			| (64 if retired else 0) | (128 if started_lap else 0)
+			| (64 if retired else 0) | (128 if started_lap else 0) | (256 if self_destructed else 0)
 		return [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
 			progress, laps, next_gate, safe_s, safe_lane, lap_started_at, last_lap, best_lap,
 			finished_at, reset_seen, reset_until, penalty, slide_amount, impact_spin, impact_strength, impact_count,
@@ -119,6 +120,7 @@ class Car extends RefCounted:
 		wrong_way = bool(flags & 32)
 		retired = bool(flags & 64)
 		started_lap = bool(flags & 128)
+		self_destructed = bool(flags & 256)
 		track_s = data[7]
 		lateral = data[8]
 		progress = data[9]
@@ -223,10 +225,9 @@ func step(car: Car, command: Array, elapsed: float, count_gates := true, nearby:
 		return
 	for substep in CONTACT_STEPS:
 		_travel(car)
-		if car.finished_at == 0.0:
-			for other in nearby:
-				_travel(other)
-				_contact(car, other)
+		for other in nearby:
+			_travel(other)
+			_contact(car, other)
 	_finish_step(car, previous, elapsed, count_gates)
 
 func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
@@ -259,6 +260,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 			if car.wreck_seconds_left == 0.0:
 				_place(car, car.safe_s, car.safe_lane)
 				car.health = car.spec.max_health
+				car.self_destructed = false
 				car.nitro = 0.32
 				car.reset_until = elapsed + 1.2
 		return false
@@ -507,14 +509,13 @@ func _update_progress(car: Car, previous: float, elapsed: float) -> void:
 	car.progress = car.laps * track.length + clampf(actual_s, previous_gate, next_gate - 0.001)
 
 func _solve_contacts(active: Array[Car]) -> bool:
+	# Finishers still coast and can be hit while the race is running.
 	var found := false
 	for i in active.size():
 		var a := active[i]
-		if a.finished_at > 0.0:
-			continue
 		for j in range(i + 1, active.size()):
 			var b := active[j]
-			if b.finished_at == 0.0 and _contact(a, b):
+			if _contact(a, b):
 				found = true
 	return found
 
@@ -621,12 +622,24 @@ func _record_impact(car: Car, normal_impulse: Vector3) -> void:
 	var damage := (0.9 * excess + 0.11 * excess * excess) / car.spec.damage_resistance
 	car.health = maxf(0.0, car.health - damage)
 	if car.wrecked():
-		car.wreck_count += 1
-		car.wreck_seconds_left = WRECK_RECOVERY_SECONDS
-		car.velocity = Vector3.ZERO
-		car.wheel_speed = 0.0
-		car.wrong_way = false
-		car.boost = false
-		car.drifting = false
-		car.slide_amount = 0.0
-		car.lamps = false
+		_wreck(car, false)
+
+func self_destruct(car: Car, expected_wreck_count: int) -> void:
+	# A late or repeated request must never wreck a car that has already respawned.
+	if not authoritative_damage or car.wreck_count != expected_wreck_count:
+		return
+	if not car.retired and car.finished_at == 0.0 and not car.wrecked():
+		_wreck(car, true)
+
+func _wreck(car: Car, voluntary: bool) -> void:
+	car.health = 0.0
+	car.self_destructed = voluntary
+	car.wreck_count += 1
+	car.wreck_seconds_left = WRECK_RECOVERY_SECONDS * (2.0 if voluntary else 1.0)
+	car.velocity = Vector3.ZERO
+	car.wheel_speed = 0.0
+	car.wrong_way = false
+	car.boost = false
+	car.drifting = false
+	car.slide_amount = 0.0
+	car.lamps = false

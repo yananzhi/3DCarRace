@@ -265,6 +265,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 | `<car_c_id>` | `art/cars/<car_c_id>/` | 建模中 | Agent A | 待填 |
 | `toyota_reiz` | `art/cars/toyota_reiz/` | 已接入 | — | 2013 款丰田锐志 |
 | `toyota_ae86` | `art/cars/toyota_ae86/` | 已接入 | Agent A | 日规右舵 Sprinter Trueno GT-APEX 三门版 |
+| `lamborghini_countach` | `art/cars/lamborghini_countach/` | 已接入 | Agent A | 经典红色 Countach，左舵，氮气极速 350 km/h，80 点耐久 |
 
 ---
 
