@@ -7,6 +7,8 @@ const LEVEL_NAMES := ["轻松", "标准", "高手", "职业选手", "世界纪�
 const TOP_SPEED := [35.5, 52.0, 67.7, 77.1, 84.0] # m/s
 const CORNER_ACCELERATION := [10.5, 16.0, 61.0, 84.0, 113.0] # m/s²
 const PLANNING_BRAKE := [7.8, 10.0, 15.2, 15.2, 15.2] # m/s²
+const RECORDED_CORNER_MARGIN := 1.35
+const RECORDED_BOOST_STEER_LIMIT := 0.62
 const PASSING_LANES := [-2.7, 0.0, 2.7]
 const FAST_PASSING_LANES := [-4.8, -2.7, 0.0, 2.7, 4.8]
 const CAR_CLEARANCE := 2.28
@@ -49,8 +51,13 @@ func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: flo
 	var tuning := Level.WORLD_RECORD if following_record else difficulty
 	var fast := tuning >= Level.EXPERT
 	var speed_limit := car.speed_limit()
+	var pace_limit := minf(TOP_SPEED[tuning], speed_limit)
+	if following_record:
+		pace_limit = speed_limit
+		if car.nitro > RacerSim.NITRO_MIN and not car.dirt:
+			pace_limit += car.spec.nitro_extra_speed * car.power_factor()
 	if elapsed >= _next_speed_plan:
-		_plan_speed(track, car.track_s, speed_limit, tuning)
+		_plan_speed(track, car.track_s, pace_limit, tuning, following_record)
 		_next_speed_plan = elapsed + 0.075
 	var sight := 4.5 + speed * 0.25 if fast else 5.6 + speed * 0.24
 	if elapsed >= _next_lane_choice:
@@ -74,7 +81,7 @@ func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: flo
 	var steer_limit := car.spec.steer_lock * lerpf(1.0, 0.20, pow(speed_fraction, 0.78))
 	var steer := clampf(atan(curve * car.spec.wheelbase / 0.87) / steer_limit, -1.0, 1.0)
 
-	var target_speed := _traffic_speed(track, car, cars, fast)
+	var target_speed := _traffic_speed(track, car, cars, fast, pace_limit)
 	if following_record:
 		var distance := car.progress - car.laps * track.length
 		target_speed = minf(target_speed, _playback.speed_at(distance, elapsed, car.lap_started_at))
@@ -86,8 +93,10 @@ func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: flo
 		and speed < target_speed - 6.0 and car.nitro > 0.06 and absf(steer) < 0.12
 	var tap_brake := false
 	if following_record:
-		nitro = _open_straight and gas and speed > 21.0 and speed < target_speed - 6.0 \
-			and car.nitro > 0.06 and absf(steer) < 0.12
+		# The pace already accounts for traffic and braking ahead. Boost can sustain
+		# recorded speeds through gentle bends and near the car's normal speed limit.
+		nitro = speed < target_speed - 0.02 and not foot_brake and not car.dirt \
+			and car.nitro > RacerSim.NITRO_MIN and absf(steer) < RECORDED_BOOST_STEER_LIMIT
 	elif fast and car.drift_hold > 0.0:
 		if elapsed >= _drift_until or foot_brake:
 			nitro = not foot_brake and car.nitro > RacerSim.NITRO_MIN
@@ -130,17 +139,19 @@ func _can_drift(track: RaceTrack, car: RacerSim.Car, speed: float, steer: float)
 		and absf(entry_turn) < 0.95 and absf(exit_turn) < 1.0
 
 
-func _plan_speed(track: RaceTrack, distance: float, speed_limit: float, tuning: int) -> void:
-	var top := minf(TOP_SPEED[tuning], speed_limit)
+func _plan_speed(track: RaceTrack, distance: float, pace_limit: float, tuning: int, following_record: bool) -> void:
+	var corner_acceleration: float = CORNER_ACCELERATION[tuning]
+	if following_record:
+		corner_acceleration *= RECORDED_CORNER_MARGIN
 	var fast := tuning >= Level.EXPERT
-	_corner_speed = top
+	_corner_speed = pace_limit
 	_open_straight = true
 	for look in range(0 if fast else 4, 165 if fast else 125, 4):
 		var sample := distance + float(look)
 		var before := track.forward_at(sample - 5.0)
 		var after := track.forward_at(sample + 5.0)
 		var curvature := absf(before.signed_angle_to(after, Vector3.UP)) / 10.0
-		var local_speed := sqrt(CORNER_ACCELERATION[tuning] / maxf(curvature, 0.001))
+		var local_speed := sqrt(corner_acceleration / maxf(curvature, 0.001))
 		var brake_distance := float(maxi(0, look - (6 if fast else 7)))
 		var approach_speed := sqrt(local_speed * local_speed + 2.0 * PLANNING_BRAKE[tuning] * brake_distance)
 		_corner_speed = minf(_corner_speed, approach_speed)
@@ -182,8 +193,8 @@ func _choose_lane(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, speed: 
 	_lane_goal = best_lane
 
 
-func _traffic_speed(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, fast: bool) -> float:
-	var target_speed := minf(_corner_speed, car.speed_limit())
+func _traffic_speed(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, fast: bool, pace_limit: float) -> float:
+	var target_speed := minf(_corner_speed, pace_limit)
 	var look := 120.0 if fast else 60.0
 	for other: RacerSim.Car in cars.values():
 		if other == car or other.retired or other.finished_at > 0.0 or other.wrecked():
