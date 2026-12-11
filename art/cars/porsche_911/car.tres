@@ -1,0 +1,42 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/porsche_911/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/porsche_911/body.glb" id="2_body"]
+[ext_resource type="PackedScene" path="res://art/cars/porsche_911/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/porsche_911/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "porsche_911"
+display_name = "Porsche 911 Carrera S"
+display_name_local = "保时捷 911 Carrera S"
+model = ExtResource("2_body")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 85.0
+acceleration = 12.4
+braking = 16.6
+grip = 12.6
+slide_grip = 2.8
+steer_lock = 0.53
+wheelbase = 2.45
+wheel_radius = 0.34
+collision_half_size = Vector2(0.935, 2.27)
+mass_kg = 1545.0
+engine_pitch = 0.98
+nitro_seconds = 3.8
+nitro_force = 8.8
+nitro_extra_speed = 1.5
+default_paint = Color(0.75, 0.77, 0.8, 1)
+exhaust_offset = Vector3(0.42, 0.33, 2.28)
+showroom_framing = Vector2(-1.68, 1.22)
+showroom_shadow_size = Vector2(4.4, 6.7)
+showroom_camera_scale = 1.0
+paint_material_key = "Porsche 911 Carrera Paint"
+headlight_material_key = "Porsche Matrix LED"
+taillight_material_key = "Porsche Rear Light Bar"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.78, -2.0)
+driver_eye = Vector3(-0.36, 1.17, 0.18)
+handling_rating = 5
+drift_rating = 4

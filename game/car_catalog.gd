@@ -8,6 +8,7 @@ const CARS: Array[CarSpec] = [
 	preload("res://art/cars/toyota_ae86/car.tres"),
 	preload("res://art/cars/bastion_apc/car.tres"),
 	preload("res://art/cars/lamborghini_countach/car.tres"),
+	preload("res://art/cars/porsche_911/car.tres"),
 ]
 const PAINTS := [
 	Color("#c93736"), Color("#3d82dc"), Color("#d49d45"),
