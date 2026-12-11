@@ -81,11 +81,13 @@ def studio(cabin=False):
         box((0,-1.33,-15),(8,.02,120),road)
     return camera
 
-def run_geo(filename,views):
+def run_geo(filename,views,lens=42,cabin_fill=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(OUT/filename))
     cab=filename=='cockpit.glb'
     camera=studio(cab)
+    if cabin_fill:
+        area('Cabin bounce',(0,1.11,-.49),(0,.68,.38),8,.52,'ffead4')
     for fname,at,target,frame in views:
         s=bpy.context.scene
         s.render.resolution_x,s.render.resolution_y=frame
@@ -97,7 +99,7 @@ def run_geo(filename,views):
             camera.data.lens=16/(2*math.tan(vfov/2))
             camera.data.sensor_height=16
         else:
-            camera.data.lens=42
+            camera.data.lens=lens
         s.render.filepath=str(PREVIEWS/fname)
         bpy.ops.render.render(write_still=True)
 
@@ -108,6 +110,8 @@ if __name__=='__main__':
                             ('911-rear.png',(4.2,2.0,5.4),(0,.62,.1),(960,620)),
                             ('911-side.png',(-6.2,1.4,.2),(0,.60,0),(960,620))])
         run_geo('body_race.glb',[('911-race.png',(-4.6,2.1,-5.2),(0,.62,0),(780,504))])
+        run_geo('body.glb',[('911-seats.png',(-.035,1.158,-.389),(.035,.685,.34),(960,600))],
+                lens=17,cabin_fill=True)
     if 'cockpit' in args:
         run_geo('cockpit.glb',[('911-cockpit-16x9.png',(0,0,0),(0,-.073,-1),(960,540)),
                                ('911-cockpit-4x3.png',(0,0,0),(0,-.073,-1),(800,600))])
