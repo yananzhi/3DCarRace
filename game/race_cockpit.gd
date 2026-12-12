@@ -5,8 +5,10 @@ const HOOD_MATERIAL := "Cockpit Hood Paint"
 const GAUGE_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
 const NEEDLE_SWEEP := -PI * 4.0 / 3.0
 const Mirrors := preload("res://game/cockpit_mirrors.gd")
+const Driver := preload("res://game/driver/race_driver.gd")
 
 var _wheel: Node3D
+var _driver: Driver
 var _wheel_rest: Basis
 var _wheel_angle := 0.0
 var _tach: Node3D
@@ -41,6 +43,10 @@ func setup(spec: CarSpec, paint: Color, paint_id: String, mirror_distance := 280
 		return false
 
 	_wheel_rest = _wheel.basis
+	_driver = Driver.new()
+	_driver.name = "DriverArms"
+	add_child(_driver)
+	_driver.fit_cockpit(_wheel, Mirrors.CABIN_LAYER)
 	_tach = model.find_child("TachNeedle", true, false) as Node3D
 	if _tach:
 		_tach_rest = _tach.basis
@@ -71,8 +77,9 @@ func update_mirrors(eye: Vector3, delta: float) -> void:
 
 func update_instruments(speed_kph: float, steering: float, delta: float, engine_revs: float) -> void:
 	var weight := 1.0 - exp(-delta * 12.0)
-	_wheel_angle = lerpf(_wheel_angle, -steering * 2.65, weight)
+	_wheel_angle = lerpf(_wheel_angle, -steering * Driver.WHEEL_GAIN, weight)
 	_wheel.basis = _wheel_rest * Basis(Vector3.BACK, _wheel_angle)
+	_driver.pose_hands(_wheel_angle)
 	if _tach:
 		_tach_angle = lerpf(_tach_angle, NEEDLE_SWEEP * engine_revs, weight)
 		_tach.basis = _tach_rest * Basis(Vector3.BACK, _tach_angle)

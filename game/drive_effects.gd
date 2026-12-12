@@ -58,6 +58,23 @@ func setup(quality: int) -> void:
 	_puffs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_puffs)
 
+func warm_road_contact(pose: Transform3D) -> void:
+	# A guardrail hit reaches the shoulder first. Draw a real tire mark and
+	# dust emitter in the chase camera without recording either in the race.
+	pose.origin += pose.basis.z * 3.0 + pose.basis.y * 0.035
+	marks.set_instance_transform(0, pose)
+	marks.visible_instance_count = 1
+	_puffs.global_position = pose.origin + pose.basis.y * 0.16
+	_puffs.preprocess = 0.12
+	_puffs.restart()
+	_puffs.emitting = true
+
+func finish_contact_warmup() -> void:
+	marks.visible_instance_count = 0
+	_puffs.preprocess = 0.0
+	_puffs.restart()
+	_puffs.emitting = false
+
 func update_drive(delta: float, car: RacerSim.Car, road_basis: Basis) -> void:
 	_clock += delta
 	var rear := car.position + road_basis.z * car.spec.wheelbase * 0.5

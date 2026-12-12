@@ -162,6 +162,19 @@ func wreck() -> void:
 	contact.stop()
 	_wreck.play()
 
+func warm_collision_sounds() -> void:
+	var hit_db := contact.volume_db
+	var wreck_db := _wreck.volume_db
+	for voice: AudioStreamPlayer in [contact, _wreck]:
+		voice.volume_linear = 0.0
+		voice.play()
+	# Let the audio driver mix the silent voices before releasing them.
+	await get_tree().create_timer(maxf(AudioServer.get_time_to_next_mix(), 0.01), true, false, true).timeout
+	contact.stop()
+	_wreck.stop()
+	contact.volume_db = hit_db
+	_wreck.volume_db = wreck_db
+
 func countdown(go: bool) -> void:
 	cue.stream = _synth(3 if go else 2, 0.22 if go else 0.11, false)
 	cue.play()

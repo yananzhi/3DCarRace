@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/yangwang_u9x/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/yangwang_u9x/body.glb" id="2_body"]
+[ext_resource type="PackedScene" path="res://art/cars/yangwang_u9x/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/yangwang_u9x/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "yangwang_u9x"
+display_name = "Yangwang U9 Xtreme"
+display_name_local = "仰望 U9X"
+model = ExtResource("2_body")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 84.7222222222
+acceleration = 13.65
+braking = 16.8
+grip = 11.95
+slide_grip = 2.78
+steer_lock = 0.509
+wheelbase = 2.9
+wheel_radius = 0.368
+collision_half_size = Vector2(1.0145, 2.46)
+mass_kg = 2480.0
+max_health = 125.0
+engine_pitch = 1.18
+nitro_seconds = 4.0
+nitro_force = 10.0
+nitro_extra_speed = 5.5555555556
+default_paint = Color(0.862745, 0.098039, 0.192157, 1)
+exhaust_offset = Vector3(0.56, 0.276, 2.409)
+showroom_framing = Vector2(-1.68, 1.25)
+showroom_shadow_size = Vector2(4.68, 6.85)
+showroom_camera_scale = 1.0
+paint_material_key = "U9X Liquid Crimson"
+headlight_material_key = "U9X Ice DRL"
+taillight_material_key = "U9X Ruby LED"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.54, -2.286)
+driver_eye = Vector3(-0.364, 1.027, 0.16)
+handling_rating = 4
+drift_rating = 4

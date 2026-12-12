@@ -305,6 +305,9 @@ func _warm_race_graphics() -> void:
 	rig.stop_damage_effects()
 	burst.stop()
 
+	await _warm_first_contact(rig)
+	if not is_inside_tree():
+		return
 	_set_view(View.BUMPER)
 	await RenderingServer.frame_post_draw
 	if not is_inside_tree():
@@ -364,6 +367,36 @@ func _warm_race_graphics() -> void:
 	rig.transform = grid_pose
 	_set_view(View.FOLLOW)
 	await RenderingServer.frame_post_draw
+
+func _warm_first_contact(rig: RoadCarVisual) -> void:
+	var poses := {}
+	for peer: int in visuals:
+		if peer != id and (not _warm_opponents or _hide_opponents):
+			continue
+		var vehicle: RoadCarVisual = visuals[peer]
+		poses[peer] = vehicle.transform
+		if peer != id:
+			# Put the other body in the player's headlights at collision distance.
+			var gap := rig.spec.collision_half_size.y + vehicle.spec.collision_half_size.y
+			var offset := Vector3((poses.size() % 3 - 1) * 2.0, 0, -gap)
+			vehicle.transform = rig.transform.translated_local(offset)
+		vehicle.apply_lights(true, true, true)
+		vehicle.warm_damage_effects(profile.quality, RacerSim.Condition.DAMAGED)
+	effects.warm_road_contact(rig.global_transform)
+	await audio.warm_collision_sounds()
+	if not is_inside_tree():
+		return
+	for frame in 2:
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
+	for peer: int in poses:
+		var vehicle: RoadCarVisual = visuals[peer]
+		var car: RacerSim.Car = cars[peer]
+		vehicle.stop_damage_effects()
+		vehicle.transform = poses[peer]
+		vehicle.apply_lights(car.lamps, car.brake, true)
+	effects.finish_contact_warmup()
 
 func _place_warmup_rig(rig: RoadCarVisual, station: float) -> void:
 	var tangent := track.forward_at(station)

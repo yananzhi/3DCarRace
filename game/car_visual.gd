@@ -3,6 +3,8 @@ extends Node3D
 
 const NITRO_FLAME := preload("res://game/nitro_flame.gdshader")
 const DAMAGE_SMOKE := preload("res://game/tire_smoke.gdshader")
+const Driver := preload("res://game/driver/race_driver.gd")
+const CabinOpenings := preload("res://game/driver/cabin_openings.gd")
 const FLAME_LENGTH := 2.30
 const NORMAL_STEER_GAIN := 1.25
 const COUNTERSTEER_GAIN := 0.80
@@ -53,6 +55,7 @@ var _jolt_age := 1.0
 var _impact_sparks: CPUParticles3D
 var _damage_smoke: CPUParticles3D
 var _smoke_condition := RacerSim.Condition.HEALTHY
+var _driver: Driver
 
 func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true,
 		paint_id := CarCatalog.FACTORY_PAINT, night_lighting := false) -> void:
@@ -80,8 +83,13 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 			wheel_rest.append(wheel.basis)
 	if steering.size() == 2:
 		_front_track = absf(to_local(steering[1].global_position).x - to_local(steering[0].global_position).x)
+	CabinOpenings.prepare(model, spec.id, global_transform)
 	_customize_materials(model)
 	set_paint(paint, paint_id)
+	_driver = Driver.new()
+	_driver.name = "RaceDriver"
+	(shell if shell else model).add_child(_driver)
+	_driver.fit_exterior(spec, global_transform, model, casts_shadow)
 	for side in ["L", "R"]:
 		var lid := model.find_child("PopUp_" + side, true, false) as Node3D
 		if lid:
@@ -286,8 +294,8 @@ func prepare_damage_effects(quality: int) -> void:
 	_impact_sparks.initial_velocity_max = 8.2
 	add_child(_impact_sparks)
 
-func warm_damage_effects(quality: int) -> void:
-	update_damage_smoke(RacerSim.Condition.WRECKED, true, quality)
+func warm_damage_effects(quality: int, condition := RacerSim.Condition.WRECKED) -> void:
+	update_damage_smoke(condition, true, quality)
 	_emit_contact_sparks(Vector3.RIGHT)
 
 func stop_damage_effects() -> void:
@@ -421,6 +429,7 @@ func _steering_target(car: RacerSim.Car) -> float:
 	return lerpf(normal_turn, countersteer, drift_weight)
 
 func animate_drive(delta: float, car: RacerSim.Car) -> void:
+	_driver.steer(car.turn, delta)
 	var speed := car.wheel_speed
 	_roll = wrapf(_roll - speed * delta / spec.wheel_radius, -PI, PI)
 	var spin := Basis(spec.wheel_spin_axis.normalized(), _roll)

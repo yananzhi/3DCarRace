@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/dawn_coast/course.tscn" id="2"]
+[ext_resource type="Texture2D" path="res://world/tracks/dawn_coast/preview.jpg" id="3"]
+[ext_resource type="AudioStreamOggVorbis" path="res://game/audio/music/harbor_city.ogg" id="4"]
+
+[resource]
+script = ExtResource("1")
+id = "dawn_coast"
+display_name = "晨风海岸"
+description = "清晨沿沙滩驶过风车群，穿过苍翠的山林，从山脊下坡返回海湾。"
+course = ExtResource("2")
+preview = ExtResource("3")
+music = ExtResource("4")
+nitro_pickups = PackedVector2Array(120, 2.2, 664, -2.4, 1180, 2.2, 1745, -2.4, 2285, 2.2, 2835, -2.4, 3375, 2.0, 3900, -2.1, 4440, 2.0, 5010, -2.0, 5540, 2.1, 6100, -2.0, 6680, 2.0, 7220, -2.2, 7800, 2.0, 8360, -2.2)
+graphics_warmup_stations = PackedFloat32Array(410, 1120, 3520, 5420, 6600)

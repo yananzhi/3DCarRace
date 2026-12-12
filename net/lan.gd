@@ -21,6 +21,9 @@ const DISCOVERY_GROUP := "239.255.64.73"
 const MAX_PLAYERS := 6
 const DISCOVER := "DUSKRIDGE/%d:" % VERSION
 const OFFER := "DUSKRIDGE_ROOM/%d:" % VERSION
+# The build before U9 Xtreme had the first seven entries. Cars are append-only.
+const LEGACY_CAR_COUNT := 7
+const CATALOG_PREFIX := "CARS:"
 const LanTrace := preload("res://net/lan_trace.gd")
 const TRACE_SLOW_SPAN_US := 8_000
 
@@ -46,6 +49,10 @@ var _next_query := 0.0
 var _select_at := 0.0
 var _attempt_end := 0.0
 var _attempt_session := false
+var _rejected_car := false
+var _local_cars := PackedStringArray()
+var _legacy_cars := PackedStringArray()
+var _joining_cars := {}
 var _candidate_list: Dictionary = {}
 var _queried: Dictionary = {}
 var _seen_addresses: Dictionary = {}
@@ -61,6 +68,10 @@ var _trace_frame_us := 0
 
 func _ready() -> void:
 	_trace_enabled = "--lan-trace" in OS.get_cmdline_user_args()
+	for car in CarCatalog.CARS:
+		_local_cars.append(car.id)
+	_legacy_cars = _local_cars.slice(0, LEGACY_CAR_COUNT)
+	(multiplayer as SceneMultiplayer).peer_packet.connect(_receive_catalog)
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
 	multiplayer.connected_to_server.connect(_connected)
@@ -92,7 +103,7 @@ func open_room(car_id: String, paint_id := CarCatalog.FACTORY_PAINT, damage_enab
 		return
 	multiplayer.multiplayer_peer = _game_peer
 	mode = Mode.HOST
-	roster = {1: _driver(0, car_id, true, selected_paint)}
+	roster = {1: _driver(0, car_id, true, selected_paint, _local_cars)}
 	lobby_changed.emit()
 
 func quick_match(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
@@ -126,6 +137,8 @@ func close_room(update_ui := true) -> void:
 	_close_finder()
 	_close_peer()
 	roster.clear()
+	_joining_cars.clear()
+	_rejected_car = false
 	bot_levels.clear()
 	track_id = TrackCatalog.DEFAULT_ID
 	race_laps = TrackCatalog.get_track(track_id).race_laps
@@ -263,8 +276,12 @@ func _find_room(can_connect: bool) -> void:
 	if can_connect and _select_at > 0.0 and now >= _select_at and not _candidate_list.is_empty():
 		_try_next_room()
 	elif can_connect and now >= _search_end:
+		var rejected := _rejected_car
 		close_room()
-		notice.emit("没找到可加入的房间。请让一位朋友开房，并确认大家连到同一个局域网。")
+		if rejected:
+			notice.emit("房间可能不支持所选车辆。请换车或和朋友使用同一版本。")
+		else:
+			notice.emit("没找到可加入的房间。请让一位朋友开房，并确认大家连到同一个局域网。")
 
 func _try_next_room() -> void:
 	var best := ""
@@ -295,11 +312,23 @@ func _prefer(a: String, b: String) -> bool:
 func _connected() -> void:
 	if mode == Mode.CONNECTING:
 		_attempt_session = true
+		# Same reliable channel as _hello. Older hosts ignore raw packets.
+		var catalog := (CATALOG_PREFIX + ",".join(_local_cars)).to_ascii_buffer()
+		(multiplayer as SceneMultiplayer).send_bytes(catalog, 1)
 		_hello.rpc_id(1, VERSION, selected, selected_paint)
+
+func _receive_catalog(id: int, packet: PackedByteArray) -> void:
+	if mode != Mode.HOST or roster.has(id) or packet.size() > 1024:
+		return
+	var data := packet.get_string_from_ascii()
+	if data.begins_with(CATALOG_PREFIX):
+		_joining_cars[id] = data.trim_prefix(CATALOG_PREFIX).split(",", false)
 
 func _failed_connection() -> void:
 	if mode != Mode.CONNECTING:
 		return
+	if _attempt_session and selected not in _legacy_cars:
+		_rejected_car = true
 	mode = Mode.SCANNING
 	_close_peer()
 	_attempt_session = false
@@ -317,6 +346,7 @@ func _peer_connected(id: int) -> void:
 		_game_peer.disconnect_peer(id)
 
 func _peer_disconnected(id: int) -> void:
+	_joining_cars.erase(id)
 	if mode == Mode.HOST and roster.has(id):
 		roster.erase(id)
 		_loaded.erase(id)
@@ -324,29 +354,41 @@ func _peer_disconnected(id: int) -> void:
 			player_left.emit(id)
 		_publish_lobby()
 
-func _driver(slot: int, car: String, is_ready: bool, paint: String) -> Dictionary:
-	return {"slot": slot, "name": "车手 %02d" % (slot + 1), "car": car, "ready": is_ready, "paint": paint}
+func _driver(slot: int, car: String, is_ready: bool, paint: String, cars: PackedStringArray) -> Dictionary:
+	return {"slot": slot, "name": "车手 %02d" % (slot + 1), "car": car, "ready": is_ready, "paint": paint, "cars": cars}
+
+func can_select_car(car_id: String) -> bool:
+	for row: Dictionary in roster.values():
+		if car_id not in row.get("cars", _legacy_cars):
+			return false
+	return CarCatalog.has_car(car_id)
 
 @rpc("any_peer", "call_remote", "reliable")
 func _hello(version: int, car_id: String, paint_id: String) -> void:
 	if mode != Mode.HOST:
 		return
 	var id := multiplayer.get_remote_sender_id()
-	if version != VERSION or locked or roster.size() >= MAX_PLAYERS \
-			or not CarCatalog.has_car(car_id) or not CarCatalog.has_paint(paint_id):
-		_game_peer.disconnect_peer(id)
-		return
 	if roster.has(id):
+		return
+	var cars: PackedStringArray = _joining_cars.get(id, _legacy_cars)
+	_joining_cars.erase(id)
+	if version != VERSION or locked or roster.size() >= MAX_PLAYERS \
+			or car_id not in cars or not can_select_car(car_id) or not CarCatalog.has_paint(paint_id):
+		_game_peer.disconnect_peer(id)
 		return
 	var open_slots := range(MAX_PLAYERS)
 	for row: Dictionary in roster.values():
+		if row["car"] not in cars:
+			_game_peer.disconnect_peer(id)
+			notice.emit("有车手缺少房间中已选的车辆，无法加入。请换车或使用同一版本。")
+			return
 		open_slots.erase(row["slot"])
-	roster[id] = _driver(open_slots[0], car_id, false, paint_id)
+	roster[id] = _driver(open_slots[0], car_id, false, paint_id, cars)
 	bot_levels.resize(mini(bots, MAX_PLAYERS - roster.size()))
 	_publish_lobby()
 
 func select_car(car_id: String, paint_id := CarCatalog.FACTORY_PAINT) -> void:
-	if locked or not CarCatalog.has_car(car_id) or not CarCatalog.has_paint(paint_id):
+	if locked or not can_select_car(car_id) or not CarCatalog.has_paint(paint_id):
 		return
 	selected = car_id
 	selected_paint = paint_id
@@ -414,7 +456,7 @@ func _ready_up() -> void:
 		_toggle_driver(multiplayer.get_remote_sender_id())
 
 func _set_driver_car(id: int, car_id: String, paint_id: String) -> void:
-	if locked or not roster.has(id) or not CarCatalog.has_car(car_id) or not CarCatalog.has_paint(paint_id):
+	if locked or not roster.has(id) or not can_select_car(car_id) or not CarCatalog.has_paint(paint_id):
 		return
 	var row: Dictionary = roster[id]
 	if row["car"] == car_id and row["paint"] == paint_id:

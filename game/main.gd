@@ -153,6 +153,9 @@ func choose(event: String, value: Variant = null) -> void:
 					network.select_car(profile.car_id, paint)
 				menu.refresh_paint(paint)
 		"confirm_car":
+			if not network.can_select_car(str(value)):
+				_notice("房间里有车手缺少这辆车，请换车或使用同一版本。")
+				return
 			profile.car_id = str(value)
 			profile.save_local()
 			network.select_car(profile.car_id, profile.paint_for(profile.car_id))
@@ -235,13 +238,13 @@ func _lobby_changed() -> void:
 
 func _notice(reason: String) -> void:
 	message = reason
-	_show_page("home")
+	_show_page(page if network.mode in [RaceLan.Mode.HOST, RaceLan.Mode.CLIENT] else "home")
 	_notice_timer.start()
 
 func _clear_notice() -> void:
 	message = ""
-	if not race and page == "home":
-		_show_page("home")
+	if not race and page in ["home", "room", "garage"]:
+		_show_page(page)
 
 func _launch_online(entries: Dictionary, track_id: String) -> void:
 	_launch(entries, network, TrackCatalog.find_track(track_id))
