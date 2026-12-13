@@ -8,6 +8,8 @@ const CONTACT_STEPS := 3
 const CONTACT_SKIN := 0.005
 const NITRO_MIN := 0.01
 const NITRO_CAPACITY := 3.0
+const ENGINE_HEAT_CAPACITY := 1.25
+const CORNER_HEAT_SCALE := 0.75
 const DERATE_HEAT := 0.5
 const ENGINE_STAGES := 6
 const DRIFT_MIN := 55.0 / 3.6
@@ -453,6 +455,11 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 			return false
 	return true
 
+static func _heat_from_load(overspeed: float, corner: float) -> float:
+	if maxf(overspeed, corner) <= 0.0001:
+		return 0.0
+	return 0.018 + 0.066 * clampf(maxf(overspeed, 0.0) + maxf(corner, 0.0), 0.0, 1.6)
+
 func _update_engine(car: Car) -> void:
 	# Use the fixed, unmodified thresholds, even during thermal derating.
 	# Actual lateral acceleration prevents steering at rest from adding heat.
@@ -460,9 +467,13 @@ func _update_engine(car: Car) -> void:
 	var base := car.spec.top_speed
 	var overspeed := (speed - base) / (car.spec.overdrive_speed - base)
 	var corner := (absf(car.tire_yaw_rate) * speed - 28.0) / 62.0
+	var total_heat := _heat_from_load(overspeed, corner)
 	var heat_rate: float
-	if maxf(overspeed, corner) > 0.0001:
-		heat_rate = 0.018 + 0.066 * clampf(maxf(overspeed, 0.0) + maxf(corner, 0.0), 0.0, 1.6)
+	if total_heat > 0.0:
+		# Scale only the extra heat from turning, even at the combined load cap.
+		var straight_heat := _heat_from_load(overspeed, 0.0)
+		var corner_heat := total_heat - straight_heat
+		heat_rate = (straight_heat + corner_heat * CORNER_HEAT_SCALE) / ENGINE_HEAT_CAPACITY
 	else:
 		var relief := minf(1.0 - speed / base, -corner * 62.0 / 28.0)
 		heat_rate = -0.014 - 0.235 * maxf(0.0, relief)

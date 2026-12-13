@@ -8,6 +8,7 @@ const NITRO_JET := preload("res://game/audio/nitro_jet.wav")
 const NITRO_RELEASE := preload("res://game/audio/nitro_release.wav")
 const QUIET_DB := -68.0
 const MUSIC_MAX_DB := -10.0
+const OVERDRIVE_ENGINE_GAIN_DB := 8.0
 const UPSHIFT_SPEEDS: Array[float] = [0.19, 0.33, 0.49, 0.65, 0.81]
 const IDLE_REVS := 0.13
 var motor: AudioStreamPlayer
@@ -93,6 +94,8 @@ func _drive_engine(car: RacerSim.Car, speed: float, delta: float, driving: bool)
 	engine_revs = lerpf(engine_revs, revs, 1.0 - exp(-delta * 12.0))
 	motor.pitch_scale = lerpf(0.63, 1.71, engine_revs) * car.spec.engine_pitch
 	var level := -34.5 + 11.7 * smoothstep(0.0, 0.78, speed_ratio) - _shift_dip * 3.0 if driving else -39.0
+	if driving and car.overdriven():
+		level += OVERDRIVE_ENGINE_GAIN_DB
 	motor.volume_db = lerpf(motor.volume_db, level, 1.0 - exp(-delta * 9.0))
 
 func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
