@@ -77,14 +77,15 @@ func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: flo
 		angle -= atan2(car.velocity.dot(right), car.velocity.dot(heading)) * follow_velocity
 	var curve := 2.0 * sin(clampf(angle, -PI * 0.5, PI * 0.5)) / sight
 	curve /= lerpf(1.0, RacerSim.DRIFT_TURN_SCALE, car.slide_amount)
-	var speed_fraction := clampf(speed / car.spec.top_speed, 0.0, 1.0)
-	var steer_limit := car.spec.steer_lock * lerpf(1.0, 0.20, pow(speed_fraction, 0.78))
+	var steer_limit := car.steering_limit(speed)
 	var steer := clampf(atan(curve * car.spec.wheelbase / 0.87) / steer_limit, -1.0, 1.0)
 
 	var target_speed := _traffic_speed(track, car, cars, fast, pace_limit)
 	if following_record:
 		var distance := car.progress - car.laps * track.length
 		target_speed = minf(target_speed, _playback.speed_at(distance, elapsed, car.lap_started_at))
+	if car.overdriven() and car.engine_heat >= RacerSim.DERATE_HEAT:
+		target_speed = minf(target_speed, car.spec.top_speed * 0.84)
 	var foot_brake := speed > target_speed + (0.32 if fast else 0.23)
 	if following_record and car.velocity.dot(heading) <= 0.7:
 		foot_brake = false

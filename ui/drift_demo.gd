@@ -16,6 +16,7 @@ const EDGE := Color("#604657")
 
 var lesson: int = Lesson.START
 var seconds := 0.0
+var overdrive := false
 var _road := PackedVector2Array()
 var _panel := RaceUI.flat(PANEL, EDGE, 14)
 var _rail := RaceUI.flat(Color("#0e1019"), Color("#716578"), 7)
@@ -33,6 +34,9 @@ func set_frame(clip: int, at: float) -> void:
 	seconds = at
 	queue_redraw()
 
+func duration() -> float:
+	return BOOST_CLIP if overdrive and lesson == Lesson.END else DURATIONS[lesson]
+
 func instruction() -> String:
 	match lesson:
 		Lesson.START:
@@ -46,6 +50,8 @@ func instruction() -> String:
 		Lesson.SUSTAIN:
 			return "漂移中每隔不到半秒轻拨一次方向，松手再拨。"
 		_:
+			if overdrive:
+				return "松开方向约半秒收漂。漂移和拾取氮气瓶都能蓄能，蓄满后自动超频。"
 			if seconds < BOOST_CLIP:
 				return "方法一　松开方向，保持回正约半秒，等车身摆正。"
 			return "方法二　车头对准出弯方向，有氮气时按一下氮气。"
@@ -60,7 +66,7 @@ func _progress(at: float) -> float:
 	var from := 0.0
 	var to: float = DURATIONS[lesson]
 	if lesson == Lesson.END:
-		from = BOOST_CLIP if seconds >= BOOST_CLIP else 0.0
+		from = BOOST_CLIP if not overdrive and seconds >= BOOST_CLIP else 0.0
 		to = DURATIONS[lesson] if from > 0.0 else BOOST_CLIP
 	return lerpf(0.05, 0.97, clampf((at - from) / (to - from), 0.0, 1.0))
 
@@ -72,7 +78,7 @@ func _steer() -> float:
 			var pulse := fposmod(seconds, 0.86)
 			return 0.33 * smoothstep(0.0, 0.16, pulse) * (1.0 - smoothstep(0.26, 0.46, pulse))
 		_:
-			var release_at := BOOST_CLIP + 0.46 if seconds >= BOOST_CLIP else 0.85
+			var release_at := BOOST_CLIP + 0.46 if not overdrive and seconds >= BOOST_CLIP else 0.85
 			return 0.56 * (1.0 - smoothstep(release_at, release_at + 0.44, seconds))
 
 func _slide(at: float) -> float:
@@ -82,7 +88,7 @@ func _slide(at: float) -> float:
 		Lesson.SUSTAIN:
 			return 0.92
 		_:
-			if at >= BOOST_CLIP:
+			if not overdrive and at >= BOOST_CLIP:
 				return 1.0 - smoothstep(BOOST_TAP, BOOST_TAP + 0.48, at)
 			return 1.0 - smoothstep(2.28, 3.05, at)
 
@@ -165,7 +171,7 @@ func _draw_controls() -> void:
 	draw_circle(ball, 14.0, PANEL, true, -1.0, true)
 	draw_circle(ball, 14.0, RaceUI.AMBER, false, 2.5, true)
 	_caption("转向", Vector2(684, 243), 17, RaceUI.SUBTLE)
-	_draw_button("氮气", Rect2(862, 92, 100, 62), RaceUI.ICE, _pedal() == Pedal.BOOST)
+	_draw_button("松油" if overdrive else "氮气", Rect2(862, 92, 100, 62), RaceUI.ICE, _pedal() == Pedal.BOOST)
 	_draw_button("脚刹", Rect2(862, 177, 100, 62), RaceUI.AMBER, _pedal() == Pedal.BRAKE)
 	if absf(steer) > 0.04:
 		_draw_touch(ball + Vector2(0.0, -29.0), RaceUI.AMBER)

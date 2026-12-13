@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/ford_mustang_boss_429/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/ford_mustang_boss_429/body.glb" id="2_body"]
+[ext_resource type="PackedScene" path="res://art/cars/ford_mustang_boss_429/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/ford_mustang_boss_429/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "ford_mustang_boss_429"
+display_name = "Ford Mustang Boss 429"
+display_name_local = "1969 福特野马  ·  7.0 L 自吸 V8"
+model = ExtResource("2_body")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 84.7222222222
+acceleration = 17.1
+braking = 15.8
+grip = 10.8
+slide_grip = 2.52
+steer_lock = 0.485
+wheelbase = 2.7432
+wheel_radius = 0.342
+collision_half_size = Vector2(0.935, 2.421)
+mass_kg = 1640.0
+max_health = 150.0
+engine_pitch = 0.78
+v8_sound = true
+nitro_force = 0.0
+nitro_extra_speed = 0.0
+overdrive_speed = 105.5555555556
+overdrive_health = 200.0
+speedometer_kph = 400.0
+default_paint = Color(0.137255, 0.34902, 0.643137, 1)
+exhaust_offset = Vector3(0.592, 0.261, 2.481)
+showroom_framing = Vector2(-1.68, 1.22)
+showroom_shadow_size = Vector2(4.35, 6.91)
+showroom_camera_scale = 1.01
+paint_material_key = "Royal Indigo Enamel"
+headlight_material_key = "Boss sealed beam"
+taillight_material_key = "Boss triple stop"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.64, -2.35)
+driver_eye = Vector3(-0.365, 1.121, 0.275)
+handling_rating = 3
+drift_rating = 5

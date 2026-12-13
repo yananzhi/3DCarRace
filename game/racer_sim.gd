@@ -8,6 +8,8 @@ const CONTACT_STEPS := 3
 const CONTACT_SKIN := 0.005
 const NITRO_MIN := 0.01
 const NITRO_CAPACITY := 3.0
+const DERATE_HEAT := 0.5
+const ENGINE_STAGES := 6
 const DRIFT_MIN := 55.0 / 3.6
 const DRIFT_STEER_GRACE := 0.50
 const DRIFT_SWITCH_TIME := 0.16
@@ -64,9 +66,46 @@ class Car extends RefCounted:
 	var wreck_seconds_left := 0.0
 	var wreck_count := 0
 	var self_destructed := false
+	var overdrive_charge := 0.0
+	var engine_heat := 0.0
+	var engine_failed := false
+
+	func overdriven() -> bool:
+		return overdrive_charge >= NITRO_CAPACITY
+
+	func max_health() -> float:
+		return spec.overdrive_health if overdriven() else spec.max_health
+
+	func add_charge(amount: float) -> void:
+		if wrecked():
+			return
+		if not spec.uses_overdrive():
+			nitro = minf(NITRO_CAPACITY, nitro + amount)
+		elif not overdriven():
+			overdrive_charge = minf(NITRO_CAPACITY, overdrive_charge + amount)
+			if overdriven():
+				# Retain damage already sustained when the extra capacity comes online.
+				health += spec.overdrive_health - spec.max_health
+
+	func overdrive_gain() -> float:
+		if not overdriven():
+			return 0.0
+		if engine_heat < DERATE_HEAT:
+			return 1.0
+		return lerpf(0.9, 0.30, inverse_lerp(DERATE_HEAT, 1.0, engine_heat))
+
+	func engine_stage() -> int:
+		return ENGINE_STAGES if engine_failed else mini(ENGINE_STAGES - 1, floori(engine_heat * ENGINE_STAGES))
+
+	func rated_speed() -> float:
+		return lerpf(spec.top_speed, spec.overdrive_speed, overdrive_gain())
+
+	func steering_limit(speed: float) -> float:
+		var fraction := clampf(speed / rated_speed(), 0.0, 1.0)
+		return spec.steer_lock * (1.0 + 0.09 * overdrive_gain()) * lerpf(1.0, 0.20, pow(fraction, 0.78))
 
 	func health_ratio() -> float:
-		return clampf(health / spec.max_health, 0.0, 1.0)
+		return clampf(health / max_health(), 0.0, 1.0)
 
 	func condition() -> Condition:
 		var ratio := health_ratio()
@@ -89,7 +128,7 @@ class Car extends RefCounted:
 		return 1.0
 
 	func speed_limit() -> float:
-		return spec.top_speed * power_factor()
+		return rated_speed() * power_factor()
 
 	func wrecked() -> bool:
 		return health <= 0.0
@@ -98,11 +137,15 @@ class Car extends RefCounted:
 		var flags := (1 if drifting else 0) | (2 if boost else 0) | (4 if brake else 0) \
 			| (8 if lamps else 0) | (16 if dirt else 0) | (32 if wrong_way else 0) \
 			| (64 if retired else 0) | (128 if started_lap else 0) | (256 if self_destructed else 0)
-		return [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
+		var state := [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
 			progress, laps, next_gate, safe_s, safe_lane, lap_started_at, last_lap, best_lap,
 			finished_at, reset_seen, reset_until, penalty, slide_amount, impact_spin, impact_strength, impact_count,
 			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time, nitro_pickups_collected,
 			health, wreck_seconds_left, wreck_count, impact_kick]
+		# Keep the existing wire format for all cars shared with older peers.
+		if spec.uses_overdrive():
+			state.append_array([overdrive_charge, engine_heat, engine_failed])
+		return state
 
 	func apply_snapshot(data: Array) -> void:
 		position = data[0]
@@ -149,6 +192,10 @@ class Car extends RefCounted:
 		wreck_seconds_left = data[32]
 		wreck_count = data[33]
 		impact_kick = data[34]
+		if spec.uses_overdrive():
+			overdrive_charge = data[35]
+			engine_heat = data[36]
+			engine_failed = data[37]
 
 var track: RaceTrack
 var target_laps := 3
@@ -177,9 +224,11 @@ static func bench_acceleration(spec: CarSpec) -> float:
 			return (i + 1) * STEP
 	return 0.0
 
-static func _gas_acceleration(spec: CarSpec, speed: float) -> float:
-	var fraction := clampf(speed / spec.top_speed, 0.0, 1.0)
-	return spec.acceleration * (1.0 - 0.68 * pow(fraction, 1.3)) - 0.45 - 0.00045 * speed * speed
+static func _gas_acceleration(spec: CarSpec, speed: float, gain := 0.0) -> float:
+	var ceiling := lerpf(spec.top_speed, spec.overdrive_speed, gain)
+	var fraction := clampf(speed / ceiling, 0.0, 1.0)
+	var thrust := spec.acceleration * (1.0 + 0.36 * gain)
+	return thrust * (1.0 - 0.68 * pow(fraction, 1.3)) - 0.45 - 0.00045 * speed * speed
 
 static func _turn_rate(spec: CarSpec, speed: float, wheel_angle: float) -> float:
 	return clampf(speed * tan(wheel_angle) / spec.wheelbase * 0.87, -2.15, 2.15)
@@ -187,6 +236,8 @@ static func _turn_rate(spec: CarSpec, speed: float, wheel_angle: float) -> float
 func spawn(spec: CarSpec, slot: int) -> Car:
 	var car := Car.new()
 	car.spec = spec
+	if spec.uses_overdrive():
+		car.nitro = 0.0
 	car.health = spec.max_health
 	var start := track.grid_position(slot)
 	_place(car, start.x, start.y)
@@ -261,7 +312,8 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 				_place(car, car.safe_s, car.safe_lane)
 				car.health = car.spec.max_health
 				car.self_destructed = false
-				car.nitro = 0.32
+				car.engine_failed = false
+				car.nitro = 0.0 if car.spec.uses_overdrive() else 0.32
 				car.reset_until = elapsed + 1.2
 		return false
 	if car.finished_at > 0.0:
@@ -303,7 +355,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	var longitudinal := initial_longitudinal
 	var initial_lateral := car.velocity.dot(lateral_axis)
 	car.dirt = absf(car.lateral) > track.half_width_at(old_s) - 0.25
-	car.boost = bool(command[4]) and longitudinal >= -0.3 and not foot_brake \
+	car.boost = bool(command[4]) and not spec.uses_overdrive() and longitudinal >= -0.3 and not foot_brake \
 		and not car.dirt and car.nitro > NITRO_MIN
 	var hand := bool(command[3]) and not car.boost
 	var can_drift := not car.boost and not car.dirt \
@@ -312,10 +364,11 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	_update_slide(car, steer, can_drift, drift_entry)
 	var brake_drift := service_brake and car.drift_hold > 0.0 and not hand
 
-	var speed_factor := clampf(speed / spec.top_speed, 0.0, 1.0)
-	var steering_limit := spec.steer_lock * lerpf(1.0, 0.20, pow(speed_factor, 0.78))
+	var gain := car.overdrive_gain()
+	var speed_factor := clampf(speed / car.rated_speed(), 0.0, 1.0)
+	var steering_limit := car.steering_limit(speed)
 	var response := lerpf(4.1, 2.4, speed_factor) if car.slide_amount < 0.2 else 5.15
-	car.turn = move_toward(car.turn, steer * steering_limit, response * STEP)
+	car.turn = move_toward(car.turn, steer * steering_limit, response * (1.0 + 0.15 * gain) * STEP)
 	var steering_yaw := _turn_rate(spec, initial_longitudinal, car.turn)
 
 	car.brake = service_brake or (reverse_brake and longitudinal > 0.7) or hand
@@ -323,16 +376,17 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		car.nitro = maxf(0.0, car.nitro - STEP / spec.nitro_seconds)
 	var force := 0.0
 	var performance_factor := car.power_factor()
+	var brake_force := spec.braking * (1.0 + 0.26 * gain)
 	if service_brake:
-		var braking := spec.braking * (0.68 if brake_drift else 1.0)
+		var braking := brake_force * (0.68 if brake_drift else 1.0)
 		longitudinal = move_toward(longitudinal, 0.0, braking * STEP)
 	elif reverse_brake:
 		if longitudinal > 0.7:
-			longitudinal = move_toward(longitudinal, 0.0, spec.braking * STEP)
+			longitudinal = move_toward(longitudinal, 0.0, brake_force * STEP)
 		elif not gas:
 			force = -5.1
 	elif gas:
-		force = _gas_acceleration(spec, maxf(0.0, longitudinal)) * performance_factor
+		force = _gas_acceleration(spec, maxf(0.0, longitudinal), gain) * performance_factor
 	else:
 		var rolling_drag := 0.48 + speed * speed * 0.00035 if track.has_elevation else 1.22 + speed * speed * 0.0007
 		longitudinal = move_toward(longitudinal, 0.0, rolling_drag * STEP)
@@ -344,7 +398,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		force += spec.nitro_force
 	if track.has_elevation and (not foot_brake or absf(longitudinal) > 0.15):
 		force -= 9.81 * track.surface_forward_at(old_s).y * facing.dot(track.forward_at(old_s))
-	var limit := (spec.top_speed + (spec.nitro_extra_speed if car.boost else 0.0)) * performance_factor
+	var limit := (car.rated_speed() + (spec.nitro_extra_speed if car.boost else 0.0)) * performance_factor
 	if longitudinal > limit:
 		longitudinal = move_toward(longitudinal, limit, 10.0 * STEP)
 	elif longitudinal < -MAX_REVERSE:
@@ -352,7 +406,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	else:
 		longitudinal = clampf(longitudinal + force * STEP, -MAX_REVERSE, limit)
 
-	var grip := spec.grip * lerpf(1.0, 0.52, car.impact_strength)
+	var grip := spec.grip * (1.0 + 0.22 * gain) * lerpf(1.0, 0.52, car.impact_strength)
 	if car.dirt:
 		grip *= 0.6
 	else:
@@ -392,8 +446,30 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		var slip := absf(car.velocity.normalized().dot(forward(car.yaw).cross(Vector3.UP)))
 		car.drifting = slip > 0.10 or (car.drift_hold > 0.0 and car.slide_amount >= 0.55)
 		if car.drifting and car.drift_hold > 0.0:
-			car.nitro = minf(NITRO_CAPACITY, car.nitro + (0.14 + minf(slip, 0.6) * 0.23) * STEP)
+			car.add_charge((0.14 + minf(slip, 0.6) * 0.23) * STEP)
+	if car.overdriven():
+		_update_engine(car)
+		if car.wrecked():
+			return false
 	return true
+
+func _update_engine(car: Car) -> void:
+	# Use the fixed, unmodified thresholds, even during thermal derating.
+	# Actual lateral acceleration prevents steering at rest from adding heat.
+	var speed := car.velocity.length()
+	var base := car.spec.top_speed
+	var overspeed := (speed - base) / (car.spec.overdrive_speed - base)
+	var corner := (absf(car.tire_yaw_rate) * speed - 28.0) / 62.0
+	var heat_rate: float
+	if maxf(overspeed, corner) > 0.0001:
+		heat_rate = 0.018 + 0.066 * clampf(maxf(overspeed, 0.0) + maxf(corner, 0.0), 0.0, 1.6)
+	else:
+		var relief := minf(1.0 - speed / base, -corner * 62.0 / 28.0)
+		heat_rate = -0.014 - 0.235 * maxf(0.0, relief)
+	car.engine_heat = clampf(car.engine_heat + heat_rate * STEP, 0.0, 1.0)
+	if authoritative_damage and car.engine_heat >= 1.0:
+		car.engine_failed = true
+		_wreck(car, false)
 
 func _update_slide(car: Car, steer: float, can_drift: bool, drift_entry: bool) -> void:
 	if not can_drift:
@@ -632,6 +708,8 @@ func self_destruct(car: Car, expected_wreck_count: int) -> void:
 		_wreck(car, true)
 
 func _wreck(car: Car, voluntary: bool) -> void:
+	car.overdrive_charge = 0.0
+	car.engine_heat = 0.0
 	car.health = 0.0
 	car.self_destructed = voluntary
 	car.wreck_count += 1

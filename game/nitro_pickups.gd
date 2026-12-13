@@ -30,7 +30,7 @@ func collect(cars: Dictionary, origins: Dictionary, elapsed: float) -> void:
 		var winner: RacerSim.Car
 		for peer: int in cars:
 			var car: RacerSim.Car = cars[peer]
-			if car.retired or car.finished_at > 0.0 or car.wrecked() or car.nitro >= RacerSim.NITRO_CAPACITY:
+			if car.retired or car.finished_at > 0.0 or car.wrecked() or car.overdriven() or car.nitro >= RacerSim.NITRO_CAPACITY:
 				continue
 			var before: Vector3 = origins[peer]
 			var travel := car.position - before
@@ -45,7 +45,7 @@ func collect(cars: Dictionary, origins: Dictionary, elapsed: float) -> void:
 				closest = distance_sq
 				winner = car
 		if winner:
-			winner.nitro = RacerSim.NITRO_CAPACITY
+			winner.add_charge(RacerSim.NITRO_CAPACITY / 3.0 if winner.spec.uses_overdrive() else RacerSim.NITRO_CAPACITY)
 			winner.nitro_pickups_collected += 1
 			respawns[i] = elapsed + RESPAWN_SECONDS
 

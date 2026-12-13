@@ -305,6 +305,29 @@ def helmet(p):
                  INK,LEATHER,.0027)
 
 
+def legs():
+    # Separate from the helmet and torso so the cockpit can fit the knees
+    # behind the steering column without putting the camera inside the suit.
+    p = Part('RacingLegs')
+    for s in [-1,1]:
+        path = [(s*.093,-.594,.060),(s*.112,-.598,-.047),(s*.139,-.555,-.216),
+                (s*.160,-.516,-.323),(s*.165,-.504,-.369),(s*.166,-.516,-.398),
+                (s*.160,-.568,-.418),(s*.148,-.674,-.432),(s*.134,-.833,-.453)]
+        tube(p,path,[.090,.096,.087,.080,.074,.073,.069,.058,.040],NAVY,FABRIC,26,(1,0,0))
+        oval(p,(s*.165,-.505,-.378),(.077,.073,.078),TEAL,FABRIC,26,14)
+        # Ribbed reinforcement and narrow contrasting seams on the knee.
+        for i in range(-3,4):
+            a = i*.163
+            piping(p,[(s*.165+.073*sin(t),-.505+.074*cos(t)*cos(a),
+                       -.378+.080*cos(t)*sin(a)) for t in [j*.085 for j in range(-9,10)]],
+                   .0024, "467379" if i<3 else RUST)
+        piping(p,[(s*(abs(x)+.055),y+d,z) for (x,y,z),d in
+                  zip(path[1:5],[.077,.066,.060,.052])],.0024,LIGHT)
+        oval(p,(s*.134,-.847,-.494),(.056,.056,.103),TEAL,LEATHER)
+        oval(p,(s*.134,-.877,-.501),(.057,.018,.105),INK,LEATHER)
+    return p.finish()
+
+
 def suit():
     p=Part('SeatedDriver')
     torso=[(-.632,.157,.111,0,.043),(-.581,.169,.118,0,.057),(-.505,.159,.119,0,.069),
@@ -315,13 +338,6 @@ def suit():
          INK,FABRIC,32)
     loft(p,[(-.177,.087,.073,0,.063),(-.173,.086,.072,0,.063)],RUST,FABRIC)
     for s in [-1,1]:
-        # Resting thighs, knees, shins and narrow racing shoes.
-        tube(p,[(s*.093,-.594,.060),(s*.112,-.619,-.047),(s*.135,-.619,-.216),
-                (s*.151,-.591,-.342)], [.090,.096,.081,.065],NAVY,FABRIC,22,(1,0,0))
-        tube(p,[(s*.151,-.591,-.342),(s*.149,-.662,-.376),(s*.142,-.762,-.418),
-                (s*.134,-.833,-.453)], [.065,.065,.051,.040],NAVY,FABRIC,20,(1,0,0))
-        oval(p,(s*.134,-.847,-.494),(.056,.056,.103),TEAL,LEATHER)
-        oval(p,(s*.134,-.877,-.501),(.057,.018,.105),INK,LEATHER)
         # Seat belts wrap from behind each shoulder, down to the lap buckle.
         path=[(s*.115,-.226,.151),(s*.125,-.182,.091),(s*.132,-.184,.038),
               (s*.140,-.208,-.004),(s*.123,-.266,-.032),(s*.104,-.344,-.044),
@@ -374,7 +390,7 @@ def cabin_fittings():
 
 
 body=suit()
-parts=[body]
+parts=[body,legs()]
 for side in [-1,1]:
     for name,fore in [('UpperSleeve',False),('LowerSleeve',True)]:
         parts.append(sleeve(name,side,fore))

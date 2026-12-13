@@ -15,6 +15,7 @@ const ACTIONS := ["toggle_pause", "camera", "lights", "reset"]
 
 var steering := 0.0
 var pedal := -1
+var coast_pedal := false
 var _steering_finger := -1
 var _pedal_fingers: Dictionary[int, int] = {}
 var _origin_x := 0.0
@@ -213,7 +214,10 @@ func _draw_pedal(index: int) -> void:
 	draw_set_transform(center, 0.0, Vector2.ONE * PEDAL_SCALE)
 	draw_line(Vector2(-46.0, 0.0), Vector2(-35.0, 0.0), Color(ink, 0.65), 2.0, true)
 	draw_line(Vector2(35.0, 0.0), Vector2(46.0, 0.0), Color(ink, 0.65), 2.0, true)
-	if index == Pedal.BOOST:
+	if index == Pedal.BOOST and coast_pedal:
+		for y in [-9, 4]:
+			draw_polyline(PackedVector2Array([Vector2(-15,y), Vector2(0,y+9), Vector2(15,y)]), ink, 3.0, true)
+	elif index == Pedal.BOOST:
 		var bolt := PackedVector2Array([
 			Vector2(3.0, -19.0), Vector2(-16.0, 3.0), Vector2(-3.0, 3.0), Vector2(-7.0, 19.0),
 			Vector2(15.0, -4.0), Vector2(3.0, -4.0), Vector2(8.0, -19.0),
@@ -227,7 +231,8 @@ func _draw_pedal(index: int) -> void:
 			var x := -groove * 0.17
 			draw_line(Vector2(x - 7.0, groove), Vector2(x + 7.0, groove), ink, 2.0, true)
 	draw_set_transform(Vector2.ZERO)
-	_draw_caption(PEDAL_LABELS[index], Rect2(box.position.x, box.position.y + box.size.y * 0.61,
+	var caption: String = "松油" if index == Pedal.BOOST and coast_pedal else PEDAL_LABELS[index]
+	_draw_caption(caption, Rect2(box.position.x, box.position.y + box.size.y * 0.61,
 		box.size.x, box.size.y * 0.29), roundi(22.0 * PEDAL_SCALE), RaceUI.INK if pressed else RaceUI.TEXT)
 
 func _draw_caption(text: String, bounds: Rect2, font_size: int, color: Color) -> void:

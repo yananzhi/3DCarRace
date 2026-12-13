@@ -319,7 +319,10 @@ func _show_drift_tutorial() -> void:
 	_drift_tutorial = DriftTutorial.new()
 	canvas.add_child(_drift_tutorial)
 	_fit_tutorial()
-	_drift_tutorial.setup(profile.keys)
+	var car := preview_car if page == "garage" else CarCatalog.get_car(profile.car_id)
+	if race:
+		car = race.cars[race.id].spec
+	_drift_tutorial.setup(profile.keys, car.uses_overdrive())
 	_drift_tutorial.closed.connect(_close_drift_tutorial)
 
 func _fit_tutorial() -> void:

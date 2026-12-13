@@ -26,14 +26,14 @@ var _skid_level := 0.0
 var _nitro_active := false
 var _nitro_level := 0.0
 
-func setup(music: AudioStreamOggVorbis, music_volume: float) -> void:
+func setup(music: AudioStreamOggVorbis, music_volume: float, v8 := false) -> void:
 	if music:
 		var loop := music.duplicate() as AudioStreamOggVorbis
 		loop.loop = true
 		loop.loop_offset = 0.0
 		_music = _voice(loop, MUSIC_MAX_DB)
 		set_music_volume(music_volume)
-	motor = _voice(_synth(0, 1.0, true), -34.0)
+	motor = _voice(_synth(6 if v8 else 0, 1.0, true), -34.0)
 	tires = _voice(_looped(ASPHALT_SKID), QUIET_DB)
 	gravel = _voice(_synth(1, 1.0, true), QUIET_DB)
 	cue = _voice(null, -12.0)
@@ -72,8 +72,8 @@ func set_music_volume(value: float) -> void:
 	if _music:
 		_music.volume_linear = db_to_linear(MUSIC_MAX_DB) * clampf(value, 0.0, 1.0)
 
-func _drive_engine(spec: CarSpec, speed: float, delta: float, driving: bool) -> void:
-	var speed_ratio := speed / spec.top_speed
+func _drive_engine(car: RacerSim.Car, speed: float, delta: float, driving: bool) -> void:
+	var speed_ratio := speed / car.rated_speed()
 	var last_gear := _gear
 	while _gear < UPSHIFT_SPEEDS.size() and speed_ratio >= UPSHIFT_SPEEDS[_gear]:
 		_gear += 1
@@ -91,7 +91,7 @@ func _drive_engine(spec: CarSpec, speed: float, delta: float, driving: bool) -> 
 		revs = lerpf(IDLE_REVS, 0.94, gear_fraction) if _gear == 0 else 0.94 * gear_fraction
 	revs = maxf(revs, IDLE_REVS) if driving else IDLE_REVS
 	engine_revs = lerpf(engine_revs, revs, 1.0 - exp(-delta * 12.0))
-	motor.pitch_scale = lerpf(0.63, 1.71, engine_revs) * spec.engine_pitch
+	motor.pitch_scale = lerpf(0.63, 1.71, engine_revs) * car.spec.engine_pitch
 	var level := -34.5 + 11.7 * smoothstep(0.0, 0.78, speed_ratio) - _shift_dip * 3.0 if driving else -39.0
 	motor.volume_db = lerpf(motor.volume_db, level, 1.0 - exp(-delta * 9.0))
 
@@ -99,7 +99,7 @@ func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
 	var speed := car.velocity.length()
 	var kph := speed * 3.6
 	var driving := active and not car.retired and not car.wrecked() and car.finished_at == 0.0
-	_drive_engine(car.spec, absf(car.velocity.dot(RacerSim.forward(car.yaw))), delta, driving)
+	_drive_engine(car, absf(car.velocity.dot(RacerSim.forward(car.yaw))), delta, driving)
 	_drive_nitro(car.boost and driving, driving, speed, delta)
 	var squeal := 0.0
 	var gravel_db := QUIET_DB
@@ -198,6 +198,15 @@ static func _synth(style: int, seconds: float, loop: bool) -> AudioStreamWAV:
 			1:
 				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.38)
 				sample = noise * 0.76 + sin(TAU * time * 210.0) * 0.10 * (1.0 + noise)
+			6:
+				# Two unequal exhaust banks over an eight-pulse four-stroke cycle.
+				# Whole cycles per second keep the loop seam phase-aligned.
+				var cycle := TAU * time * 12.0
+				var pulse := cycle * 8.0 + 0.12 * sin(cycle * 3.0)
+				var banks := sin(cycle * 3.0) * 0.19 + sin(cycle * 5.0) * 0.17
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.24)
+				sample = banks + 0.41 * sin(pulse) + 0.16 * sin(pulse * 2.0) \
+					+ (0.10 + noise * 0.08) * sin(pulse * 3.0) + 0.06 * sin(pulse * 5.0)
 			4:
 				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.45)
 				var thud := sin(TAU * (78.0 * time - 54.0 * time * time)) * exp(-time * 20.0)

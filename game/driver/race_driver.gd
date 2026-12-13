@@ -7,6 +7,12 @@ const GRIP_RAKE := 0.53
 const WRIST := Vector3(0.013, -0.074, 0.082)
 const WHEEL_GAIN := 2.65
 
+# Exterior carpet height above the road, knee spacing and forward reach.
+const FOOTWELLS := {
+	"yangwang_u9x": {"height": 0.194, "width": 0.88, "reach": 0.91},
+	"ford_mustang_boss_429": {"height": 0.264, "width": 1.0, "reach": 0.90},
+}
+
 # The exterior and the camera-mounted interiors are separately authored.
 # Eye in the exterior seat, exterior column centre, rim radius, column pitch.
 const SEATS := {
@@ -61,6 +67,12 @@ func fit_cockpit(wheel: Node3D, cabin_layer: int) -> void:
 	# The cockpit artist offsets the column for composition. Keep the shoulders
 	# behind that column even in the right-hand-drive cockpit.
 	_seat_centre = Vector3(_column.origin.x, 0, minf(0.055, _column.origin.z + 0.55))
+	# Fit the bent knees just beyond the rim. The camera-space dashboards
+	# have their own depth and offset, independent of the exterior seat.
+	var knees := get_node("RacingLegs") as MeshInstance3D
+	var reach := -_column.origin.z + 0.08
+	knees.scale.x = 0.70
+	knees.position = Vector3(_column.origin.x, 0.505 - reach * 0.60, 0.378 - reach)
 	pose_hands(0.0)
 
 
@@ -80,6 +92,11 @@ func fit_exterior(spec: CarSpec, car_frame: Transform3D, model: Node3D, shadows:
 	global_transform = car_frame.translated_local(eye)
 	var fittings := spec.id in ["toyota_reiz", "bastion_apc"] or (spec.id == "nissan_gtr_nismo" and model.scene_file_path.ends_with("body_race.glb"))
 	_load_parts(false, fittings, 1, shadows)
+	if FOOTWELLS.has(spec.id):
+		var well: Dictionary = FOOTWELLS[spec.id]
+		var legs := get_node("RacingLegs") as MeshInstance3D
+		legs.position.y = well.height - eye.y - legs.get_aabb().position.y
+		legs.scale = Vector3(well.width, 1.0, well.reach)
 	_column = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(fit[3])), fit[1] - eye)
 	_wheel_radius = fit[2]
 	_moving_wheel = model.find_child("SteeringWheel", true, false) as Node3D

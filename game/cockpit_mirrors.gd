@@ -5,7 +5,7 @@ const LOCAL_BODY_LAYER := 1 << 2
 const NAMES := [&"MirrorCenter", &"MirrorLeft", &"MirrorRight"]
 const VIEW_SIZES := [Vector2i(264, 72), Vector2i(192, 92), Vector2i(192, 92)]
 const VIEW_ANGLES := [52.0, 56.0, 57.0]
-const REFRESH_INTERVAL := 1.0 / 72.0
+const REFRESH_INTERVAL := 1.0 / 48.0
 const MIRROR_GLASS := preload("res://game/cockpit_mirror.gdshader")
 
 var _glass: Array[MeshInstance3D] = []
@@ -28,6 +28,8 @@ func setup(model: Node, car_id: String, view_distance := 280.0) -> bool:
 		var viewport := SubViewport.new()
 		viewport.name = str(NAMES[index]) + "View"
 		viewport.size = VIEW_SIZES[index]
+		viewport.mesh_lod_threshold = 4.0
+		viewport.positional_shadow_atlas_size = 0
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(viewport)
 		var camera := Camera3D.new()
@@ -35,9 +37,9 @@ func setup(model: Node, car_id: String, view_distance := 280.0) -> bool:
 		camera.fov = VIEW_ANGLES[index]
 		camera.near = 0.22
 		camera.far = view_distance
-		camera.cull_mask &= ~CABIN_LAYER
-		if index == 0:
-			camera.cull_mask &= ~LOCAL_BODY_LAYER
+		# A door mirror used to redraw the player's entire showroom model
+		# just to show the edge of a rear fender at a few pixels across.
+		camera.cull_mask &= ~(CABIN_LAYER | LOCAL_BODY_LAYER)
 		viewport.add_child(camera)
 		camera.current = true
 		var finish := ShaderMaterial.new()

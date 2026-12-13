@@ -267,6 +267,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 | `toyota_ae86` | `art/cars/toyota_ae86/` | 已接入 | Agent A | 日规右舵 Sprinter Trueno GT-APEX 三门版 |
 | `lamborghini_countach` | `art/cars/lamborghini_countach/` | 已接入 | Agent A | 经典红色 Countach，左舵，氮气极速 350 km/h，80 点耐久 |
 | `yangwang_u9x` | `art/cars/yangwang_u9x/` | 已接入 | Agent A | 仰望 U9 Xtreme，左舵，极速 305 km/h，氮气极速 325 km/h，125 点耐久 |
+| `ford_mustang_boss_429` | `art/cars/ford_mustang_boss_429/` | 已接入 | Agent C | 1969 福特 Mustang Boss 429，左舵，无氮气，常态 305 km/h、150 点耐久，超频 380 km/h、200 点耐久 |
 
 ---
 

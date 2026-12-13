@@ -17,6 +17,7 @@ var _tach_angle := 0.0
 var _speed_needle: Node3D
 var _speed_needle_rest: Basis
 var _speed_needle_angle := 0.0
+var _speedometer_kph := 240.0
 var _speed: Label3D
 var _instrument_speed := -1
 var _mirrors: Mirrors
@@ -53,6 +54,7 @@ func setup(spec: CarSpec, paint: Color, paint_id: String, mirror_distance := 280
 	_speed_needle = model.find_child("SpeedNeedle", true, false) as Node3D
 	if _speed_needle:
 		_speed_needle_rest = _speed_needle.basis
+		_speedometer_kph = spec.speedometer_kph
 	_speed = Label3D.new()
 	_speed.name = "LiveSpeed"
 	_speed.text = "000"
@@ -84,7 +86,7 @@ func update_instruments(speed_kph: float, steering: float, delta: float, engine_
 		_tach_angle = lerpf(_tach_angle, NEEDLE_SWEEP * engine_revs, weight)
 		_tach.basis = _tach_rest * Basis(Vector3.BACK, _tach_angle)
 	if _speed_needle:
-		var fraction := clampf(speed_kph / 240.0, 0.0, 1.0)
+		var fraction := clampf(speed_kph / _speedometer_kph, 0.0, 1.0)
 		_speed_needle_angle = lerpf(_speed_needle_angle, NEEDLE_SWEEP * fraction, weight)
 		_speed_needle.basis = _speed_needle_rest * Basis(Vector3.BACK, _speed_needle_angle)
 	var current := roundi(speed_kph)

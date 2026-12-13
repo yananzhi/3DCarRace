@@ -21,9 +21,13 @@ extends Resource
 @export_range(1.0, 500.0, 1.0) var max_health := 100.0
 @export_range(0.5, 4.0, 0.05) var damage_resistance := 1.0
 @export var engine_pitch := 1.0
+@export var v8_sound := false
 @export var nitro_seconds := 4.0
 @export var nitro_force := 9.0
 @export var nitro_extra_speed := 12.5
+@export var overdrive_speed := 0.0
+@export var overdrive_health := 0.0
+@export var speedometer_kph := 240.0
 @export var default_paint := Color("#c93736")
 @export var exhaust_offset := Vector3(0.59, 0.36, 2.54)
 @export var showroom_framing := Vector2(-1.68, 1.22)
@@ -38,3 +42,6 @@ extends Resource
 @export var driver_eye := Vector3(-0.29, 1.06, -0.29)
 @export_range(0, 5) var handling_rating := 4
 @export_range(0, 5) var drift_rating := 4
+
+func uses_overdrive() -> bool:
+	return overdrive_speed > top_speed

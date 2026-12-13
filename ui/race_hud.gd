@@ -4,6 +4,7 @@ extends Control
 signal action(event: String)
 
 const NITRO_SEGMENTS := 3
+const EngineMeter := preload("res://ui/engine_meter.gd")
 
 var map: RaceMap
 var speed: Label
@@ -15,6 +16,7 @@ var notice: Label
 var nitro_segments: Array[ProgressBar] = []
 var nitro_title: Label
 var nitro_level: Label
+var engine_meter: EngineMeter
 var health_status: Label
 var health_value: Label
 var health_bar: ProgressBar
@@ -39,10 +41,13 @@ var _view_hint_until := 0
 var _drift_help_button: Button
 var touch: RaceTouchDrive
 
-func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings) -> void:
+func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings, overdrive := false) -> void:
 	_practice = lap_count == 0
 	_lap_count = lap_count
 	var mobile := OS.has_feature("android")
+	if overdrive:
+		engine_meter = EngineMeter.new()
+		add_child(engine_meter)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var timing := RaceUI.card(self, Rect2(0.032, 0.052, 0.23, 0.0), Vector4.ZERO, 0.82, 3)
 	var header := RaceUI.box_horizontal()
@@ -159,6 +164,7 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	if mobile:
 		get_viewport().size_changed.connect(_fit_safe_area)
 		touch = RaceTouchDrive.new()
+		touch.coast_pedal = overdrive
 		touch.hide()
 		add_child(touch)
 		touch.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -193,14 +199,19 @@ func update_key_labels(keys: RaceKeyBindings) -> void:
 	]
 	nitro_title.text = _boost_hint
 
-func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int, position: int,
-		count: int, marks: Array, record: float, finish_remaining: float) -> void:
-	speed.text = "%03d" % roundi(car.velocity.length() * 3.6)
-	_update_health(car)
+func _update_charge(car: RacerSim.Car, elapsed: float) -> void:
+	var amount := car.overdrive_charge if engine_meter else car.nitro
 	for i in nitro_segments.size():
 		var segment := nitro_segments[i]
-		segment.value = car.nitro - i * segment.max_value
-	nitro_level.text = "%d%%" % floori(car.nitro / RacerSim.NITRO_CAPACITY * 100.0)
+		segment.value = amount - i * segment.max_value
+	nitro_level.text = "%d%%" % floori(amount / RacerSim.NITRO_CAPACITY * 100.0)
+	if engine_meter:
+		engine_meter.update_engine(car)
+		if car.overdriven():
+			nitro_title.text = "超频  ·  %d km/h" % roundi(car.speed_limit() * 3.6)
+		else:
+			nitro_title.text = "漂移蓄能" if car.drifting else "超频蓄能"
+		return
 	nitro_title.text = "正在加速" if car.boost else _boost_hint
 	if car.drifting and car.drift_hold > 0.0:
 		nitro_title.text = _drift_hint if car.nitro > RacerSim.NITRO_MIN else "漂移蓄能"
@@ -209,6 +220,12 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 		_refill_until = elapsed + 1.4
 	if elapsed < _refill_until:
 		nitro_title.text = "氮气已充满"
+
+func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int, position: int,
+		count: int, marks: Array, record: float, finish_remaining: float) -> void:
+	speed.text = "%03d" % roundi(car.velocity.length() * 3.6)
+	_update_health(car)
+	_update_charge(car, elapsed)
 	lap.text = "计时赛  ·  第 %d 圈" % (car.laps + 1) if _practice else \
 		"第 %d / %d 圈" % [mini(_lap_count, car.laps + 1), _lap_count]
 	place.text = "" if _practice else "P%d / %d" % [position, count]
@@ -221,6 +238,8 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 	_view_hint.visible = Time.get_ticks_msec() < _view_hint_until
 	fps.text = "%d FPS" % Engine.get_frames_per_second()
 	notice.text = ""
+	if engine_meter:
+		notice.add_theme_color_override("font_color", EngineMeter.COLORS.back() if car.engine_failed else RaceUI.AMBER)
 	if phase == RoadRace.Stage.WAITING:
 		notice.text = "等待车手进入赛道…"
 	elif phase == RoadRace.Stage.COUNTDOWN:
@@ -229,6 +248,8 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 		counter.text = "GO" if elapsed < 0.8 else ""
 		if car.wrecked():
 			var cause := "主动自毁" if car.self_destructed else "车辆撞毁"
+			if car.engine_failed:
+				cause = "发动机过热报废"
 			notice.text = "%s  ·  %d 秒后回检查点" % [cause, maxi(1, ceili(car.wreck_seconds_left))]
 		elif car.wrong_way:
 			notice.text = _reset_hint
@@ -243,14 +264,14 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 
 func _update_health(car: RacerSim.Car) -> void:
 	health_bar.value = car.health_ratio()
-	health_value.text = "%d / %d" % [ceili(car.health), roundi(car.spec.max_health)]
+	health_value.text = "%d / %d" % [ceili(car.health), roundi(car.max_health())]
 	var condition := car.condition()
 	if condition == _previous_condition:
 		return
 	_previous_condition = condition
 	match condition:
 		RacerSim.Condition.WRECKED:
-			health_status.text = "车辆撞毁"
+			health_status.text = "发动机报废" if car.engine_failed else "车辆撞毁"
 			_health_fill.bg_color = RaceUI.MUTED
 		RacerSim.Condition.CRITICAL:
 			health_status.text = "严重受损"

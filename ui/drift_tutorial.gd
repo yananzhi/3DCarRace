@@ -15,7 +15,7 @@ var _lesson: int = DriftDemo.Lesson.START
 var _seconds := 0.0
 var _playing := true
 
-func setup(keys: RaceKeyBindings) -> void:
+func setup(keys: RaceKeyBindings, overdrive := false) -> void:
 	mouse_filter = MOUSE_FILTER_STOP
 	var shade := ColorRect.new()
 	shade.color = Color("#0c0b13dc")
@@ -41,15 +41,17 @@ func setup(keys: RaceKeyBindings) -> void:
 		_tabs.append(item)
 
 	if not OS.has_feature("android"):
-		var binds := "加速 [%s]    左转 [%s]    右转 [%s]    脚刹 [%s]    氮气 [%s]" % [
+		var binds := "加速 [%s]    左转 [%s]    右转 [%s]    脚刹 [%s]" % [
 			keys.main_label(RaceKeyBindings.Action.THROTTLE), keys.main_label(RaceKeyBindings.Action.LEFT),
-			keys.main_label(RaceKeyBindings.Action.RIGHT), keys.main_label(RaceKeyBindings.Action.BRAKE),
-			keys.main_label(RaceKeyBindings.Action.BOOST)]
+			keys.main_label(RaceKeyBindings.Action.RIGHT), keys.main_label(RaceKeyBindings.Action.BRAKE)]
+		if not overdrive:
+			binds += "    氮气 [%s]" % keys.main_label(RaceKeyBindings.Action.BOOST)
 		var key_hint := RaceUI.label(binds, 17, RaceUI.SUBTLE)
 		key_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		content.add_child(key_hint)
 
 	_demo = DriftDemo.new()
+	_demo.overdrive = overdrive
 	_demo.size_flags_vertical = SIZE_EXPAND_FILL
 	_demo.custom_minimum_size.y = 186
 	content.add_child(_demo)
@@ -92,7 +94,7 @@ func _restart() -> void:
 	_update_frame()
 
 func _toggle_play() -> void:
-	if _seconds >= float(DriftDemo.DURATIONS[_lesson]):
+	if _seconds >= _demo.duration():
 		_restart()
 	else:
 		_set_playing(not _playing)
@@ -105,10 +107,10 @@ func _set_playing(enabled: bool) -> void:
 func _update_frame() -> void:
 	_demo.set_frame(_lesson, _seconds)
 	_instruction.text = _demo.instruction()
-	_progress.value = 100.0 * _seconds / float(DriftDemo.DURATIONS[_lesson])
+	_progress.value = 100.0 * _seconds / _demo.duration()
 
 func _process(delta: float) -> void:
-	var duration: float = DriftDemo.DURATIONS[_lesson]
+	var duration := _demo.duration()
 	_seconds = minf(duration, _seconds + delta)
 	_update_frame()
 	if _seconds >= duration:

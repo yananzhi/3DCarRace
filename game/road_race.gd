@@ -181,7 +181,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		add_child(camera)
 		var cockpit := RaceCockpit.new()
 		cockpit.name = "DriverCockpit"
-		var mirror_distance := 170.0 if track_spec.night_lighting and profile.quality == 0 else 280.0
+		var mirror_distance := 105.0 if profile.quality == 0 else 155.0
 		if cockpit.setup(cars[id].spec, paints[id], roster[id].get("paint", CarCatalog.FACTORY_PAINT), mirror_distance):
 			_cockpit = cockpit
 			_cockpit.set_active(false)
@@ -194,11 +194,11 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		effects.setup(profile.quality)
 		audio = RaceSound.new()
 		add_child(audio)
-		audio.setup(track_spec.music, profile.music_volume)
+		audio.setup(track_spec.music, profile.music_volume, cars[id].spec.v8_sound)
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	RaceUI.fit_android_safe_area(hud)
-	hud.setup(track, track_spec, sim.target_laps, profile.keys)
+	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive())
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
@@ -286,7 +286,7 @@ func _warm_race_graphics() -> void:
 		_update_camera(car, 0.0, true)
 	var lamps_were_on := car.lamps
 	car.lamps = false
-	car.boost = true
+	car.boost = not car.spec.uses_overdrive()
 	rig.set_wrecked(true)
 	rig.apply_lights(car.lamps, car.brake, true)
 	rig.animate_drive(0.0, car)
@@ -504,7 +504,9 @@ func gather_input() -> Array:
 		var pedal := hud.touch.pedal
 		var brake := pedal == RaceTouchDrive.Pedal.BRAKE
 		_steering_input = hud.touch.steering * profile.steering_sensitivity
-		return [_steering_input, not brake, false, false, pedal == RaceTouchDrive.Pedal.BOOST,
+		var upper := pedal == RaceTouchDrive.Pedal.BOOST
+		return [_steering_input, not brake and not (upper and hud.touch.coast_pedal),
+			false, false, upper and not hud.touch.coast_pedal,
 			lamps, reset_token, brake]
 	var keys := profile.keys
 	var left := keys.held(RaceKeyBindings.Action.LEFT)
@@ -593,8 +595,8 @@ func accept_snapshot(state: Dictionary) -> void:
 		var car: RacerSim.Car = cars[peer]
 		var before := car.position
 		car.apply_snapshot(state["cars"][peer])
-		if not sim.body_damage and not car.self_destructed:
-			car.health = car.spec.max_health
+		if not sim.body_damage and not car.self_destructed and not car.engine_failed:
+			car.health = car.max_health()
 			car.wreck_seconds_left = 0.0
 		if peer == id:
 			_server_impact_count = car.impact_count
@@ -708,7 +710,10 @@ func _update_vehicle_visuals(delta: float) -> void:
 			var strength := hit_kick.length()
 			_kick_camera(hit_kick, strength)
 			audio.bump(strength)
-		rig.update_damage_smoke(car.condition(), nearby, profile.quality)
+		var smoke := car.condition()
+		if car.overdriven() and car.engine_stage() >= 4 and smoke < RacerSim.Condition.CRITICAL:
+			smoke = RacerSim.Condition.CRITICAL if car.engine_stage() == 5 else RacerSim.Condition.DAMAGED
+		rig.update_damage_smoke(smoke, nearby, profile.quality)
 		rig.animate_drive(delta, car)
 
 func _update_wreck_burst(peer: int, car: RacerSim.Car) -> void:
@@ -1062,9 +1067,9 @@ func _apply_damage_rule(enabled: bool) -> void:
 	sim.body_damage = enabled
 	if not enabled:
 		for car: RacerSim.Car in cars.values():
-			if car.self_destructed:
+			if car.self_destructed or car.engine_failed:
 				continue
-			car.health = car.spec.max_health
+			car.health = car.max_health()
 			car.wreck_seconds_left = 0.0
 	if hud:
 		hud.set_body_damage(enabled)
