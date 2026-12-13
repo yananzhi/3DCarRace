@@ -8,7 +8,7 @@ const NITRO_JET := preload("res://game/audio/nitro_jet.wav")
 const NITRO_RELEASE := preload("res://game/audio/nitro_release.wav")
 const QUIET_DB := -68.0
 const MUSIC_MAX_DB := -10.0
-const OVERDRIVE_ENGINE_GAIN_DB := 8.0
+const OVERDRIVE_ENGINE_GAIN_DB := 11.0
 const UPSHIFT_SPEEDS: Array[float] = [0.19, 0.33, 0.49, 0.65, 0.81]
 const IDLE_REVS := 0.13
 var motor: AudioStreamPlayer
