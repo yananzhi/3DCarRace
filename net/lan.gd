@@ -24,6 +24,7 @@ const OFFER := "DUSKRIDGE_ROOM/%d:" % VERSION
 # The build before U9 Xtreme had the first seven entries. Cars are append-only.
 const LEGACY_CAR_COUNT := 7
 const CATALOG_PREFIX := "CARS:"
+const VORTEX_SUPPORT := "ford_mustang_boss_429@vortex"
 const LanTrace := preload("res://net/lan_trace.gd")
 const TRACE_SLOW_SPAN_US := 8_000
 
@@ -71,6 +72,8 @@ func _ready() -> void:
 	for car in CarCatalog.CARS:
 		_local_cars.append(car.id)
 	_legacy_cars = _local_cars.slice(0, LEGACY_CAR_COUNT)
+	# A capability alongside the car IDs lets mixed rooms keep the original Boss rules.
+	_local_cars.append(VORTEX_SUPPORT)
 	(multiplayer as SceneMultiplayer).peer_packet.connect(_receive_catalog)
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
@@ -362,6 +365,12 @@ func can_select_car(car_id: String) -> bool:
 		if car_id not in row.get("cars", _legacy_cars):
 			return false
 	return CarCatalog.has_car(car_id)
+
+static func supports_vortex(entries: Dictionary) -> bool:
+	for peer: int in entries:
+		if peer > 0 and VORTEX_SUPPORT not in entries[peer].get("cars", PackedStringArray()):
+			return false
+	return true
 
 @rpc("any_peer", "call_remote", "reliable")
 func _hello(version: int, car_id: String, paint_id: String) -> void:

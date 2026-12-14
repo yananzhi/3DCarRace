@@ -3,7 +3,7 @@ extends Control
 
 signal action(event: String)
 
-enum Pedal { BOOST, BRAKE }
+enum Pedal { BOOST, BRAKE, COAST }
 
 const PEDAL_LABELS := ["氮气", "脚刹"]
 const PEDAL_COLORS := [RaceUI.ICE, RaceUI.AMBER]
@@ -16,6 +16,12 @@ const ACTIONS := ["toggle_pause", "camera", "lights", "reset"]
 var steering := 0.0
 var pedal := -1
 var coast_pedal := false
+var vortex_unlocked := false:
+	set(value):
+		if vortex_unlocked != value:
+			vortex_unlocked = value
+			queue_redraw()
+var _coast_zone := Rect2()
 var _steering_finger := -1
 var _pedal_fingers: Dictionary[int, int] = {}
 var _origin_x := 0.0
@@ -65,6 +71,7 @@ func _layout() -> void:
 	_pedal_zones.clear()
 	_pedal_zones.append(Rect2(right, brake_y - PEDAL_GAP - boost_height, width, boost_height))
 	_pedal_zones.append(Rect2(right, brake_y, width, brake_height))
+	_coast_zone = Rect2(right - 164.0, _pedal_zones[0].get_center().y - 55.0, 136.0, 110.0)
 
 	_action_zones.clear()
 	var gap := 14.0
@@ -114,7 +121,11 @@ func _input(event: InputEvent) -> void:
 		if drag.index == _steering_finger:
 			steering = clampf((drag.position.x - _origin_x) / _steering_travel, -1.0, 1.0)
 		elif _pedal_fingers.has(drag.index):
-			_pedal_fingers[drag.index] = _pedal_at(drag.position)
+			var next := _pedal_at(drag.position)
+			# A finger already coasting when the button changes must lift before firing.
+			if _pedal_fingers[drag.index] == Pedal.COAST and next == Pedal.BOOST:
+				return
+			_pedal_fingers[drag.index] = next
 			_update_pedal()
 		else:
 			return
@@ -148,8 +159,12 @@ func _touch(event: InputEventScreenTouch) -> bool:
 	return true
 
 func _pedal_at(point: Vector2) -> int:
+	if vortex_unlocked and _coast_zone.grow(PEDAL_TOUCH_PADDING).has_point(point):
+		return Pedal.COAST
 	for index in _pedal_zones.size():
 		if _pedal_zones[index].grow(PEDAL_TOUCH_PADDING).has_point(point):
+			if index == Pedal.BOOST and coast_pedal and not vortex_unlocked:
+				return Pedal.COAST
 			return index
 	return -1
 
@@ -159,7 +174,9 @@ func _update_pedal() -> void:
 		if held == Pedal.BRAKE:
 			pedal = Pedal.BRAKE
 			return
-		if held == Pedal.BOOST:
+		if held == Pedal.COAST:
+			pedal = Pedal.COAST
+		elif held == Pedal.BOOST and pedal != Pedal.COAST:
 			pedal = Pedal.BOOST
 
 func _rail_center() -> Vector2:
@@ -172,6 +189,10 @@ func _draw() -> void:
 	_draw_steering()
 	for index in _pedal_zones.size():
 		_draw_pedal(index)
+	if vortex_unlocked:
+		var held := pedal == Pedal.COAST
+		draw_style_box(_pressed_styles[Pedal.BOOST] if held else _pedal_styles[Pedal.BOOST], _coast_zone)
+		_draw_caption("松油", _coast_zone, 32, RaceUI.INK if held else RaceUI.TEXT)
 	for index in _action_zones.size():
 		draw_style_box(_action_style, _action_zones[index])
 		_draw_caption(ACTION_LABELS[index], _action_zones[index], 20, RaceUI.TEXT)
@@ -202,7 +223,8 @@ func _draw_steering() -> void:
 		_steering_panel.size.x, 24.0), 17, RaceUI.SUBTLE)
 
 func _draw_pedal(index: int) -> void:
-	var pressed := index == pedal
+	var coast := index == Pedal.BOOST and coast_pedal and not vortex_unlocked
+	var pressed := pedal == Pedal.COAST if coast else index == pedal
 	var box := _pedal_zones[index]
 	if pressed:
 		box.position.y += 4.0 * PEDAL_SCALE
@@ -214,7 +236,7 @@ func _draw_pedal(index: int) -> void:
 	draw_set_transform(center, 0.0, Vector2.ONE * PEDAL_SCALE)
 	draw_line(Vector2(-46.0, 0.0), Vector2(-35.0, 0.0), Color(ink, 0.65), 2.0, true)
 	draw_line(Vector2(35.0, 0.0), Vector2(46.0, 0.0), Color(ink, 0.65), 2.0, true)
-	if index == Pedal.BOOST and coast_pedal:
+	if coast:
 		for y in [-9, 4]:
 			draw_polyline(PackedVector2Array([Vector2(-15,y), Vector2(0,y+9), Vector2(15,y)]), ink, 3.0, true)
 	elif index == Pedal.BOOST:
@@ -231,7 +253,9 @@ func _draw_pedal(index: int) -> void:
 			var x := -groove * 0.17
 			draw_line(Vector2(x - 7.0, groove), Vector2(x + 7.0, groove), ink, 2.0, true)
 	draw_set_transform(Vector2.ZERO)
-	var caption: String = "松油" if index == Pedal.BOOST and coast_pedal else PEDAL_LABELS[index]
+	var caption: String = "松油" if coast else PEDAL_LABELS[index]
+	if index == Pedal.BOOST and vortex_unlocked:
+		caption = "超涡旋"
 	_draw_caption(caption, Rect2(box.position.x, box.position.y + box.size.y * 0.61,
 		box.size.x, box.size.y * 0.29), roundi(22.0 * PEDAL_SCALE), RaceUI.INK if pressed else RaceUI.TEXT)
 

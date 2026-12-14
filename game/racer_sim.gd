@@ -8,6 +8,10 @@ const CONTACT_STEPS := 3
 const CONTACT_SKIN := 0.005
 const NITRO_MIN := 0.01
 const NITRO_CAPACITY := 3.0
+const VORTEX_CHARGE_RATE := 0.75
+const VORTEX_LENGTH := 14.0
+const VORTEX_RADIUS := 0.52
+const VORTEX_DAMAGE_TICKS := 6 # 0.1 seconds at 60 Hz
 const ENGINE_HEAT_CAPACITY := 2.0
 const CORNER_HEAT_SCALE := 0.5
 const DERATE_HEAT := 0.5
@@ -69,11 +73,19 @@ class Car extends RefCounted:
 	var wreck_count := 0
 	var self_destructed := false
 	var overdrive_charge := 0.0
+	var overdrive_active := false
+	var vortex_enabled := true
+	var in_vortex := false
+	var vortex_ticks := 0
+	var vortex_wreck := false
 	var engine_heat := 0.0
 	var engine_failed := false
 
 	func overdriven() -> bool:
-		return overdrive_charge >= NITRO_CAPACITY
+		return overdrive_active
+
+	func vortex_unlocked() -> bool:
+		return overdrive_active and vortex_enabled
 
 	func max_health() -> float:
 		return spec.overdrive_health if overdriven() else spec.max_health
@@ -83,9 +95,14 @@ class Car extends RefCounted:
 			return
 		if not spec.uses_overdrive():
 			nitro = minf(NITRO_CAPACITY, nitro + amount)
+		elif vortex_unlocked():
+			nitro = minf(NITRO_CAPACITY, nitro + amount * VORTEX_CHARGE_RATE)
 		elif not overdriven():
 			overdrive_charge = minf(NITRO_CAPACITY, overdrive_charge + amount)
-			if overdriven():
+			if overdrive_charge >= NITRO_CAPACITY:
+				overdrive_active = true
+				overdrive_charge = 0.0
+				nitro = 0.0
 				# Retain damage already sustained when the extra capacity comes online.
 				health += spec.overdrive_health - spec.max_health
 
@@ -138,7 +155,8 @@ class Car extends RefCounted:
 	func serialize() -> Array:
 		var flags := (1 if drifting else 0) | (2 if boost else 0) | (4 if brake else 0) \
 			| (8 if lamps else 0) | (16 if dirt else 0) | (32 if wrong_way else 0) \
-			| (64 if retired else 0) | (128 if started_lap else 0) | (256 if self_destructed else 0)
+			| (64 if retired else 0) | (128 if started_lap else 0) | (256 if self_destructed else 0) \
+			| (512 if in_vortex else 0) | (1024 if vortex_wreck else 0)
 		var state := [position, velocity, yaw, turn, wheel_speed, nitro, flags, track_s, lateral,
 			progress, laps, next_gate, safe_s, safe_lane, lap_started_at, last_lap, best_lap,
 			finished_at, reset_seen, reset_until, penalty, slide_amount, impact_spin, impact_strength, impact_count,
@@ -146,7 +164,8 @@ class Car extends RefCounted:
 			health, wreck_seconds_left, wreck_count, impact_kick]
 		# Keep the existing wire format for all cars shared with older peers.
 		if spec.uses_overdrive():
-			state.append_array([overdrive_charge, engine_heat, engine_failed])
+			# The full charge value still denotes a latched overdrive on the wire.
+			state.append_array([NITRO_CAPACITY if overdriven() else overdrive_charge, engine_heat, engine_failed])
 		return state
 
 	func apply_snapshot(data: Array) -> void:
@@ -166,6 +185,8 @@ class Car extends RefCounted:
 		retired = bool(flags & 64)
 		started_lap = bool(flags & 128)
 		self_destructed = bool(flags & 256)
+		in_vortex = bool(flags & 512)
+		vortex_wreck = bool(flags & 1024)
 		track_s = data[7]
 		lateral = data[8]
 		progress = data[9]
@@ -195,7 +216,8 @@ class Car extends RefCounted:
 		wreck_count = data[33]
 		impact_kick = data[34]
 		if spec.uses_overdrive():
-			overdrive_charge = data[35]
+			overdrive_active = data[35] >= NITRO_CAPACITY
+			overdrive_charge = 0.0 if overdriven() else data[35]
 			engine_heat = data[36]
 			engine_failed = data[37]
 
@@ -260,6 +282,8 @@ func _place(car: Car, distance: float, lane: float) -> void:
 	car.drifting = false
 	car.dirt = false
 	car.boost = false
+	car.in_vortex = false
+	car.vortex_ticks = 0
 	car.brake = false
 	car.wrong_way = false
 	car.slide_amount = 0.0
@@ -288,6 +312,7 @@ func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
 	var previous := PackedFloat32Array()
 	for peer: int in cars:
 		var car: Car = cars[peer]
+		car.in_vortex = false
 		var start := car.track_s
 		if _drive(car, commands[peer], elapsed):
 			moving.append(car)
@@ -299,6 +324,46 @@ func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
 			_solve_contacts(moving)
 	for i in moving.size():
 		_finish_step(moving[i], previous[i], elapsed, true)
+	if authoritative_damage:
+		_update_vortex(moving)
+
+func _update_vortex(moving: Array[Car]) -> void:
+	# Resolve all overlapping jets first so a car takes at most one hit per interval.
+	for source in moving:
+		if not source.boost or not source.vortex_unlocked() or source.finished_at > 0.0:
+			continue
+		var pose := track.surface_basis_at(source.track_s, source.yaw)
+		var exhaust := source.spec.exhaust_offset
+		var origin := source.position + pose.z * exhaust.z + pose.y * exhaust.y
+		var offset := pose.x * exhaust.x
+		var trail := pose.z * VORTEX_LENGTH + pose.y * 0.24
+		for target in moving:
+			if target == source or target.in_vortex or target.wrecked() or target.finished_at > 0.0:
+				continue
+			var relative := origin - target.position
+			if relative.length_squared() > (VORTEX_LENGTH + 5.0) ** 2:
+				continue
+			# Test both exhaust paths against the actual footprint in the target's road plane.
+			var local := track.surface_basis_at(target.track_s, target.yaw).transposed()
+			var half_size := target.spec.collision_half_size
+			var body := AABB(Vector3(-half_size.x, 0.0, -half_size.y),
+				Vector3(2.0 * half_size.x, target.spec.driver_eye.y, 2.0 * half_size.y)).grow(VORTEX_RADIUS)
+			var left := local * (relative - offset)
+			var right := local * (relative + offset)
+			var span := local * trail
+			target.in_vortex = body.intersects_segment(left, left + span) != null \
+				or body.intersects_segment(right, right + span) != null
+	for car in moving:
+		if not body_damage or not car.in_vortex:
+			car.vortex_ticks = 0
+			continue
+		car.vortex_ticks += 1
+		if car.vortex_ticks >= VORTEX_DAMAGE_TICKS:
+			car.vortex_ticks = 0
+			car.health = maxf(0.0, car.health - (1.0 if car.spec.id == "bastion_apc" else 3.0))
+			if car.wrecked():
+				car.vortex_wreck = true
+				_wreck(car, false)
 
 func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	car.lamps = bool(command[5]) and not car.wrecked()
@@ -315,6 +380,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 				car.health = car.spec.max_health
 				car.self_destructed = false
 				car.engine_failed = false
+				car.vortex_wreck = false
 				car.nitro = 0.0 if car.spec.uses_overdrive() else 0.32
 				car.reset_until = elapsed + 1.2
 		return false
@@ -357,7 +423,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	var longitudinal := initial_longitudinal
 	var initial_lateral := car.velocity.dot(lateral_axis)
 	car.dirt = absf(car.lateral) > track.half_width_at(old_s) - 0.25
-	car.boost = bool(command[4]) and not spec.uses_overdrive() and longitudinal >= -0.3 and not foot_brake \
+	car.boost = bool(command[4]) and (not spec.uses_overdrive() or car.vortex_unlocked()) and longitudinal >= -0.3 and not foot_brake \
 		and not car.dirt and car.nitro > NITRO_MIN
 	var hand := bool(command[3]) and not car.boost
 	var can_drift := not car.boost and not car.dirt \
@@ -719,7 +785,12 @@ func self_destruct(car: Car, expected_wreck_count: int) -> void:
 		_wreck(car, true)
 
 func _wreck(car: Car, voluntary: bool) -> void:
+	if car.spec.uses_overdrive():
+		car.nitro = 0.0
+	car.overdrive_active = false
 	car.overdrive_charge = 0.0
+	car.in_vortex = false
+	car.vortex_ticks = 0
 	car.engine_heat = 0.0
 	car.health = 0.0
 	car.self_destructed = voluntary

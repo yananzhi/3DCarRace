@@ -152,10 +152,12 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	add_child(pickups)
 	if is_practice or human_count != 2:
 		pickups.setup(track, track_spec.nitro_pickups, has_graphics)
+	var vortex_enabled := is_practice or RaceLan.supports_vortex(entries)
 	for peer: int in entries:
 		var row: Dictionary = roster[peer]
 		var spec := CarCatalog.get_car(row["car"])
 		var car := sim.spawn(spec, int(row["slot"]))
+		car.vortex_enabled = vortex_enabled
 		cars[peer] = car
 		latest_sequence[peer] = 0
 		driving_input[peer] = RacerSim.neutral()
@@ -285,8 +287,12 @@ func _warm_race_graphics() -> void:
 		_place_warmup_rig(rig, car.track_s + NIGHT_WARMUP_AHEAD)
 		_update_camera(car, 0.0, true)
 	var lamps_were_on := car.lamps
+	for rival: RacerSim.Car in cars.values():
+		if rival != car and rival.spec.uses_overdrive() and rival.vortex_enabled:
+			hud.update_vortex_glare(true, 1.0)
+			break
 	car.lamps = false
-	car.boost = not car.spec.uses_overdrive()
+	car.boost = true
 	rig.set_wrecked(true)
 	rig.apply_lights(car.lamps, car.brake, true)
 	rig.animate_drive(0.0, car)
@@ -298,6 +304,7 @@ func _warm_race_graphics() -> void:
 		if not is_inside_tree():
 			return
 	car.lamps = lamps_were_on
+	hud.update_vortex_glare(false, 1.0)
 	car.boost = false
 	rig.set_wrecked(false)
 	rig.apply_lights(car.lamps, car.brake, true)
@@ -381,6 +388,8 @@ func _warm_first_contact(rig: RoadCarVisual) -> void:
 			var offset := Vector3((poses.size() % 3 - 1) * 2.0, 0, -gap)
 			vehicle.transform = rig.transform.translated_local(offset)
 		vehicle.apply_lights(true, true, true)
+		if vehicle.spec.uses_overdrive():
+			vehicle.set_jets(true)
 		vehicle.warm_damage_effects(profile.quality, RacerSim.Condition.DAMAGED)
 	effects.warm_road_contact(rig.global_transform)
 	await audio.warm_collision_sounds()
@@ -394,6 +403,7 @@ func _warm_first_contact(rig: RoadCarVisual) -> void:
 		var vehicle: RoadCarVisual = visuals[peer]
 		var car: RacerSim.Car = cars[peer]
 		vehicle.stop_damage_effects()
+		vehicle.set_jets(false)
 		vehicle.transform = poses[peer]
 		vehicle.apply_lights(car.lamps, car.brake, true)
 	effects.finish_contact_warmup()
@@ -504,9 +514,9 @@ func gather_input() -> Array:
 		var pedal := hud.touch.pedal
 		var brake := pedal == RaceTouchDrive.Pedal.BRAKE
 		_steering_input = hud.touch.steering * profile.steering_sensitivity
-		var upper := pedal == RaceTouchDrive.Pedal.BOOST
-		return [_steering_input, not brake and not (upper and hud.touch.coast_pedal),
-			false, false, upper and not hud.touch.coast_pedal,
+		var coast := pedal == RaceTouchDrive.Pedal.COAST
+		return [_steering_input, not brake and not coast,
+			false, false, pedal == RaceTouchDrive.Pedal.BOOST,
 			lamps, reset_token, brake]
 	var keys := profile.keys
 	var left := keys.held(RaceKeyBindings.Action.LEFT)
@@ -741,7 +751,7 @@ func _prioritize_night_beams(me: RacerSim.Car) -> void:
 		rig.prioritize_road_lights(0.0)
 		var other: RacerSim.Car = cars[peer]
 		var distance := other.position.distance_to(me.position)
-		if other.lamps and not other.retired and distance < 65.0:
+		if (other.lamps or (other.boost and other.vortex_unlocked())) and not other.retired and distance < 65.0:
 			nearby.append(peer)
 			distances[peer] = distance
 	nearby.sort_custom(func(a: int, b: int) -> bool: return distances[a] < distances[b])
@@ -825,6 +835,7 @@ func _update_race_frame(delta: float) -> void:
 	_tremor_phase += delta * 48.0
 	_update_vehicle_visuals(delta)
 	if camera:
+		hud.update_vortex_glare(me.in_vortex and stage == Stage.RUNNING and not paused_menu, delta)
 		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
 		_update_camera(me, delta)
 		_adjust_render_scale(delta)
@@ -1067,8 +1078,10 @@ func _apply_damage_rule(enabled: bool) -> void:
 	sim.body_damage = enabled
 	if not enabled:
 		for car: RacerSim.Car in cars.values():
+			car.vortex_ticks = 0
 			if car.self_destructed or car.engine_failed:
 				continue
+			car.vortex_wreck = false
 			car.health = car.max_health()
 			car.wreck_seconds_left = 0.0
 	if hud:

@@ -32,6 +32,11 @@ var fps: Label
 var _practice := false
 var _lap_count := 3
 var _boost_hint := ""
+var _vortex_hint := ""
+var _was_overdriven := false
+var _overdrive_notice_until := 0.0
+var _reserve_fill: StyleBoxFlat
+var _glare: ColorRect
 var _drift_hint := ""
 var _reset_hint := ""
 var _reported_pickups := 0
@@ -45,6 +50,15 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	_practice = lap_count == 0
 	_lap_count = lap_count
 	var mobile := OS.has_feature("android")
+	_glare = ColorRect.new()
+	_glare.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var flare := ShaderMaterial.new()
+	flare.shader = preload("res://ui/vortex_glare.gdshader")
+	_glare.material = flare
+	_glare.modulate.a = 0.0
+	_glare.hide()
+	add_child(_glare)
+	_glare.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	if overdrive:
 		engine_meter = EngineMeter.new()
 		add_child(engine_meter)
@@ -101,7 +115,7 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	var reserve := RaceUI.box_horizontal(4)
 	dash.add_child(reserve)
 	var empty := RaceUI.flat(Color("#483953"), Color.TRANSPARENT, 1)
-	var full := RaceUI.flat(RaceUI.ICE, Color.TRANSPARENT, 1)
+	_reserve_fill = RaceUI.flat(RaceUI.ICE, Color.TRANSPARENT, 1)
 	for i in NITRO_SEGMENTS:
 		var segment := ProgressBar.new()
 		segment.max_value = RacerSim.NITRO_CAPACITY / NITRO_SEGMENTS
@@ -109,7 +123,7 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 		segment.custom_minimum_size.y = 8
 		segment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		segment.add_theme_stylebox_override("background", empty)
-		segment.add_theme_stylebox_override("fill", full)
+		segment.add_theme_stylebox_override("fill", _reserve_fill)
 		segment.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		reserve.add_child(segment)
 		nitro_segments.append(segment)
@@ -147,7 +161,7 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	notice.add_theme_color_override("font_outline_color", RaceUI.INK)
 	notice.add_theme_constant_override("outline_size", 9)
 	add_child(notice)
-	RaceUI.anchors(notice, Rect2(0.24, 0.15, 0.52, 0.095))
+	RaceUI.anchors(notice, Rect2(0.24, 0.22 if mobile and overdrive else 0.15, 0.52, 0.095))
 
 	early_hint = RaceUI.label("", 15)
 	early_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -160,7 +174,8 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	_view_hint.add_theme_color_override("font_outline_color", RaceUI.INK)
 	_view_hint.add_theme_constant_override("outline_size", 7)
 	add_child(_view_hint)
-	RaceUI.anchors(_view_hint, Rect2(0.33, 0.12 if mobile else 0.085, 0.34, 0.055))
+	var view_hint_top := 0.28 if mobile and overdrive else (0.12 if mobile else 0.085)
+	RaceUI.anchors(_view_hint, Rect2(0.33, view_hint_top, 0.34, 0.055))
 	if mobile:
 		get_viewport().size_changed.connect(_fit_safe_area)
 		touch = RaceTouchDrive.new()
@@ -174,12 +189,19 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 func _fit_safe_area() -> void:
 	RaceUI.fit_android_safe_area(self)
 
+func update_vortex_glare(exposed: bool, delta: float) -> void:
+	if not exposed and not _glare.visible:
+		return
+	_glare.modulate.a = move_toward(_glare.modulate.a, 1.0 if exposed else 0.0, delta * (14.0 if exposed else 5.0))
+	_glare.visible = _glare.modulate.a > 0.0
+
 func flash_view(title: String) -> void:
 	_view_hint.text = title
 	_view_hint.show()
 	_view_hint_until = Time.get_ticks_msec() + 1550
 
 func update_key_labels(keys: RaceKeyBindings) -> void:
+	_vortex_hint = "超涡旋氮气" if touch else "超涡旋  /  " + keys.main_label(RaceKeyBindings.Action.BOOST)
 	if touch:
 		_boost_hint = "氮气"
 		_drift_hint = "漂移蓄能"
@@ -200,15 +222,30 @@ func update_key_labels(keys: RaceKeyBindings) -> void:
 	nitro_title.text = _boost_hint
 
 func _update_charge(car: RacerSim.Car, elapsed: float) -> void:
-	var amount := car.overdrive_charge if engine_meter else car.nitro
+	var amount := car.overdrive_charge if engine_meter and not car.overdriven() else car.nitro
 	for i in nitro_segments.size():
 		var segment := nitro_segments[i]
 		segment.value = amount - i * segment.max_value
 	nitro_level.text = "%d%%" % floori(amount / RacerSim.NITRO_CAPACITY * 100.0)
 	if engine_meter:
 		engine_meter.update_engine(car)
-		if car.overdriven():
-			nitro_title.text = "超频  ·  %d km/h" % roundi(car.speed_limit() * 3.6)
+		if _was_overdriven != car.overdriven():
+			_was_overdriven = car.overdriven()
+			_overdrive_notice_until = elapsed + 2.4 if _was_overdriven else 0.0
+			_reserve_fill.bg_color = RaceUI.AMBER if car.vortex_unlocked() else RaceUI.ICE
+			nitro_title.add_theme_color_override("font_color", _reserve_fill.bg_color)
+			nitro_level.add_theme_color_override("font_color", _reserve_fill.bg_color)
+			if touch:
+				touch.vortex_unlocked = car.vortex_unlocked()
+		if car.vortex_unlocked():
+			if car.boost:
+				nitro_title.text = "超涡旋喷射中"
+			elif car.nitro <= RacerSim.NITRO_MIN or car.drifting:
+				nitro_title.text = "漂移蓄能  ·  超涡旋"
+			else:
+				nitro_title.text = _vortex_hint
+		elif car.overdriven():
+			nitro_title.text = "本局仅支持超频"
 		else:
 			nitro_title.text = "漂移蓄能" if car.drifting else "超频蓄能"
 		return
@@ -250,11 +287,17 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 			var cause := "主动自毁" if car.self_destructed else "车辆撞毁"
 			if car.engine_failed:
 				cause = "发动机过热报废"
+			elif car.vortex_wreck:
+				cause = "尾焰烧毁"
 			notice.text = "%s  ·  %d 秒后回检查点" % [cause, maxi(1, ceili(car.wreck_seconds_left))]
 		elif car.wrong_way:
 			notice.text = _reset_hint
 		elif car.finished_at > 0.0:
 			notice.text = "已完赛   ·   等待其他车手"
+		elif car.in_vortex:
+			notice.text = "尾焰干扰  ·  变道躲避"
+		elif elapsed < _overdrive_notice_until:
+			notice.text = "已经进入超频模式"
 		elif finish_remaining > 0.0:
 			notice.text = "剩余冲线时间  %d 秒" % ceili(finish_remaining)
 	else:
@@ -271,7 +314,7 @@ func _update_health(car: RacerSim.Car) -> void:
 	_previous_condition = condition
 	match condition:
 		RacerSim.Condition.WRECKED:
-			health_status.text = "发动机报废" if car.engine_failed else "车辆撞毁"
+			health_status.text = "发动机报废" if car.engine_failed else ("尾焰烧毁" if car.vortex_wreck else "车辆撞毁")
 			_health_fill.bg_color = RaceUI.MUTED
 		RacerSim.Condition.CRITICAL:
 			health_status.text = "严重受损"

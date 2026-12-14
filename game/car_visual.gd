@@ -10,6 +10,7 @@ const NORMAL_STEER_GAIN := 1.25
 const COUNTERSTEER_GAIN := 0.80
 const STEERING_RESPONSE := 18.0
 static var _flame_mesh: ArrayMesh
+static var _vortex_mesh: ArrayMesh
 
 var spec: CarSpec
 var model: Node3D
@@ -109,13 +110,17 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		beam.spot_angle = 35.0
 		beam.spot_angle_attenuation = 1.1
 		add_child(beam)
-	if _flame_mesh == null:
+	var vortex := car.uses_overdrive()
+	if vortex and _vortex_mesh == null:
+		_vortex_mesh = _make_flame(true)
+	elif not vortex and _flame_mesh == null:
 		_flame_mesh = _make_flame()
 	var glow := ShaderMaterial.new()
 	glow.shader = NITRO_FLAME
+	glow.set_shader_parameter("vortex", vortex)
 	for side: float in [-1.0, 1.0]:
 		var jet := MeshInstance3D.new()
-		jet.mesh = _flame_mesh
+		jet.mesh = _vortex_mesh if vortex else _flame_mesh
 		jet.position = Vector3(side * spec.exhaust_offset.x, spec.exhaust_offset.y, spec.exhaust_offset.z)
 		jet.material_override = glow
 		jet.visible = false
@@ -178,9 +183,10 @@ func _update_night_beams(delta: float) -> void:
 		return
 	_beam_weight = lerpf(_beam_weight, _beam_target, 1.0 - exp(-12.0 * delta))
 	var level := _beam_weight * smoothstep(0.70, 1.0, _popup_open) if bool(_lamp_cache & 1) else 0.0
+	var power := 15.0 if _lamp_cache & 4 else 4.6
 	for light in _headlights:
 		light.visible = level > 0.012
-		light.light_energy = 4.6 * level
+		light.light_energy = power * level
 	for light in _fog_lights:
 		light.visible = level > 0.012
 		light.light_energy = 0.78 * level
@@ -191,7 +197,7 @@ func _set_popup_open(amount: float) -> void:
 	for index in _popups.size():
 		_popups[index].basis = _popup_rest[index] * Basis(Vector3.RIGHT, deg_to_rad(-62.0) * (1.0 - amount))
 
-static func _make_flame() -> ArrayMesh:
+static func _make_flame(vortex := false) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	const RINGS := [
@@ -199,19 +205,30 @@ static func _make_flame() -> ArrayMesh:
 		Vector2(0.32, 0.176), Vector2(0.47, 0.150), Vector2(0.65, 0.112),
 		Vector2(0.83, 0.075), Vector2(1.0, 0.005),
 	]
+	const VORTEX_RINGS := [
+		Vector2(0.0, 0.062), Vector2(0.024, 0.175), Vector2(0.077, 0.34),
+		Vector2(0.15, 0.29), Vector2(0.26, 0.45), Vector2(0.36, 0.38),
+		Vector2(0.47, RacerSim.VORTEX_RADIUS), Vector2(0.61, 0.44), Vector2(0.72, 0.36),
+		Vector2(0.83, 0.32), Vector2(0.94, 0.18), Vector2(1.0, 0.01),
+	]
 	const SIDES := 14
-	for row in RINGS.size() - 1:
+	var rings := VORTEX_RINGS if vortex else RINGS
+	var length := RacerSim.VORTEX_LENGTH if vortex else FLAME_LENGTH
+	for row in rings.size() - 1:
 		for side in SIDES:
 			for corner: Vector2i in [
 				Vector2i(side, row), Vector2i(side, row + 1), Vector2i(side + 1, row),
 				Vector2i(side + 1, row), Vector2i(side, row + 1), Vector2i(side + 1, row + 1),
 			]:
 				var fraction := float(corner.x) / SIDES
-				var ring: Vector2 = RINGS[corner.y]
+				var ring: Vector2 = rings[corner.y]
 				var radial := Vector3(cos(fraction * TAU), sin(fraction * TAU), 0.0)
 				surface.set_normal(radial)
 				surface.set_uv(Vector2(fraction, ring.x))
-				surface.add_vertex(radial * ring.y + Vector3.BACK * (ring.x * FLAME_LENGTH))
+				var point := radial * ring.y + Vector3.BACK * (ring.x * length)
+				if vortex:
+					point.y = point.y * 0.59 + 0.24 * ring.x
+				surface.add_vertex(point)
 	surface.index()
 	return surface.commit()
 
@@ -387,8 +404,10 @@ func _assign_lamp(mesh_node: MeshInstance3D, index: int, base: StandardMaterial3
 	else:
 		tail.append(lamp)
 
-func apply_lights(lamps: bool, brake: bool, snap := false) -> void:
-	var lamp_flags := int(lamps) | (int(brake) << 1)
+func apply_lights(lamps: bool, brake: bool, snap := false, vortex := false) -> void:
+	var high_beam := vortex and _paired_beams
+	lamps = lamps or high_beam
+	var lamp_flags := int(lamps) | (int(brake) << 1) | (int(high_beam) << 2)
 	if _lamp_cache == lamp_flags and not snap:
 		return
 	if not _popups.is_empty() and (snap or _lamp_cache < 0 or bool(_lamp_cache & 1) != lamps):
@@ -402,7 +421,7 @@ func apply_lights(lamps: bool, brake: bool, snap := false) -> void:
 			_popup_tween.tween_method(_set_popup_open, _popup_open, target, 0.32).set_trans(Tween.TRANS_SINE)
 	_lamp_cache = lamp_flags
 	for lamp in head:
-		lamp.emission_energy_multiplier = 2.5 if lamps else 0.03
+		lamp.emission_energy_multiplier = 9.0 if high_beam else (2.5 if lamps else 0.03)
 		lamp.albedo_color = (Color("#fff0d3") if not _popups.is_empty() else Color("#f0ffff")) if lamps else Color("#779598")
 	for lamp in fog:
 		lamp.emission = Color("#ffc84b")
@@ -451,8 +470,12 @@ func animate_drive(delta: float, car: RacerSim.Car) -> void:
 			jolt = _body_jolt * (cos(_jolt_age * 22.0) * exp(-_jolt_age * 10.0))
 			_jolt_age += delta
 		shell.basis = Basis(_shell_roll_axis, _lean + jolt.x) * Basis(_shell_pitch_axis, _pitch + jolt.y) * _shell_rest
-	for i in range(jets.size()):
-		jets[i].visible = car.boost
-		jets[i].scale.y = 0.85 + sin(Time.get_ticks_msec() * 0.047 + i) * 0.19
-	apply_lights(car.lamps, car.brake)
+	set_jets(car.boost)
+	apply_lights(car.lamps, car.brake, false, car.boost and car.vortex_unlocked())
 	_update_night_beams(delta)
+
+func set_jets(firing: bool) -> void:
+	for i in jets.size():
+		jets[i].visible = firing
+		if firing and not spec.uses_overdrive():
+			jets[i].scale.y = 0.85 + sin(Time.get_ticks_msec() * 0.047 + i) * 0.19

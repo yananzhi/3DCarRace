@@ -70,12 +70,13 @@ def gauge(m,center,r,name):
     big=name in ['SpeedNeedle','TachNeedle']
     for mat,w,z in [(m.ink,1.09,0),(m.chrome,1.032,.003),(m.rim,.966,.0035),(m.black,.914,.004)]:
         m.disc(mat,center+Z*z,Z,r*w,.016,52,.0016)
-    n=40 if big else 12
+    n=45 if name=='SpeedNeedle' else (40 if big else 12)
     for i,a in enumerate(span(n,radians(210),radians(-30))):
         v=X*cos(a)+Y*sin(a)
         t=Y*cos(a)-X*sin(a)
         major=i%(5 if big else 3)==0
-        color=m.pointer if name=='TachNeedle' and i>=33 else m.lit
+        redline=(name=='TachNeedle' and i>=33) or (name=='SpeedNeedle' and i>38)
+        color=m.pointer if redline else m.lit
         m.plate(color,[center+v*j*r+t*k+Z*.005 for j,k in
                 [(.68 if major else .77,-.0009),(.88,-.0009),(.88,.0009),(.68 if major else .77,.0009)]],-Z*.002)
         if major and big:

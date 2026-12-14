@@ -44,8 +44,7 @@ func setup(keys: RaceKeyBindings, overdrive := false) -> void:
 		var binds := "加速 [%s]    左转 [%s]    右转 [%s]    脚刹 [%s]" % [
 			keys.main_label(RaceKeyBindings.Action.THROTTLE), keys.main_label(RaceKeyBindings.Action.LEFT),
 			keys.main_label(RaceKeyBindings.Action.RIGHT), keys.main_label(RaceKeyBindings.Action.BRAKE)]
-		if not overdrive:
-			binds += "    氮气 [%s]" % keys.main_label(RaceKeyBindings.Action.BOOST)
+		binds += "    %s [%s]" % ["超涡旋" if overdrive else "氮气", keys.main_label(RaceKeyBindings.Action.BOOST)]
 		var key_hint := RaceUI.label(binds, 17, RaceUI.SUBTLE)
 		key_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		content.add_child(key_hint)

@@ -185,7 +185,9 @@ func _garage() -> void:
 	var footer := _stack(Rect2(0.055, 0.9, 0.52, 0), Vector4.ZERO)
 	var orbit_hint := "单指拖动旋转" if OS.has_feature("android") else "拖动鼠标旋转  ·  滚轮缩放"
 	if car.uses_overdrive():
-		footer.add_child(RaceUI.label("漂移蓄满或拾取 3 瓶  ·  自动超频 %d km/h  ·  深黄时减速冷却" % roundi(car.overdrive_speed * 3.6), 16, RaceUI.AMBER))
+		var jet_speed := roundi((car.overdrive_speed + car.nitro_extra_speed) * 3.6)
+		footer.add_child(RaceUI.label("漂移蓄满或拾取 3 瓶超频至 %d km/h  ·  再漂移蓄超涡旋航天喷射式氮气 %d km/h" % [
+			roundi(car.overdrive_speed * 3.6), jet_speed], 16, RaceUI.AMBER))
 	footer.add_child(RaceUI.label(orbit_hint, 16, RaceUI.SUBTLE))
 
 func _garage_name_slot(pane: VBoxContainer, caption: Label, lines: int) -> void:
