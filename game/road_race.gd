@@ -7,6 +7,9 @@ enum Stage { WAITING, COUNTDOWN, RUNNING, RESULTS }
 enum View { FOLLOW, BUMPER, CABIN }
 const START_DELAY := 3.0
 const SELF_DESTRUCT_TAP_MS := 400
+const KEYBOARD_STEER_FULL_TIME := 0.36
+const KEYBOARD_STEER_RETURN_TIME := 0.12
+const KEYBOARD_DRIFT_STEER_RESPONSE := 1.5
 const SNAPSHOT_TICKS := 2
 const REMOTE_CONTACT_HORIZON := 0.05
 const REMOTE_VISUAL_HORIZON := 0.12
@@ -63,6 +66,7 @@ var paused_menu := false:
 		paused_menu = value
 		if value:
 			_first_destruct_key = 0
+			_keyboard_steer_progress = 0.0
 var ready_to_render := false
 var lamps := true
 var reset_token := 0
@@ -87,7 +91,7 @@ var _cockpit: RaceCockpit
 var _local_shadow: MeshInstance3D
 var _frame_sample_seconds := 0.0
 var _frame_sample_count := 0
-var _steering_input := 0.0
+var _keyboard_steer_progress := 0.0
 var _server_impact_count := 0
 var _server_impact_strength := 0.0
 var _server_impact_kick := Vector3.ZERO
@@ -505,17 +509,15 @@ func _record_ai_reference_laps() -> void:
 
 func gather_input() -> Array:
 	if paused_menu:
-		_steering_input = 0.0
 		return RacerSim.neutral(lamps, reset_token)
 	if hud.touch:
 		if not hud.touch.can_drive():
-			_steering_input = 0.0
 			return RacerSim.neutral(lamps, reset_token)
 		var pedal := hud.touch.pedal
 		var brake := pedal == RaceTouchDrive.Pedal.BRAKE
-		_steering_input = hud.touch.steering * profile.steering_sensitivity
+		var steering := hud.touch.steering * profile.steering_sensitivity
 		var coast := pedal == RaceTouchDrive.Pedal.COAST
-		return [_steering_input, not brake and not coast,
+		return [steering, not brake and not coast,
 			false, false, pedal == RaceTouchDrive.Pedal.BOOST,
 			lamps, reset_token, brake]
 	var keys := profile.keys
@@ -526,11 +528,17 @@ func gather_input() -> Array:
 	var drift := keys.held(RaceKeyBindings.Action.HANDBRAKE)
 	var nos := keys.held(RaceKeyBindings.Action.BOOST)
 	var service_brake := keys.held(RaceKeyBindings.Action.BRAKE)
-	var sensitivity := profile.steering_sensitivity
-	var steering_target := (float(right) - float(left)) * sensitivity
-	var steering_response := 10.0 if cars[id].slide_amount > 0.22 else 7.0
-	_steering_input = move_toward(_steering_input, steering_target, steering_response * sensitivity * RacerSim.STEP)
-	return [_steering_input, throttle, brake, drift, nos, lamps, reset_token, service_brake]
+	var direction := float(right) - float(left)
+	var response := 1.0 + (profile.steering_sensitivity - DriverProfile.STEERING_DEFAULT)
+	if cars[id].slide_amount > 0.22:
+		response *= KEYBOARD_DRIFT_STEER_RESPONSE
+	var step := response * RacerSim.STEP
+	if direction == 0.0 or direction * _keyboard_steer_progress < 0.0:
+		_keyboard_steer_progress = move_toward(_keyboard_steer_progress, 0.0, step / KEYBOARD_STEER_RETURN_TIME)
+	else:
+		_keyboard_steer_progress = move_toward(_keyboard_steer_progress, direction, step / KEYBOARD_STEER_FULL_TIME)
+	var steering := _keyboard_steer_progress * lerpf(0.35, 1.0, absf(_keyboard_steer_progress))
+	return [steering, throttle, brake, drift, nos, lamps, reset_token, service_brake]
 
 func _predict() -> void:
 	local_sequence += 1

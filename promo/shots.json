@@ -1,0 +1,167 @@
+{
+  "sunset": [
+    {
+      "type": "chase",
+      "start": 150,
+      "length": 120,
+      "focus": 0,
+      "dist": 7.0,
+      "height": 1.75
+    },
+    {
+      "type": "side",
+      "start": 270,
+      "length": 105,
+      "focus": 1,
+      "side": 7.4,
+      "back": 1.6,
+      "height": 1.35
+    },
+    {
+      "type": "drone",
+      "start": 390,
+      "length": 105,
+      "focus": 0,
+      "back": 16.0,
+      "side": 8.0,
+      "height": 8.5
+    },
+    {
+      "type": "lowfront",
+      "start": 510,
+      "length": 75,
+      "focus": 1,
+      "pass": 1.25,
+      "side": -3.0,
+      "height": 0.62,
+      "fov": 46,
+      "ahead": 5.0
+    },
+    {
+      "type": "trackside",
+      "start": 645,
+      "length": 90,
+      "focus": 0,
+      "pass": 1.45,
+      "side": -10.5,
+      "height": 1.9,
+      "fov": 42,
+      "ahead": 5.0
+    },
+    {
+      "type": "chase",
+      "start": 750,
+      "length": 120,
+      "focus": 2,
+      "dist": 7.0,
+      "height": 1.75
+    },
+    {
+      "type": "side",
+      "start": 840,
+      "length": 105,
+      "focus": 0,
+      "side": -7.6,
+      "back": 1.6,
+      "height": 1.45
+    },
+    {
+      "type": "pack",
+      "start": 960,
+      "length": 120,
+      "focus": 0,
+      "side": 9.5,
+      "back": 7.0,
+      "height": 2.2,
+      "fov": 48
+    },
+    {
+      "type": "lead",
+      "start": 1110,
+      "length": 90,
+      "focus": 1,
+      "ahead": 5.6,
+      "side": -4.4,
+      "height": 1.25,
+      "fov": 52
+    }
+  ],
+  "coast": [
+    {
+      "type": "drone",
+      "start": 60,
+      "length": 90,
+      "focus": 0,
+      "back": 16.0,
+      "side": 8.0,
+      "height": 8.5
+    },
+    {
+      "type": "chase",
+      "start": 180,
+      "length": 120,
+      "focus": 0,
+      "dist": 7.0,
+      "height": 1.75
+    },
+    {
+      "type": "side",
+      "start": 330,
+      "length": 105,
+      "focus": 1,
+      "side": 8.8,
+      "back": 1.0,
+      "height": 1.5,
+      "fov": 55
+    },
+    {
+      "type": "lead",
+      "start": 480,
+      "length": 90,
+      "focus": 1,
+      "ahead": 5.6,
+      "side": -4.4,
+      "height": 1.25,
+      "fov": 52
+    },
+    {
+      "type": "lowfront",
+      "start": 630,
+      "length": 75,
+      "focus": 0,
+      "pass": 1.25,
+      "side": -3.0,
+      "height": 0.62,
+      "fov": 46,
+      "ahead": 5.0
+    },
+    {
+      "type": "lead",
+      "start": 780,
+      "length": 90,
+      "focus": 2,
+      "ahead": 5.5,
+      "side": -4.0,
+      "height": 1.2
+    },
+    {
+      "type": "trackside",
+      "start": 870,
+      "length": 90,
+      "focus": 4,
+      "pass": 1.45,
+      "side": 10.5,
+      "height": 1.9,
+      "fov": 42
+    },
+    {
+      "type": "drone",
+      "start": 960,
+      "length": 91,
+      "focus": 1,
+      "back": 12.0,
+      "side": 7.0,
+      "height": 6.5
+    }
+  ]
+}
