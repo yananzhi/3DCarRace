@@ -327,19 +327,21 @@ func _update_health(car: RacerSim.Car) -> void:
 			_health_fill.bg_color = Color("#8fceb0")
 	health_status.add_theme_color_override("font_color", _health_fill.bg_color)
 
-func show_pause(online: bool, steering: float, on_steering: Callable) -> void:
+func show_pause(online: bool, profile: DriverProfile) -> void:
 	if overlay:
 		clear_overlay()
 	_overlay_base("比赛菜单")
 	var content: VBoxContainer = overlay.get_child(1)
 	if online:
 		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
-	content.add_child(RaceUI.steering_slider(steering, on_steering))
+	if touch:
+		content.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
 	_overlay_button(content, "继续比赛", "continue", true)
 	_overlay_button(content, "设置", "settings")
 	if not online:
 		_overlay_button(content, DriftTutorial.HELP, "drift_help")
 	if not touch:
+		_overlay_button(content, "键盘转向", "keyboard_steering")
 		_overlay_button(content, "键位设置", "key_settings")
 	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
 
@@ -375,6 +377,16 @@ func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_
 func show_key_settings(profile: DriverProfile) -> void:
 	clear_overlay()
 	var editor := RaceKeyEditor.new()
+	add_child(editor)
+	editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	editor.setup(profile, true)
+	editor.closed.connect(func() -> void: action.emit("pause"))
+	overlay = editor
+
+func show_keyboard_steering(profile: DriverProfile) -> void:
+	clear_overlay()
+	settings_open = true
+	var editor := RaceSteeringEditor.new()
 	add_child(editor)
 	editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	editor.setup(profile, true)

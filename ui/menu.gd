@@ -30,6 +30,8 @@ func show_page(page: String, data: Dictionary) -> void:
 			_settings()
 		"key_settings":
 			_key_settings()
+		"keyboard_steering":
+			_keyboard_steering()
 		_:
 			_home()
 	_build_toast(str(data.get("notice", "")))
@@ -414,9 +416,11 @@ func _settings() -> void:
 	slider.custom_minimum_size.y = 33
 	slider.value_changed.connect(func(level: float) -> void: action.emit("volume", level))
 	pane.add_child(slider)
-	pane.add_child(RaceUI.steering_slider(float(options["steering"]),
-		func(level: float) -> void: action.emit("steering", level)))
 	var profile: DriverProfile = options["profile"]
+	if OS.has_feature("android"):
+		pane.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
+	else:
+		_small_button(pane, "键盘转向    →", "keyboard_steering")
 	pane.add_child(RaceUI.damage_toggle(profile.body_damage, func(enabled: bool) -> void: action.emit("body_damage", enabled)))
 	pane.add_child(RaceUI.label("画质", 19))
 	var row := RaceUI.box_horizontal(8)
@@ -437,6 +441,14 @@ func _settings() -> void:
 func _key_settings() -> void:
 	RaceUI.shade(self, 2)
 	var editor := RaceKeyEditor.new()
+	add_child(editor)
+	editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	editor.setup(options["profile"])
+	editor.closed.connect(func() -> void: action.emit("back", null))
+
+func _keyboard_steering() -> void:
+	RaceUI.shade(self, 2)
+	var editor := RaceSteeringEditor.new()
 	add_child(editor)
 	editor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	editor.setup(options["profile"])

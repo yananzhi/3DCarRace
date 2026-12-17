@@ -7,9 +7,8 @@ enum Stage { WAITING, COUNTDOWN, RUNNING, RESULTS }
 enum View { FOLLOW, BUMPER, CABIN }
 const START_DELAY := 3.0
 const SELF_DESTRUCT_TAP_MS := 400
-const KEYBOARD_STEER_FULL_TIME := 0.36
 const KEYBOARD_STEER_RETURN_TIME := 0.12
-const KEYBOARD_DRIFT_STEER_RESPONSE := 1.5
+const KEYBOARD_DRIFT_STEER_RETURN_MULTIPLIER := 1.5
 const SNAPSHOT_TICKS := 2
 const REMOTE_CONTACT_HORIZON := 0.05
 const REMOTE_VISUAL_HORIZON := 0.12
@@ -66,7 +65,7 @@ var paused_menu := false:
 		paused_menu = value
 		if value:
 			_first_destruct_key = 0
-			_keyboard_steer_progress = 0.0
+			_keyboard_steer_time = 0.0
 var ready_to_render := false
 var lamps := true
 var reset_token := 0
@@ -91,7 +90,7 @@ var _cockpit: RaceCockpit
 var _local_shadow: MeshInstance3D
 var _frame_sample_seconds := 0.0
 var _frame_sample_count := 0
-var _keyboard_steer_progress := 0.0
+var _keyboard_steer_time := 0.0
 var _server_impact_count := 0
 var _server_impact_strength := 0.0
 var _server_impact_kick := Vector3.ZERO
@@ -529,15 +528,15 @@ func gather_input() -> Array:
 	var nos := keys.held(RaceKeyBindings.Action.BOOST)
 	var service_brake := keys.held(RaceKeyBindings.Action.BRAKE)
 	var direction := float(right) - float(left)
-	var response := 1.0 + (profile.steering_sensitivity - DriverProfile.STEERING_DEFAULT)
-	if cars[id].slide_amount > 0.22:
-		response *= KEYBOARD_DRIFT_STEER_RESPONSE
-	var step := response * RacerSim.STEP
-	if direction == 0.0 or direction * _keyboard_steer_progress < 0.0:
-		_keyboard_steer_progress = move_toward(_keyboard_steer_progress, 0.0, step / KEYBOARD_STEER_RETURN_TIME)
+	var full_time := profile.keyboard_steer_full_time()
+	if direction == 0.0 or direction * _keyboard_steer_time < 0.0:
+		var return_step := full_time * RacerSim.STEP / KEYBOARD_STEER_RETURN_TIME
+		if cars[id].slide_amount > 0.22:
+			return_step *= KEYBOARD_DRIFT_STEER_RETURN_MULTIPLIER
+		_keyboard_steer_time = move_toward(_keyboard_steer_time, 0.0, return_step)
 	else:
-		_keyboard_steer_progress = move_toward(_keyboard_steer_progress, direction, step / KEYBOARD_STEER_FULL_TIME)
-	var steering := _keyboard_steer_progress * lerpf(0.35, 1.0, absf(_keyboard_steer_progress))
+		_keyboard_steer_time = move_toward(_keyboard_steer_time, direction * full_time, RacerSim.STEP)
+	var steering := signf(_keyboard_steer_time) * profile.keyboard_steer_at(absf(_keyboard_steer_time))
 	return [steering, throttle, brake, drift, nos, lamps, reset_token, service_brake]
 
 func _predict() -> void:
@@ -981,6 +980,8 @@ func key(event: InputEventKey) -> bool:
 	if event.echo or not ready_to_render or hud.overlay is RaceKeyEditor:
 		return false
 	var code := RaceKeyBindings.event_code(event)
+	if hud.overlay is RaceSteeringEditor:
+		return event.pressed and code == KEY_ESCAPE and toggle_pause()
 	var keys := profile.keys
 	if keys.matches(RaceKeyBindings.Action.SELF_DESTRUCT, code):
 		return _destruct_key_event(code, event.pressed)
@@ -1060,7 +1061,7 @@ func _reset_action() -> bool:
 
 func _show_pause() -> void:
 	hud.update_key_labels(profile.keys)
-	hud.show_pause(not is_practice, profile.steering_sensitivity, profile.set_steering_sensitivity)
+	hud.show_pause(not is_practice, profile)
 
 func _set_music_enabled(enabled: bool) -> void:
 	profile.music_enabled = enabled
@@ -1110,6 +1111,8 @@ func _hud_action(event: String) -> void:
 			hud.clear_overlay()
 		"key_settings":
 			hud.show_key_settings(profile)
+		"keyboard_steering":
+			hud.show_keyboard_steering(profile)
 		"settings":
 			hud.show_settings(profile, _set_music_enabled, _set_music_volume, sim.body_damage,
 				_set_body_damage if authority_game else Callable())

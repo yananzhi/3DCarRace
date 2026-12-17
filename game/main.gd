@@ -96,7 +96,6 @@ func _show_page(where: String) -> void:
 		"me": network.local_id(),
 		"quality": profile.quality,
 		"volume": profile.volume,
-		"steering": profile.steering_sensitivity,
 		"profile": profile,
 		"fullscreen": profile.fullscreen,
 		"notice": message,
@@ -168,6 +167,8 @@ func choose(event: String, value: Variant = null) -> void:
 			_show_drift_tutorial()
 		"key_settings":
 			_show_page("key_settings")
+		"keyboard_steering":
+			_show_page("keyboard_steering")
 		"quality":
 			profile.quality = int(value)
 			profile.save_local()
@@ -177,8 +178,6 @@ func choose(event: String, value: Variant = null) -> void:
 			profile.volume = float(value)
 			profile.save_local()
 			_apply_volume()
-		"steering":
-			profile.set_steering_sensitivity(float(value))
 		"fullscreen":
 			profile.fullscreen = not profile.fullscreen
 			if DisplayServer.get_name() != "headless":
@@ -221,7 +220,7 @@ func _back() -> void:
 			_show_page(garage_from)
 		"settings", "practice_tracks":
 			_show_page("home")
-		"key_settings":
+		"key_settings", "keyboard_steering":
 			_show_page("settings")
 		"room", "find":
 			choose("leave")

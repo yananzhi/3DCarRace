@@ -19,7 +19,7 @@ static func body_font() -> Font:
 				preload("res://art/fonts/TrackLabelsSC.woff2"), preload("res://art/fonts/DrivingLabelsSC.woff2"),
 				preload("res://ui/music_labels_font.woff2"), preload("res://ui/touch_labels_font.woff2"),
 				preload("res://ui/drift_labels_font.woff2"), preload("res://ui/strait_labels_font.woff2"),
-				preload("res://ui/coast_labels_font.woff2")]
+				preload("res://ui/coast_labels_font.woff2"), preload("res://ui/steering_labels_font.woff2")]
 		else:
 			var os_font := SystemFont.new()
 			os_font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial Unicode MS"])
