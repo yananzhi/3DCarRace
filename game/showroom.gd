@@ -21,6 +21,8 @@ var _rear_wall: Node3D
 var _side_wall: Node3D
 var _light_rig: Node3D
 var _studio_inner_edge: Vector3
+var _wing_amount := 0.0
+var _wing_target := 0.0
 
 func setup(spec: CarSpec, quality: int, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	if DisplayServer.get_name() == "headless":
@@ -38,6 +40,8 @@ func setup(spec: CarSpec, quality: int, paint_id := CarCatalog.FACTORY_PAINT) ->
 func show_car(spec: CarSpec, paint_id := CarCatalog.FACTORY_PAINT) -> void:
 	if not camera:
 		return
+	_wing_amount = 0.0
+	_wing_target = 0.0
 	if car:
 		remove_child(car)
 		car.queue_free()
@@ -55,11 +59,21 @@ func set_garage(is_garage: bool) -> void:
 	if garage == is_garage:
 		return
 	garage = is_garage
+	set_wings(false)
 	_target_yaw = -0.65
 	_target_zoom = 7.65
 	_target_elevation = 0.22
 	_idle = 0.0
 	_dragging = false
+
+func set_wings(open: bool) -> void:
+	if not car or not _spec.aero:
+		return
+	_wing_target = 1.0 if open else 0.0
+	if open:
+		# High rear three-quarter view shows both telescoping panels.
+		_target_yaw = -2.70
+		_target_elevation = 0.48
 
 func rear_view() -> void:
 	_target_yaw = -2.42
@@ -68,6 +82,9 @@ func _process(delta: float) -> void:
 	if not camera:
 		return
 	_idle += delta
+	if _wing_amount != _wing_target:
+		_wing_amount = move_toward(_wing_amount, _wing_target, delta / 0.8)
+		car.preview_wings(_wing_amount)
 	_place_camera(minf(1.0, delta * 6.0))
 
 func _place_camera(weight: float) -> void:
@@ -75,10 +92,18 @@ func _place_camera(weight: float) -> void:
 	orbit_elevation = lerpf(orbit_elevation, _target_elevation, weight)
 	var sway := sin(_idle * 0.22) * 0.10 if not garage else 0.0
 	orbit_yaw = lerp_angle(orbit_yaw, _target_yaw + sway, weight)
-	var offset := Vector3(sin(orbit_yaw) * cos(orbit_elevation), sin(orbit_elevation),
-		-cos(orbit_yaw) * cos(orbit_elevation)) * orbit_zoom * _spec.showroom_camera_scale
-	var horizontal_right := Vector3(-cos(orbit_yaw), 0.0, -sin(orbit_yaw))
+	var distance := orbit_zoom * _spec.showroom_camera_scale
 	var framing := _spec.showroom_framing.y if garage else _spec.showroom_framing.x
+	if _wing_amount > 0.0:
+		# Frame a 6.5 m wing span inside the free area left of the garage card.
+		var span := tan(deg_to_rad(camera.fov * 0.5)) * get_viewport().get_visible_rect().size.aspect()
+		var blend := smoothstep(0.0, 0.85, _wing_amount)
+		var fit := maxf(distance, 3.65 / (0.58 * span))
+		distance = lerpf(distance, fit, blend)
+		framing = lerpf(framing, 0.35 * fit * span, blend)
+	var offset := Vector3(sin(orbit_yaw) * cos(orbit_elevation), sin(orbit_elevation),
+		-cos(orbit_yaw) * cos(orbit_elevation)) * distance
+	var horizontal_right := Vector3(-cos(orbit_yaw), 0.0, -sin(orbit_yaw))
 	_anchor = _anchor.lerp(Vector3(0, 0.62, 0) + horizontal_right * framing, weight)
 	camera.position = _anchor + offset
 	camera.look_at(_anchor)

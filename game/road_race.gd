@@ -69,6 +69,11 @@ var paused_menu := false:
 var ready_to_render := false
 var lamps := true
 var reset_token := 0
+var _wing_token := 0
+var _dash_token := 0
+var _tap_code := 0
+var _tap_time := 0
+var _shadows := {}
 var _first_destruct_key := 0
 var _destruct_key_released := false
 var _destruct_deadline_ms := 0
@@ -112,7 +117,7 @@ var _trace_next_render_sample_us := 0
 var _warm_opponents := true
 var _hide_opponents := false
 
-func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec) -> void:
+func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec, free := false) -> void:
 	roster = entries
 	paints = CarCatalog.race_paints(roster)
 	connection = network
@@ -133,10 +138,11 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		if not is_inside_tree():
 			return
 	track = track_spec.course.instantiate() as RaceTrack
+	track.free_flight = free and is_practice and course.free_flight
 	add_child(track)
 	sim = RacerSim.new(track, 0 if is_practice else connection.race_laps)
 	var ai_references := {}
-	if authority_game:
+	if authority_game and not track.free_flight:
 		_ai_lap_history = AILapHistory.new(track, track_spec.record_id())
 		if not is_practice:
 			ai_references = _ai_lap_history.select_by_level(RaceAI.LEVEL_NAMES.size())
@@ -153,7 +159,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 			human_count += 1
 	pickups = NitroPickups.new()
 	add_child(pickups)
-	if is_practice or human_count != 2:
+	if not track.free_flight and (is_practice or human_count != 2):
 		pickups.setup(track, track_spec.nitro_pickups, has_graphics)
 	var vortex_enabled := is_practice or RaceLan.supports_vortex(entries)
 	for peer: int in entries:
@@ -171,7 +177,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 			if ai_references.has(level):
 				playback = AILapHistory.Playback.new(_ai_lap_history.stations, ai_references[level])
 			ai[peer] = RaceAI.new(level, int(row["slot"]), playback)
-		elif peer > 0 and authority_game:
+		elif peer > 0 and authority_game and not track.free_flight:
 			_lap_recorders[peer] = AILapHistory.Recorder.new(track, _ai_lap_history.stations)
 		if peer != id and not authority_game:
 			_contact_proxies[peer] = sim.spawn(spec, int(row["slot"]))
@@ -182,7 +188,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		camera.current = true
 		camera.fov = 65.0
 		camera.near = 0.16
-		camera.far = 1450.0
+		camera.far = 3200.0 if track_spec.free_flight else 1450.0
 		add_child(camera)
 		var cockpit := RaceCockpit.new()
 		cockpit.name = "DriverCockpit"
@@ -199,11 +205,11 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		effects.setup(profile.quality)
 		audio = RaceSound.new()
 		add_child(audio)
-		audio.setup(track_spec.music, profile.music_volume, cars[id].spec.v8_sound)
+		audio.setup(track_spec.music, profile.music_volume, cars[id].spec.v8_sound, cars[id].spec.aero)
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	RaceUI.fit_android_safe_area(hud)
-	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive())
+	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive(), cars[id].spec.aero)
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
@@ -261,6 +267,7 @@ func _spawn_visual(peer: int, car: RacerSim.Car) -> void:
 	shadow.position.y = 0.017
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rig.add_child(shadow)
+	_shadows[peer] = shadow
 	if peer == id:
 		_local_shadow = shadow
 
@@ -486,6 +493,8 @@ func _step_authority() -> void:
 		_commands[peer] = cmd
 	sim.step_field(cars, _commands, elapsed)
 	pickups.collect(cars, _step_origins, elapsed)
+	if track.free_flight:
+		return
 	_record_ai_reference_laps()
 	if is_practice:
 		var me: RacerSim.Car = cars[id]
@@ -507,6 +516,13 @@ func _record_ai_reference_laps() -> void:
 		_ai_lap_history.save()
 
 func gather_input() -> Array:
+	var command := _driving_controls()
+	if cars[id].aero:
+		var grip := not paused_menu and (hud.touch.grip if hud.touch else profile.keys.held(RaceKeyBindings.Action.GRIP))
+		command.append_array([_wing_token, grip, _dash_token])
+	return command
+
+func _driving_controls() -> Array:
 	if paused_menu:
 		return RacerSim.neutral(lamps, reset_token)
 	if hud.touch:
@@ -516,8 +532,11 @@ func gather_input() -> Array:
 		var brake := pedal == RaceTouchDrive.Pedal.BRAKE
 		var steering := hud.touch.steering * profile.steering_sensitivity
 		var coast := pedal == RaceTouchDrive.Pedal.COAST
+		if cars[id].flying():
+			return [steering, hud.touch.pitch > 0.18, hud.touch.pitch < -0.18,
+				hud.touch.drift, pedal == RaceTouchDrive.Pedal.BOOST, lamps, reset_token, brake]
 		return [steering, not brake and not coast,
-			false, false, pedal == RaceTouchDrive.Pedal.BOOST,
+			false, hud.touch.drift, pedal == RaceTouchDrive.Pedal.BOOST,
 			lamps, reset_token, brake]
 	var keys := profile.keys
 	var left := keys.held(RaceKeyBindings.Action.LEFT)
@@ -570,6 +589,8 @@ func _simulate_local(command: Array, at_time: float) -> void:
 		proxy.track_s = remote.track_s
 		proxy.impact_spin = remote.impact_spin
 		proxy.impact_strength = 0.0
+		if proxy.aero:
+			proxy.aero.restore(remote.aero.snapshot())
 		nearby.append(proxy)
 	sim.step(car, command, at_time, true, nearby)
 
@@ -711,13 +732,19 @@ func _update_vehicle_visuals(delta: float) -> void:
 		if goal.distance_squared_to(projected_position) > VISUAL_SNAP_DISTANCE * VISUAL_SNAP_DISTANCE:
 			weight = 1.0
 		rig.position = projected_position.lerp(goal, weight)
-		if track.has_elevation:
+		if car.aero:
+			_shadows[peer].visible = not car.flying() and not wrecked and (peer != id or view == View.FOLLOW)
+		if car.flying():
+			rig.basis = Basis.from_euler(Vector3(car.aero.pitch, heading, car.aero.roll))
+		elif car.aero and car.aero.on_pad:
+			rig.basis = Basis(Vector3.UP, heading)
+		elif track.has_elevation:
 			var station := track.project(rig.position, car.track_s, 8).x
 			var yaw := atan2(rig.basis.z.x, rig.basis.z.z)
 			rig.position.y = track.position_at(station).y
 			rig.basis = track.surface_basis_at(station, lerp_angle(yaw + yaw_rate * travel_time, heading, weight))
 		else:
-			rig.rotation.y = lerp_angle(rig.rotation.y + yaw_rate * travel_time, heading, weight)
+			rig.rotation = Vector3(0, lerp_angle(rig.rotation.y + yaw_rate * travel_time, heading, weight), 0)
 		var nearby := car.position.distance_squared_to(player_position) <= DAMAGE_EFFECT_RANGE * DAMAGE_EFFECT_RANGE
 		var use_server_impact := peer == id and not authority_game
 		var hit_sequence := _server_impact_count if use_server_impact else car.impact_count
@@ -919,13 +946,23 @@ func _update_camera(car: RacerSim.Car, delta: float, snap := false) -> void:
 	var facing := -rig.basis.z
 	if speed > 4.0 and velocity.dot(facing) > 2.0:
 		var road_motion := velocity
-		road_motion.y = -road_motion.dot(rig.basis.y) / rig.basis.y.y
+		if not car.flying():
+			road_motion.y = -road_motion.dot(rig.basis.y) / rig.basis.y.y
 		facing = facing.lerp(road_motion.normalized(), 0.54 if car.drifting else 0.24).normalized()
 	var fov := 64.0 + minf(speed * 0.19, 10.0) + 7.0 * _boost_camera_weight
 	camera.fov = lerpf(camera.fov, fov, camera_lerp)
-	var heading := facing if snap else _camera_facing.slerp(facing, camera_lerp)
+	# Very small heading changes on the runway have an ill-conditioned
+	# rotation axis. A normalized linear interpolation is stable there.
+	var heading := facing
+	if not snap:
+		if _camera_facing.dot(facing) > 0.999:
+			heading = _camera_facing.lerp(facing, camera_lerp)
+		else:
+			heading = _camera_facing.slerp(facing, camera_lerp)
 	_camera_facing = heading.normalized()
 	var distance := 6.5 + minf(speed * 0.033, 1.75) + 2.65 * _boost_camera_weight
+	if car.aero:
+		distance += car.aero.wings * 2.55
 	var boom := -_camera_facing * distance + Vector3.UP * (2.8 + speed * 0.009)
 	_camera_boom = boom if snap else _camera_boom.lerp(boom, camera_lerp)
 	var right := _camera_facing.cross(Vector3.UP).normalized()
@@ -952,7 +989,7 @@ func _drive_view(rig: RoadCarVisual, car: RacerSim.Car, speed: float, delta: flo
 		fov = maxf(64.0, fit_mirrors) + 1.5 * _boost_camera_weight
 	camera.fov = lerpf(camera.fov, fov, camera_lerp)
 	if from_cabin:
-		_cockpit.update_instruments(speed * 3.6, car.turn, delta, audio.engine_revs)
+		_cockpit.update_instruments(speed * 3.6, car.turn, delta, audio.engine_revs, car)
 		_cockpit.update_mirrors(camera.global_position, delta)
 
 func _cycle_view() -> void:
@@ -991,6 +1028,19 @@ func key(event: InputEventKey) -> bool:
 		return toggle_pause()
 	if paused_menu:
 		return false
+	if cars[id].aero and stage == Stage.RUNNING:
+		if keys.matches(RaceKeyBindings.Action.WINGS, code):
+			_wing_token += 1
+			return true
+		var left := keys.matches(RaceKeyBindings.Action.LEFT, code)
+		if left or keys.matches(RaceKeyBindings.Action.RIGHT, code):
+			var now := Time.get_ticks_msec()
+			if code == _tap_code and now - _tap_time < 260:
+				_dash_token = (absi(_dash_token) + 1) * (-1 if left else 1)
+				_tap_code = 0
+			else:
+				_tap_time = now
+				_tap_code = code
 	if keys.matches(RaceKeyBindings.Action.CAMERA, code):
 		return _camera_action()
 	if keys.matches(RaceKeyBindings.Action.LIGHTS, code):
@@ -1098,6 +1148,12 @@ func _apply_damage_rule(enabled: bool) -> void:
 
 func _hud_action(event: String) -> void:
 	match event:
+		"wings":
+			if stage == Stage.RUNNING and not paused_menu:
+				_wing_token += 1
+		"dash_left", "dash_right":
+			if stage == Stage.RUNNING and not paused_menu:
+				_dash_token = (absi(_dash_token) + 1) * (-1 if event == "dash_left" else 1)
 		"toggle_pause":
 			toggle_pause()
 		"camera":

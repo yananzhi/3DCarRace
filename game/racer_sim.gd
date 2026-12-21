@@ -1,6 +1,7 @@
 class_name RacerSim
 extends RefCounted
 
+const AeroState := preload("res://game/aero_state.gd")
 const STEP := 1.0 / 60.0
 const MAX_REVERSE := 7.5
 const INPUT_SIZE := 8
@@ -29,6 +30,7 @@ enum Condition { HEALTHY, DAMAGED, CRITICAL, WRECKED }
 
 class Car extends RefCounted:
 	var spec: CarSpec
+	var aero: AeroState
 	var position := Vector3.ZERO
 	var velocity := Vector3.ZERO
 	var yaw := 0.0
@@ -81,6 +83,18 @@ class Car extends RefCounted:
 	var engine_heat := 0.0
 	var engine_failed := false
 
+	func flying() -> bool:
+		return aero != null and aero.airborne
+
+	func away_from_road() -> bool:
+		return aero != null and (aero.route >= 0 or aero.altitude > 3.0)
+
+	func footprint() -> Vector2:
+		var size := spec.collision_half_size
+		if aero:
+			size.x = maxf(size.x, aero.half_span())
+		return size
+
 	func overdriven() -> bool:
 		return overdrive_active
 
@@ -91,7 +105,7 @@ class Car extends RefCounted:
 		return spec.overdrive_health if overdriven() else spec.max_health
 
 	func add_charge(amount: float) -> void:
-		if wrecked():
+		if wrecked() or aero:
 			return
 		if not spec.uses_overdrive():
 			nitro = minf(NITRO_CAPACITY, nitro + amount)
@@ -163,6 +177,8 @@ class Car extends RefCounted:
 			tire_yaw_rate, drift_direction, drift_hold, drift_steer, drift_reverse_time, nitro_pickups_collected,
 			health, wreck_seconds_left, wreck_count, impact_kick]
 		# Keep the existing wire format for all cars shared with older peers.
+		if aero:
+			state.append(aero.snapshot())
 		if spec.uses_overdrive():
 			# The full charge value still denotes a latched overdrive on the wire.
 			state.append_array([NITRO_CAPACITY if overdriven() else overdrive_charge, engine_heat, engine_failed])
@@ -215,6 +231,8 @@ class Car extends RefCounted:
 		wreck_seconds_left = data[32]
 		wreck_count = data[33]
 		impact_kick = data[34]
+		if aero:
+			aero.restore(data[35])
 		if spec.uses_overdrive():
 			overdrive_active = data[35] >= NITRO_CAPACITY
 			overdrive_charge = 0.0 if overdriven() else data[35]
@@ -251,7 +269,7 @@ static func bench_acceleration(spec: CarSpec) -> float:
 static func _gas_acceleration(spec: CarSpec, speed: float, gain := 0.0) -> float:
 	var ceiling := lerpf(spec.top_speed, spec.overdrive_speed, gain)
 	var fraction := clampf(speed / ceiling, 0.0, 1.0)
-	var thrust := spec.acceleration * (1.0 + 0.36 * gain)
+	var thrust := spec.acceleration * (1.0 + spec.overdrive_acceleration_bonus * gain)
 	return thrust * (1.0 - 0.68 * pow(fraction, 1.3)) - 0.45 - 0.00045 * speed * speed
 
 static func _turn_rate(spec: CarSpec, speed: float, wheel_angle: float) -> float:
@@ -260,6 +278,9 @@ static func _turn_rate(spec: CarSpec, speed: float, wheel_angle: float) -> float
 func spawn(spec: CarSpec, slot: int) -> Car:
 	var car := Car.new()
 	car.spec = spec
+	if spec.aero:
+		car.aero = AeroState.new()
+		car.nitro = 0.0
 	if spec.uses_overdrive():
 		car.nitro = 0.0
 	car.health = spec.max_health
@@ -271,6 +292,8 @@ func spawn(spec: CarSpec, slot: int) -> Car:
 	return car
 
 func _place(car: Car, distance: float, lane: float) -> void:
+	if car.aero:
+		car.aero.reset()
 	var tangent := track.forward_at(distance)
 	car.position = track.position_at(distance) + tangent.cross(Vector3.UP) * lane
 	car.yaw = atan2(-tangent.x, -tangent.z)
@@ -345,7 +368,7 @@ func _update_vortex(moving: Array[Car]) -> void:
 				continue
 			# Test both exhaust paths against the actual footprint in the target's road plane.
 			var local := track.surface_basis_at(target.track_s, target.yaw).transposed()
-			var half_size := target.spec.collision_half_size
+			var half_size := target.footprint()
 			var body := AABB(Vector3(-half_size.x, 0.0, -half_size.y),
 				Vector3(2.0 * half_size.x, target.spec.driver_eye.y, 2.0 * half_size.y)).grow(VORTEX_RADIUS)
 			var left := local * (relative - offset)
@@ -381,7 +404,9 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 				car.self_destructed = false
 				car.engine_failed = false
 				car.vortex_wreck = false
-				car.nitro = 0.0 if car.spec.uses_overdrive() else 0.32
+				car.nitro = 0.0 if car.spec.uses_overdrive() or car.aero else 0.32
+				if car.aero:
+					car.aero.pressure = 50.0
 				car.reset_until = elapsed + 1.2
 		return false
 	if car.finished_at > 0.0:
@@ -410,6 +435,14 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 			return false
 
 	var spec := car.spec
+	if car.aero:
+		car.aero.read_controls(car, command, track, STEP)
+		if car.flying():
+			car.aero.fly(car, command, track, STEP)
+			return true
+		if car.aero.route >= 0:
+			track.air_routes[car.aero.route].runway_drive(car, command, STEP)
+			return true
 	var old_s := car.track_s
 	var speed := car.velocity.length()
 	var steer := clampf(float(command[0]), -1.0, 1.0)
@@ -425,8 +458,12 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	car.dirt = absf(car.lateral) > track.half_width_at(old_s) - 0.25
 	car.boost = bool(command[4]) and (not spec.uses_overdrive() or car.vortex_unlocked()) and longitudinal >= -0.3 and not foot_brake \
 		and not car.dirt and car.nitro > NITRO_MIN
-	var hand := bool(command[3]) and not car.boost
-	var can_drift := not car.boost and not car.dirt \
+	var gripping := car.aero != null and car.aero.suction
+	if car.aero:
+		car.boost = command[4] and not gripping and not foot_brake and not car.dirt \
+			and longitudinal >= -0.3 and car.aero.can_boost()
+	var hand := bool(command[3]) and not car.boost and not gripping
+	var can_drift := not car.boost and not car.dirt and not gripping \
 		and car.impact_strength < 0.36 and longitudinal > DRIFT_MIN - 3.0
 	var drift_entry := not reverse_brake and (hand or service_brake) and longitudinal > DRIFT_MIN and absf(steer) > 0.035
 	_update_slide(car, steer, can_drift, drift_entry)
@@ -438,13 +475,17 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	var response := lerpf(4.1, 2.4, speed_factor) if car.slide_amount < 0.2 else 5.15
 	car.turn = move_toward(car.turn, steer * steering_limit, response * (1.0 + 0.15 * gain) * STEP)
 	var steering_yaw := _turn_rate(spec, initial_longitudinal, car.turn)
+	if gripping:
+		steering_yaw *= 1.333333
 
 	car.brake = service_brake or (reverse_brake and longitudinal > 0.7) or hand
-	if car.boost:
+	if car.boost and not car.aero:
 		car.nitro = maxf(0.0, car.nitro - STEP / spec.nitro_seconds)
 	var force := 0.0
 	var performance_factor := car.power_factor()
 	var brake_force := spec.braking * (1.0 + 0.26 * gain)
+	if gripping:
+		brake_force *= 1.25
 	if service_brake:
 		var braking := brake_force * (0.68 if brake_drift else 1.0)
 		longitudinal = move_toward(longitudinal, 0.0, braking * STEP)
@@ -464,6 +505,8 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		longitudinal = move_toward(longitudinal, 0.0, (4.0 + speed * 0.24) * STEP)
 	if car.boost:
 		force += spec.nitro_force
+	elif gripping:
+		force -= maxf(0, longitudinal) * 0.036
 	if track.has_elevation and (not foot_brake or absf(longitudinal) > 0.15):
 		force -= 9.81 * track.surface_forward_at(old_s).y * facing.dot(track.forward_at(old_s))
 	var limit := (car.rated_speed() + (spec.nitro_extra_speed if car.boost else 0.0)) * performance_factor
@@ -475,12 +518,18 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		longitudinal = clampf(longitudinal + force * STEP, -MAX_REVERSE, limit)
 
 	var grip := spec.grip * (1.0 + 0.22 * gain) * lerpf(1.0, 0.52, car.impact_strength)
+	if car.aero:
+		car.aero.ground_pressure(car, initial_longitudinal, longitudinal, STEP)
+		if gripping:
+			grip *= 1.45
 	if car.dirt:
 		grip *= 0.6
 	else:
 		var fast_turn := smoothstep(14.0, 30.0, speed) * smoothstep(0.035, 0.16, absf(car.turn))
 		grip *= 1.0 - 0.25 * fast_turn
 	var side_speed := initial_lateral * exp(-grip * STEP)
+	if car.aero and car.aero.dash == 0.0:
+		side_speed += car.aero.thrust * STEP * 12.0
 	var travel_turn := 0.0
 	if car.slide_amount > 0.0 and initial_longitudinal > 8.0 and not car.dirt:
 		var slip_angle := atan2(-initial_lateral, initial_longitudinal)
@@ -581,27 +630,58 @@ func _update_slide(car: Car, steer: float, can_drift: bool, drift_entry: bool) -
 func _travel(car: Car) -> void:
 	if car.wrecked():
 		return
-	car.position += car.velocity * (STEP / CONTACT_STEPS)
+	var motion := car.velocity
+	if car.aero:
+		motion += car.aero.dash_offset(car.yaw)
+	car.position += motion * (STEP / CONTACT_STEPS)
 	_keep_on_course(car)
 
 func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) -> void:
 	if car.wrecked():
 		return
 	car.wheel_speed = car.velocity.dot(forward(car.yaw))
+	if car.aero and (car.aero.route >= 0 or (track.free_flight and car.flying())):
+		car.wrong_way = false
+		var valid: bool
+		if track.free_flight and car.flying():
+			car.aero.route = -1
+			valid = car.aero.practice_flight(car, track)
+		else:
+			valid = track.air_routes[car.aero.route].advance(car, track, STEP)
+		if not valid:
+			# An automatic recovery still forfeits shortcut progress and time,
+			# but unlike a manual reset or wreck it is a rolling return.
+			var carry := car.aero.horizontal_speed(car)
+			_place(car, car.safe_s, car.safe_lane)
+			car.velocity = track.forward_at(car.safe_s) * carry
+			car.wheel_speed = carry
+			car.aero.cooldown = AeroState.REARM
+			car.aero.boost_latched = true
+			car.penalty += RESPAWN_PENALTY
+			car.progress = car.laps * track.length + car.track_s
+			car.aero.notify("已返回安全位置" if track.free_flight else "偏离航路  ·  已返回起飞点", 2.0)
+		return
+	if car.flying():
+		car.aero.low_flight(car, track)
 	car.wrong_way = car.velocity.dot(track.forward_at(car.track_s)) < -5.0
-	if count_gates and car.finished_at == 0.0:
+	if count_gates and car.finished_at == 0.0 and not track.free_flight:
 		_update_progress(car, previous, elapsed)
 
 func _keep_on_course(car: Car) -> void:
-	var projection := track.project(car.position, car.track_s, 6)
+	if car.aero and (car.aero.route >= 0 or (track.free_flight and car.flying())):
+		return
+	var ground := car.position
+	if car.flying():
+		ground.y = track.position_at(car.track_s).y
+	var projection := track.project(ground, car.track_s, 6)
 	car.track_s = projection.x
 	car.lateral = projection.y
-	if track.has_elevation:
+	if track.has_elevation and not car.flying():
 		car.position.y = track.position_at(car.track_s).y
 	var road_right := track.forward_at(car.track_s).cross(Vector3.UP)
 	var car_forward := forward(car.yaw)
 	var car_right := car_forward.cross(Vector3.UP)
-	var half_size := car.spec.collision_half_size
+	var half_size := car.footprint()
 	var boundary := track.half_width_at(car.track_s) + track.shoulder_width_at(car.track_s) \
 		- _extent(half_size, car_forward, car_right, road_right)
 	if absf(car.lateral) <= boundary:
@@ -609,6 +689,17 @@ func _keep_on_course(car: Car) -> void:
 	var outside := road_right * signf(car.lateral)
 	car.position -= outside * (absf(car.lateral) - boundary)
 	car.lateral = clampf(car.lateral, -boundary, boundary)
+	# The edge of a low-flight corridor is a guide, not a concrete wall.
+	# Slide along it instead of repeatedly colliding on every contact substep.
+	if car.flying():
+		if car.velocity.dot(outside) > 0.0:
+			var tangent := track.forward_at(car.track_s)
+			car.velocity = tangent * car.aero.horizontal_speed(car) + Vector3.UP * car.velocity.y
+			car.yaw = atan2(-tangent.x, -tangent.z)
+			car.aero.drift_angle = 0.0
+			car.impact_spin = 0.0
+			car.tire_yaw_rate = 0.0
+		return
 	var arm := car_right * (half_size.x * clampf(car_right.dot(outside) * 5.0, -1.0, 1.0)) \
 		+ car_forward * (half_size.y * clampf(car_forward.dot(outside) * 5.0, -1.0, 1.0))
 	var contact_velocity := _contact_velocity(car, arm)
@@ -676,8 +767,14 @@ func _contact(a: Car, b: Car) -> bool:
 	if a.wrecked() or b.wrecked():
 		return false
 	var offset := b.position - a.position
-	var size_a := a.spec.collision_half_size
-	var size_b := b.spec.collision_half_size
+	if a.flying() or b.flying():
+		var lower := a if offset.y >= 0.0 else b
+		var height := 2.8 if lower.spec.id == "bastion_apc" else 1.52
+		if absf(offset.y) > height:
+			return false
+		offset.y = 0.0
+	var size_a := a.footprint()
+	var size_b := b.footprint()
 	var reach := size_a.length() + size_b.length()
 	if offset.length_squared() >= reach * reach:
 		return false
@@ -785,6 +882,9 @@ func self_destruct(car: Car, expected_wreck_count: int) -> void:
 		_wreck(car, true)
 
 func _wreck(car: Car, voluntary: bool) -> void:
+	if car.aero:
+		car.aero.reset()
+		car.aero.pressure = 0
 	if car.spec.uses_overdrive():
 		car.nitro = 0.0
 	car.overdrive_active = false

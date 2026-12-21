@@ -15,6 +15,9 @@ const Sunset = preload("res://world/tracks/twilight_ridge/twilight_sunset.gd")
 
 func _init() -> void:
 	_bake_centerline(CONTROL_POINTS, MAP_SCALE)
+	flight_zones = [Vector2(18.0, length - 24.0)]
+	flight_ceiling = 5.0
+	flight_seconds = 5.0
 	checkpoints = PackedFloat32Array([152.0, 368.0, 582.0, 795.0, 994.0, 1227.0, 1452.0, 1638.0])
 
 

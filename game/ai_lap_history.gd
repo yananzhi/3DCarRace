@@ -87,7 +87,7 @@ class Recorder:
 
 	func observe(car: RacerSim.Car, elapsed: float) -> Dictionary:
 		var completed := {}
-		if car.wrecked() or car.reset_until != _reset_until:
+		if car.wrecked() or car.reset_until != _reset_until or car.flying():
 			_valid = false
 		_reset_until = car.reset_until
 		if car.started_lap and car.lap_started_at != _lap_start:
@@ -101,7 +101,7 @@ class Recorder:
 			_lap = car.laps
 			_times = PackedInt32Array([0])
 			_lanes = PackedFloat32Array([lane])
-			_valid = not car.wrecked()
+			_valid = not car.wrecked() and not car.flying()
 			_last_distance = 0.0
 			_last_time = _lap_start
 			_last_lane = lane

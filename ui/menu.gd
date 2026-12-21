@@ -149,7 +149,14 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 	content.add_child(description)
 	var record := driver.best_lap(course.record_id(), driver.car_id)
 	content.add_child(RaceUI.label("本车最快圈  " + (RaceUI.clock_label(record) if record > 0.0 else "—"), 15, RaceUI.MUTED))
-	_small_button(content, "进入计时赛", "practice_start", course.id, course.id == driver.practice_track_id)
+	var actions := RaceUI.box_horizontal(6)
+	content.add_child(actions)
+	_small_button(actions, "进入计时赛", "practice_start", course.id, course.id == driver.practice_track_id).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if course.free_flight:
+		var can_fly := CarCatalog.get_car(driver.car_id).aero
+		var flight := _small_button(actions, "自由飞行练习" if can_fly else "请先选飞翼版", "free_flight", course.id)
+		flight.disabled = not can_fly
+		flight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return panel
 
 func _garage() -> void:
@@ -165,7 +172,7 @@ func _garage() -> void:
 	_garage_name_slot(pane, title, 2)
 	_garage_name_slot(pane, RaceUI.label(car.display_name_local, 17, RaceUI.SUBTLE), 1)
 	RaceUI.line(pane)
-	_gauge_number(pane, "无氮气极速", str(RacerSim.top_speed_kph(car)), "km/h")
+	_gauge_number(pane, "常规极速" if car.aero else "无氮气极速", str(RacerSim.top_speed_kph(car)), "km/h")
 	_gauge_number(pane, "零到百公里", "%.2f" % RacerSim.bench_acceleration(car), "秒")
 	RaceUI.line(pane)
 	_rating(pane, "过弯", car.handling_rating)
@@ -183,10 +190,20 @@ func _garage() -> void:
 	pane.add_child(controls)
 	_small_button(controls, "灯光", "garage_lights").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(controls, "刹车灯", "garage_brakes").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if car.aero:
+		var wings := RaceUI.button("展开机翼", false, 47)
+		wings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wings.toggle_mode = true
+		wings.toggled.connect(func(open: bool) -> void:
+			wings.text = "收起机翼" if open else "展开机翼"
+			action.emit("garage_wings", open))
+		controls.add_child(wings)
 	_small_button(pane, "驾驶这辆车", "confirm_car", car.id, true, 49)
 	var footer := _stack(Rect2(0.055, 0.9, 0.52, 0), Vector4.ZERO)
 	var orbit_hint := "单指拖动旋转" if OS.has_feature("android") else "拖动鼠标旋转  ·  滚轮缩放"
-	if car.uses_overdrive():
+	if car.aero:
+		footer.add_child(RaceUI.label("高速压缩空气   ·   180 km/h 展翼起飞   ·   云海群岛开放飞行近道", 16, RaceUI.ICE))
+	elif car.uses_overdrive():
 		var jet_speed := roundi((car.overdrive_speed + car.nitro_extra_speed) * 3.6)
 		footer.add_child(RaceUI.label("漂移蓄满或拾取 3 瓶超频至 %d km/h  ·  再漂移蓄超涡旋航天喷射式氮气 %d km/h" % [
 			roundi(car.overdrive_speed * 3.6), jet_speed], 16, RaceUI.AMBER))

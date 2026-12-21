@@ -45,8 +45,14 @@ var _view_hint: Label
 var _view_hint_until := 0
 var _drift_help_button: Button
 var touch: RaceTouchDrive
+var _flight_track: RaceTrack
+var _flight_hint: Label
+var _flight_key := ""
+var _grip_key := ""
+var _air_controls := ""
+var _road_controls := ""
 
-func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings, overdrive := false) -> void:
+func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings, overdrive := false, aero := false) -> void:
 	_practice = lap_count == 0
 	_lap_count = lap_count
 	var mobile := OS.has_feature("android")
@@ -176,9 +182,18 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	add_child(_view_hint)
 	var view_hint_top := 0.28 if mobile and overdrive else (0.12 if mobile else 0.085)
 	RaceUI.anchors(_view_hint, Rect2(0.33, view_hint_top, 0.34, 0.055))
+	if aero:
+		_flight_track = track
+		_flight_hint = RaceUI.label("", 18, RaceUI.ICE)
+		_flight_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_flight_hint.add_theme_color_override("font_outline_color", RaceUI.INK)
+		_flight_hint.add_theme_constant_override("outline_size", 6)
+		add_child(_flight_hint)
+		RaceUI.anchors(_flight_hint, Rect2(0.26, 0.29 if mobile else 0.037, 0.49, 0.055))
 	if mobile:
 		get_viewport().size_changed.connect(_fit_safe_area)
 		touch = RaceTouchDrive.new()
+		touch.aero = aero
 		touch.coast_pedal = overdrive
 		touch.hide()
 		add_child(touch)
@@ -201,6 +216,13 @@ func flash_view(title: String) -> void:
 	_view_hint_until = Time.get_ticks_msec() + 1550
 
 func update_key_labels(keys: RaceKeyBindings) -> void:
+	_flight_key = "展翼" if touch else keys.main_label(RaceKeyBindings.Action.WINGS)
+	_grip_key = keys.main_label(RaceKeyBindings.Action.GRIP)
+	_air_controls = "%s/%s 升降   %s 收展翼   %s 空漂   %s 推进   %s 气刹" % [
+		keys.main_label(RaceKeyBindings.Action.THROTTLE), keys.main_label(RaceKeyBindings.Action.REVERSE),
+		_flight_key, keys.main_label(RaceKeyBindings.Action.HANDBRAKE), keys.main_label(RaceKeyBindings.Action.BOOST), _grip_key]
+	_road_controls = "%s 收展翼   %s 吸附   %s 喷气   双击 %s / %s 侧喷" % [_flight_key, _grip_key,
+		keys.main_label(RaceKeyBindings.Action.BOOST), keys.main_label(RaceKeyBindings.Action.LEFT), keys.main_label(RaceKeyBindings.Action.RIGHT)]
 	_vortex_hint = "超涡旋氮气" if touch else "超涡旋  /  " + keys.main_label(RaceKeyBindings.Action.BOOST)
 	if touch:
 		_boost_hint = "氮气"
@@ -223,10 +245,28 @@ func update_key_labels(keys: RaceKeyBindings) -> void:
 
 func _update_charge(car: RacerSim.Car, elapsed: float) -> void:
 	var amount := car.overdrive_charge if engine_meter and not car.overdriven() else car.nitro
+	if car.aero:
+		amount = car.aero.pressure * 0.03
 	for i in nitro_segments.size():
 		var segment := nitro_segments[i]
 		segment.value = amount - i * segment.max_value
 	nitro_level.text = "%d%%" % floori(amount / RacerSim.NITRO_CAPACITY * 100.0)
+	if car.aero:
+		nitro_title.text = "压缩空气"
+		if car.aero.landing:
+			nitro_title.text = "着陆保护"
+		elif car.aero.suction:
+			nitro_title.text = "强力吸附"
+		elif car.boost:
+			nitro_title.text = "喷气推进"
+		elif car.aero.charging:
+			nitro_title.text = "空气回收"
+		elif car.aero.glide:
+			nitro_title.text = "滑翔"
+		elif car.flying():
+			nitro_title.text = "气压  ·  约 %d 秒" % ceili(car.aero.pressure / car.aero.burn)
+		_reserve_fill.bg_color = RaceUI.AMBER if car.aero.pressure < 30.0 else RaceUI.ICE
+		return
 	if engine_meter:
 		engine_meter.update_engine(car)
 		if _was_overdriven != car.overdriven():
@@ -302,8 +342,75 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 			notice.text = "剩余冲线时间  %d 秒" % ceili(finish_remaining)
 	else:
 		counter.text = ""
+	if _flight_track and car.aero:
+		_update_flight(car)
 	map.markers = marks
 	map.queue_redraw()
+
+func _update_flight(car: RacerSim.Car) -> void:
+	var a := car.aero
+	var track := _flight_track
+	if touch:
+		if touch.flying != a.airborne or touch.wing_open != a.opening:
+			touch.flying = a.airborne
+			touch.wing_open = a.opening
+			touch.queue_redraw()
+	else:
+		early_hint.visible = not car.wrecked()
+		early_hint.text = _air_controls if a.airborne else _road_controls
+	if track.free_flight:
+		lap.text = "自由飞行练习"
+		time.text = "%d m" % roundi(a.altitude)
+		best.text = "不记录圈速"
+	elif a.airborne:
+		best.text = "高度  %d m   ·   升降 %+.0f m/s" % [roundi(a.altitude), car.velocity.y]
+	_flight_hint.text = ""
+	if car.wrecked() or car.finished_at > 0:
+		return
+	var near := track.approaching_air_route(car.track_s) if not track.free_flight else -1
+	if a.landing:
+		_flight_hint.text = "着陆保护  ·  保持前进"
+	elif a.hint_time > 0:
+		_flight_hint.text = a.hint
+	elif a.route >= 0:
+		_flight_hint.text = track.air_routes[a.route].guidance(a, car, _flight_key)
+	elif a.airborne:
+		if near >= 0 and a.opening:
+			var branch = track.air_routes[near]
+			_flight_hint.text = "%s  ·  保持展翼  %d m 后进入近道" % [branch.title, ceili(branch.entry - car.track_s)]
+		elif not track.free_flight:
+			var left := minf(track.flight_seconds - a.flight_time, track.flight_left(car.track_s) / maxf(car.velocity.length(), 1))
+			_flight_hint.text = ("准备降落  %.1f s" if left < 2.0 else "低空飞行  %.1f s") % left
+		else:
+			_flight_hint.text = "滑翔" if a.glide else "巡航  ·  高度 %d m" % roundi(a.altitude)
+	elif a.opening:
+		if a.cooldown > 0:
+			_flight_hint.text = "起飞已准备  ·  %.1f s" % a.cooldown
+		elif not track.free_flight and not track.has_takeoff_room(car.track_s, car.velocity.length()):
+			_flight_hint.text = "已预选起飞  ·  前方开阔后自动展翼"
+		elif a.pressure < a.RESERVE:
+			_flight_hint.text = "已预选起飞  ·  等待气压 30%"
+		elif car.drifting or car.velocity.dot(track.forward_at(car.track_s)) < a.TAKEOFF:
+			_flight_hint.text = "对正车头  ·  加速至 180 km/h"
+		elif a.wings < 1.0:
+			_flight_hint.text = "正在展翼"
+		else:
+			_flight_hint.text = "向公路中间靠拢"
+	elif near >= 0:
+		var path = track.air_routes[near]
+		_flight_hint.text = "%s  %d m  ·  建议气压 %d%%  ·  %s" % [path.title, ceili(path.entry - car.track_s),
+			path.recommended, "展翼" if touch else _flight_key + " 展翼"]
+	elif track.free_flight or track.has_takeoff_room(car.track_s, car.velocity.length()):
+		_flight_hint.text = _flight_key + " 起飞  ·  180 km/h  /  气压 30%"
+	else:
+		_flight_hint.text = _flight_key + " 预选起飞"
+	if a.airborne and notice.text.is_empty():
+		if a.landing:
+			return
+		if a.stall:
+			notice.text = "失速  ·  俯冲或喷气加速"
+		elif a.pressure < 8:
+			notice.text = "储气不足  ·  寻找降落点"
 
 func _update_health(car: RacerSim.Car) -> void:
 	health_bar.value = car.health_ratio()

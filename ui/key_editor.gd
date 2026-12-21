@@ -32,7 +32,13 @@ func setup(profile: DriverProfile, during_race := false) -> void:
 	grid.add_theme_constant_override("h_separation", 9)
 	grid.add_theme_constant_override("v_separation", 4)
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pane.add_child(grid)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	pane.add_child(scroll)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(grid)
 	grid.add_child(RaceUI.label("操作", 15, RaceUI.MUTED))
 	grid.add_child(RaceUI.label("主键", 15, RaceUI.MUTED))
 	grid.add_child(RaceUI.label("备用键", 15, RaceUI.MUTED))

@@ -21,6 +21,10 @@ var _speedometer_kph := 240.0
 var _speed: Label3D
 var _instrument_speed := -1
 var _mirrors: Mirrors
+var _flight_display: ShaderMaterial
+var _pressure: Label3D
+var _altitude: Label3D
+var _mode: Label3D
 
 
 func setup(spec: CarSpec, paint: Color, paint_id: String, mirror_distance := 280.0) -> bool:
@@ -65,7 +69,59 @@ func setup(spec: CarSpec, paint: Color, paint_id: String, mirror_distance := 280
 	_speed.outline_size = 0
 	_speed.layers = Mirrors.CABIN_LAYER
 	display.add_child(_speed)
+	if spec.aero:
+		_setup_flight_display(model.find_child("AeroDisplay", true, false))
 	return true
+
+
+func _setup_flight_display(panel: Node3D) -> void:
+	_flight_display = ShaderMaterial.new()
+	_flight_display.shader = preload("res://game/flight_display.gdshader")
+	var screen := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.268, 0.117)
+	screen.mesh = quad
+	screen.material_override = _flight_display
+	screen.layers = Mirrors.CABIN_LAYER
+	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	panel.add_child(screen)
+	# The driver's right forearm crosses the left edge during a hard turn.
+	# Stack both numeric readouts on the unobstructed side of the horizon.
+	_panel_text(panel, "ALT / M", 0.091, 0.043, 0.014, Color("#9ebacc"))
+	_altitude = _panel_text(panel, "0", 0.091, 0.023, 0.023, Color.WHITE)
+	_panel_text(panel, "AIR", 0.091, -0.001, 0.014, Color("#9ebacc"))
+	_pressure = _panel_text(panel, "50%", 0.091, -0.021, 0.023, Color("#7defff"))
+	_mode = _panel_text(panel, "ROAD", -0.091, 0.036, 0.017, Color("#7defff"))
+
+
+func _panel_text(panel: Node3D, caption: String, x: float, y: float, height: float, tint: Color) -> Label3D:
+	var label := Label3D.new()
+	label.font = GAUGE_FONT
+	label.font_size = 64
+	label.pixel_size = height / label.font_size
+	label.text = caption
+	label.modulate = tint
+	label.outline_size = 0
+	label.layers = Mirrors.CABIN_LAYER
+	label.position = Vector3(x, y, 0.0015)
+	panel.add_child(label)
+	return label
+
+
+func _update_flight_display(car: RacerSim.Car) -> void:
+	var state := car.aero
+	var caution := state.stall or state.pressure < 15.0
+	_flight_display.set_shader_parameter("attitude", Vector2(state.roll, state.pitch))
+	_flight_display.set_shader_parameter("pressure", state.pressure / 100.0)
+	_flight_display.set_shader_parameter("wings", state.wings)
+	_pressure.text = "%d%%" % roundi(state.pressure)
+	_pressure.modulate = Color("#ffad54") if caution else Color("#7defff")
+	_altitude.text = str(maxi(0, roundi(state.altitude)))
+	_mode.modulate = _pressure.modulate
+	if state.airborne:
+		_mode.text = "STALL" if state.stall else ("GLIDE" if state.glide else "FLIGHT")
+	else:
+		_mode.text = "GRIP" if state.suction else ("CHARGE" if state.charging else "ROAD")
 
 
 func set_active(active: bool) -> void:
@@ -77,7 +133,10 @@ func update_mirrors(eye: Vector3, delta: float) -> void:
 	_mirrors.update_views(eye, delta)
 
 
-func update_instruments(speed_kph: float, steering: float, delta: float, engine_revs: float) -> void:
+func update_instruments(speed_kph: float, steering: float, delta: float, engine_revs: float,
+		car: RacerSim.Car = null) -> void:
+	if _flight_display and car:
+		_update_flight_display(car)
 	var weight := 1.0 - exp(-delta * 12.0)
 	_wheel_angle = lerpf(_wheel_angle, -steering * Driver.WHEEL_GAIN, weight)
 	_wheel.basis = _wheel_rest * Basis(Vector3.BACK, _wheel_angle)

@@ -22,10 +22,12 @@ extends Resource
 @export_range(0.5, 4.0, 0.05) var damage_resistance := 1.0
 @export var engine_pitch := 1.0
 @export var v8_sound := false
+@export var aero := false
 @export var nitro_seconds := 4.0
 @export var nitro_force := 9.0
 @export var nitro_extra_speed := 12.5
 @export var overdrive_speed := 0.0
+@export var overdrive_acceleration_bonus := 0.36
 @export var overdrive_health := 0.0
 @export var speedometer_kph := 240.0
 @export var default_paint := Color("#c93736")

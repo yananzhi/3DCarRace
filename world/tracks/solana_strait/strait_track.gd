@@ -17,6 +17,10 @@ func _init() -> void:
 	inbound = Vector2(project(Layout.on_bridge(Layout.SPAN, -Layout.LANE_OFFSET)).x,
 		project(Layout.on_bridge(0, -Layout.LANE_OFFSET)).x)
 	island = Vector2(outbound.y, inbound.x)
+	# The tunnel begins only 88 m beyond the starting gantry.
+	flight_zones = [Vector2(portals.y + 15, length - 20)]
+	flight_ceiling = 8.0
+	flight_seconds = 10.0
 	for leg: Vector2 in [Vector2(0, outbound.x), outbound, island, inbound, Vector2(inbound.y, length)]:
 		var divisions := ceili((leg.y - leg.x) / 300.0)
 		for i in range(1, divisions + 1):

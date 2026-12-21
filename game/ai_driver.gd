@@ -177,7 +177,7 @@ func _choose_lane(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, speed: 
 	for candidate in [clear_lane] + lanes:
 		var cost := absf(candidate - clear_lane) * 0.31 + absf(candidate - _lane_goal) * 0.23
 		for other: RacerSim.Car in opponents:
-			if other == car or other.retired or other.wrecked():
+			if other == car or other.retired or other.wrecked() or other.away_from_road():
 				continue
 			var separation := _gap(track, car, other)
 			if separation < -6.0 or separation > look:
@@ -198,7 +198,7 @@ func _traffic_speed(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, fast:
 	var target_speed := minf(_corner_speed, pace_limit)
 	var look := 120.0 if fast else 60.0
 	for other: RacerSim.Car in cars.values():
-		if other == car or other.retired or other.wrecked():
+		if other == car or other.retired or other.wrecked() or other.away_from_road():
 			continue
 		var separation := _gap(track, car, other)
 		if separation <= 0.0 or separation > look:

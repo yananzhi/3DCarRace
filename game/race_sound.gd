@@ -11,6 +11,7 @@ const MUSIC_MAX_DB := -10.0
 const OVERDRIVE_ENGINE_GAIN_DB := 11.0
 const UPSHIFT_SPEEDS: Array[float] = [0.19, 0.33, 0.49, 0.65, 0.81]
 const IDLE_REVS := 0.13
+enum AeroSound { MOTOR = 7, FAN, AIR, SERVO, WIND, STALL, CONTACT }
 var motor: AudioStreamPlayer
 var tires: AudioStreamPlayer
 var gravel: AudioStreamPlayer
@@ -26,22 +27,43 @@ var _shift_dip := 0.0
 var _skid_level := 0.0
 var _nitro_active := false
 var _nitro_level := 0.0
+var _fan: AudioStreamPlayer
+var _wind: AudioStreamPlayer
+var _servo: AudioStreamPlayer
+var _unfolding := false
+var _stall_chime: AudioStreamPlayer
+var _touchdown: AudioStreamPlayer
+var _in_air := false
+var _sink_rate := 0.0
+var _air_position := Vector3.ZERO
 
-func setup(music: AudioStreamOggVorbis, music_volume: float, v8 := false) -> void:
+func setup(music: AudioStreamOggVorbis, music_volume: float, v8 := false, aero := false) -> void:
 	if music:
 		var loop := music.duplicate() as AudioStreamOggVorbis
 		loop.loop = true
 		loop.loop_offset = 0.0
 		_music = _voice(loop, MUSIC_MAX_DB)
 		set_music_volume(music_volume)
-	motor = _voice(_synth(6 if v8 else 0, 1.0, true), -34.0)
+	var style := AeroSound.MOTOR if aero else (6 if v8 else 0)
+	motor = _voice(_synth(style, 1.0, true), -34.0)
 	tires = _voice(_looped(ASPHALT_SKID), QUIET_DB)
 	gravel = _voice(_synth(1, 1.0, true), QUIET_DB)
 	cue = _voice(null, -12.0)
 	contact = _voice(_synth(4, 0.27, false), -16.0)
 	_wreck = _voice(_synth(5, 0.53, false), -8.0)
-	nitro_jet = _voice(_looped(NITRO_JET), QUIET_DB)
-	nitro_cue = _voice(null, -14.0)
+	if aero:
+		_fan = _voice(_synth(AeroSound.FAN, 1.0, true), QUIET_DB)
+		_wind = _voice(_synth(AeroSound.WIND, 1.0, true), QUIET_DB)
+		_servo = _voice(_synth(AeroSound.SERVO, 0.80, false), -16.0)
+		_stall_chime = _voice(_synth(AeroSound.STALL, 0.88, true), -17.0)
+		_touchdown = _voice(_synth(AeroSound.CONTACT, 0.36, false), -17.0)
+		nitro_jet = _voice(_synth(AeroSound.AIR, 1.0, true), QUIET_DB)
+		_fan.play()
+		_wind.play()
+		nitro_jet.play()
+	else:
+		nitro_jet = _voice(_looped(NITRO_JET), QUIET_DB)
+		nitro_cue = _voice(null, -14.0)
 	motor.play()
 	tires.play()
 	gravel.play()
@@ -102,11 +124,14 @@ func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
 	var speed := car.velocity.length()
 	var kph := speed * 3.6
 	var driving := active and not car.retired and not car.wrecked() and car.finished_at == 0.0
-	_drive_engine(car, absf(car.velocity.dot(RacerSim.forward(car.yaw))), delta, driving)
-	_drive_nitro(car.boost and driving, driving, speed, delta)
+	if _fan:
+		_drive_aero(car, driving, speed, delta)
+	else:
+		_drive_engine(car, absf(car.velocity.dot(RacerSim.forward(car.yaw))), delta, driving)
+		_drive_nitro(car.boost and driving, driving, speed, delta)
 	var squeal := 0.0
 	var gravel_db := QUIET_DB
-	if driving:
+	if driving and not car.flying():
 		if car.dirt:
 			gravel_db = lerpf(QUIET_DB, -35.0, smoothstep(1.6, 8.0, speed))
 		elif speed > 8.0:
@@ -125,6 +150,53 @@ func drive(car: RacerSim.Car, delta: float, active: bool) -> void:
 	tires.pitch_scale = lerpf(tires.pitch_scale, skid_pitch, 1.0 - exp(-delta * 15.0))
 	gravel.volume_db = lerpf(gravel.volume_db, gravel_db, 1.0 - exp(-delta * 15.0))
 	gravel.pitch_scale = clampf(0.7 + kph / 210.0, 0.7, 1.5)
+
+func _drive_aero(car: RacerSim.Car, driving: bool, speed: float, delta: float) -> void:
+	var state := car.aero
+	var throttle := clampf(speed / car.spec.top_speed, 0.0, 1.25)
+	var response := 1.0 - exp(-delta * 9.0)
+	engine_revs = lerpf(engine_revs, throttle, response)
+	motor.pitch_scale = 0.63 + engine_revs * 1.70
+	var motor_db := (-36.0 + 9.0 * engine_revs) if driving else QUIET_DB
+	motor.volume_db = lerpf(motor.volume_db, motor_db - 7.0 * state.wings, response)
+	var fan_db := QUIET_DB
+	if driving:
+		if state.suction:
+			fan_db = -20.0
+		elif state.airborne and not state.glide:
+			fan_db = -26.0
+		elif state.charging:
+			fan_db = -30.0
+	_fan.pitch_scale = lerpf(_fan.pitch_scale, 0.78 + 0.32 * throttle + (0.54 if state.suction else 0.0), response)
+	_fan.volume_db = lerpf(_fan.volume_db, fan_db, response)
+	var airspeed := smoothstep(8.0, 100.0, speed) if driving else 0.0
+	_wind.volume_db = lerpf(_wind.volume_db, lerpf(QUIET_DB, -19.0, sqrt(airspeed)) + state.wings * 7.0, response)
+	_wind.pitch_scale = 0.68 + airspeed * 0.65
+
+	if _unfolding != state.opening:
+		_unfolding = state.opening
+		if driving:
+			_servo.pitch_scale = 1.0 if _unfolding else 0.91
+			_servo.play()
+	if not driving:
+		_servo.stop()
+	var alert := driving and state.airborne and state.stall
+	if alert and not _stall_chime.playing:
+		_stall_chime.play()
+	elif not alert and _stall_chime.playing:
+		_stall_chime.stop()
+	if _in_air and driving and not state.airborne and _air_position.distance_squared_to(car.position) < 144.0:
+		_touchdown.volume_db = lerpf(-18.0, -10.0, smoothstep(1.0, 15.0, _sink_rate))
+		_touchdown.play()
+	_in_air = driving and state.airborne
+	_sink_rate = -car.velocity.y
+	_air_position = car.position
+	var lift := 1.0 - smoothstep(1.0, 5.0, state.altitude) if state.airborne else 0.0
+	var flow := maxf(absf(state.thrust), maxf(lift, float(car.boost)))
+	var target := flow if driving and (state.landing or state.pressure > 0 or state.dash != 0) else 0.0
+	_nitro_level = move_toward(_nitro_level, target, delta * (22.0 if target > _nitro_level else 6.0))
+	nitro_jet.volume_db = -14.0 + linear_to_db(maxf(0.001, _nitro_level))
+	nitro_jet.pitch_scale = 0.87 + 0.23 * _nitro_level + (0.20 if state.dash != 0.0 else 0.0)
 
 func _drive_nitro(boosting: bool, driving: bool, speed: float, delta: float) -> void:
 	var pitch := lerpf(0.97, 1.035, clampf(speed / 82.0, 0.0, 1.0))
@@ -220,6 +292,36 @@ static func _synth(style: int, seconds: float, loop: bool) -> AudioStreamWAV:
 				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.61)
 				var boom := sin(TAU * (74.0 * time - 51.0 * time * time)) * exp(-time * 11.0)
 				sample = (0.62 * boom + 0.67 * noise * exp(-time * 21.0)) * minf(time * 620.0, 1.0)
+			AeroSound.MOTOR:
+				var phase := TAU * time
+				var rotor := sin(phase * 121.0) * 0.35 + sin(phase * 242.0) * 0.22
+				sample = rotor + sin(phase * 484.0 + 0.2 * sin(phase * 6.0)) * 0.10
+			AeroSound.FAN:
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.13)
+				var phase := TAU * time
+				var blades := sin(phase * 164.0 + 0.17 * sin(phase * 16.0))
+				sample = noise * 0.84 + blades * 0.18 + sin(phase * 82.0) * 0.19
+			AeroSound.AIR:
+				var hiss := rng.randf_range(-1.0, 1.0)
+				noise = lerpf(noise, hiss, 0.35)
+				sample = (hiss * 0.48 + noise * 0.37) * (0.88 + 0.12 * sin(TAU * time * 17.0))
+			AeroSound.SERVO:
+				var t := time / seconds
+				var sweep := 260.0 * time - 12.0 * cos(t * PI)
+				var whirr := sin(TAU * sweep) * 0.24 + sin(TAU * sweep * 2.0) * 0.14
+				var latch := maxf(0.0, time - seconds + 0.1)
+				sample = whirr * sin(t * PI) + sin(TAU * latch * 109.0) * exp(-latch * 51.0) * 0.72
+			AeroSound.WIND:
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.064)
+				sample = noise * (1.0 + 0.12 * sin(TAU * time * 3.0))
+			AeroSound.STALL:
+				var t := time if time < 0.19 else time - 0.19
+				var tone := 735.0 if time < 0.19 else 550.0
+				sample = sin(TAU * tone * t) * smoothstep(0.0, 0.008, t) * (1.0 - smoothstep(0.065, 0.145, t))
+			AeroSound.CONTACT:
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.42)
+				var hit := sin(TAU * time * (78.0 - 75.0 * time)) * exp(-19.0 * time)
+				sample = (0.71 * hit + 0.78 * noise * exp(-10.0 * time)) * smoothstep(0.0, 0.006, time)
 			_:
 				var frequency := 870.0 if style == 3 else 540.0
 				var envelope := minf(time * 150.0, 1.0) * pow(maxf(0.0, 1.0 - time / seconds), 1.6)

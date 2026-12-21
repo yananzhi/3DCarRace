@@ -268,6 +268,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 | `lamborghini_countach` | `art/cars/lamborghini_countach/` | 已接入 | Agent A | 经典红色 Countach，左舵，氮气极速 350 km/h，80 点耐久 |
 | `yangwang_u9x` | `art/cars/yangwang_u9x/` | 已接入 | Agent A | 仰望 U9 Xtreme，左舵，极速 305 km/h，氮气极速 325 km/h，125 点耐久 |
 | `ford_mustang_boss_429` | `art/cars/ford_mustang_boss_429/` | 已接入 | Agent C | 1969 福特 Mustang Boss 429，左舵，无氮气，常态 305 km/h、150 点耐久，超频 380 km/h、200 点耐久 |
+| `tesla_roadster_rocket` | `art/cars/tesla_roadster_rocket/` | 已接入 | Agent C | Tesla Roadster 飞翼版，左舵单座，压缩空气推进、强力吸附、折叠翼，云海群岛开放飞行近道 |
 
 ---
 
@@ -303,3 +304,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 1. 新的 `car.tres` 忘了写 `id`，或写成了 `luce_spider` → 两辆车 id 撞车，`CarCatalog.get_car` 返错车。
 2. 模型里节点叫 `Wheel_FrontLeft` 而不是 `Wheel_FL`，或漏了 `Shell` → 运行时**静默**失效，不报错。
 3. 为了让自己的车好看，直接改了 `showroom.gd` 里的取景常数 → 把 luce_spider 的车库画面搞坏了。
+
+## 11. 协作语气
+
+- **最终汇报**：语气可以轻松、活泼一点，也可以少量卖萌。

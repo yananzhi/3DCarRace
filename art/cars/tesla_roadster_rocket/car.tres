@@ -1,0 +1,44 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/tesla_roadster_rocket/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/tesla_roadster_rocket/body.glb" id="2_body"]
+[ext_resource type="PackedScene" path="res://art/cars/tesla_roadster_rocket/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/tesla_roadster_rocket/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "tesla_roadster_rocket"
+display_name = "Tesla Roadster · AERO"
+display_name_local = "特斯拉 Roadster 飞翼版"
+model = ExtResource("2_body")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+aero = true
+top_speed = 83.333333
+acceleration = 17.5
+braking = 16.7
+grip = 12.2
+slide_grip = 2.75
+steer_lock = 0.528
+wheelbase = 2.84
+wheel_radius = 0.36
+collision_half_size = Vector2(1.008, 2.385)
+mass_kg = 1850.0
+max_health = 100.0
+engine_pitch = 1.15
+nitro_force = 21.0
+nitro_extra_speed = 18.055556
+speedometer_kph = 400.0
+default_paint = Color(0.890196, 0.909804, 0.929412, 1)
+exhaust_offset = Vector3(0.57, 0.405, 2.366)
+showroom_framing = Vector2(-1.67, 1.20)
+showroom_shadow_size = Vector2(4.65, 6.78)
+showroom_camera_scale = 0.99
+paint_material_key = "Aero Palladium"
+headlight_material_key = "Aero Ice DRL"
+taillight_material_key = "Aero Ruby LED"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.516, -2.265)
+driver_eye = Vector3(-0.346, 1.015, 0.11)
+handling_rating = 5
+drift_rating = 3

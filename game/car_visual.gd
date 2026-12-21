@@ -5,6 +5,7 @@ const NITRO_FLAME := preload("res://game/nitro_flame.gdshader")
 const DAMAGE_SMOKE := preload("res://game/tire_smoke.gdshader")
 const Driver := preload("res://game/driver/race_driver.gd")
 const CabinOpenings := preload("res://game/driver/cabin_openings.gd")
+const AeroVisual := preload("res://game/aero_visual.gd")
 const FLAME_LENGTH := 2.30
 const NORMAL_STEER_GAIN := 1.25
 const COUNTERSTEER_GAIN := 0.80
@@ -57,6 +58,7 @@ var _impact_sparks: CPUParticles3D
 var _damage_smoke: CPUParticles3D
 var _smoke_condition := RacerSim.Condition.HEALTHY
 var _driver: Driver
+var _aero: AeroVisual
 
 func configure(car: CarSpec, paint: Color, close_view := true, with_beam := false, casts_shadow := true,
 		paint_id := CarCatalog.FACTORY_PAINT, night_lighting := false) -> void:
@@ -110,6 +112,15 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		beam.spot_angle = 35.0
 		beam.spot_angle_attenuation = 1.1
 		add_child(beam)
+	if car.aero:
+		_aero = AeroVisual.new(model, night_lighting)
+	else:
+		_make_exhaust(car)
+	apply_lights(true, false)
+	_update_night_beams(0.0)
+
+
+func _make_exhaust(car: CarSpec) -> void:
 	var vortex := car.uses_overdrive()
 	if vortex and _vortex_mesh == null:
 		_vortex_mesh = _make_flame(true)
@@ -127,8 +138,11 @@ func configure(car: CarSpec, paint: Color, close_view := true, with_beam := fals
 		jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(jet)
 		jets.append(jet)
-	apply_lights(true, false)
-	_update_night_beams(0.0)
+
+
+func preview_wings(amount: float) -> void:
+	if _aero:
+		_aero.deploy(amount)
 
 
 func _build_night_beams(local_car: bool) -> void:
@@ -380,6 +394,8 @@ func _emit_contact_sparks(toward_contact: Vector3) -> void:
 func set_exterior_layers(layers: int) -> void:
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		mesh.layers = layers
+	if _aero:
+		_aero.set_layers(layers)
 	for jet in jets:
 		jet.layers = layers
 
@@ -449,13 +465,14 @@ func _steering_target(car: RacerSim.Car) -> float:
 
 func animate_drive(delta: float, car: RacerSim.Car) -> void:
 	_driver.steer(car.turn, delta)
-	var speed := car.wheel_speed
+	var flying := car.flying()
+	var speed := 0.0 if flying else car.wheel_speed
 	_roll = wrapf(_roll - speed * delta / spec.wheel_radius, -PI, PI)
 	var spin := Basis(spec.wheel_spin_axis.normalized(), _roll)
 	for i in range(wheels.size()):
 		wheels[i].basis = wheel_rest[i] * spin
 	# Each front tire points along its own turning circle.
-	_wheel_turn = lerpf(_wheel_turn, _steering_target(car), 1.0 - exp(-delta * STEERING_RESPONSE))
+	_wheel_turn = lerpf(_wheel_turn, 0.0 if flying else _steering_target(car), 1.0 - exp(-delta * STEERING_RESPONSE))
 	var tangent := tan(_wheel_turn)
 	var turn_offset := _front_track * tangent / (2.0 * spec.wheelbase)
 	for i in steering.size():
@@ -463,18 +480,25 @@ func animate_drive(delta: float, car: RacerSim.Car) -> void:
 		var angle := clampf(atan2(tangent, radius_scale), -spec.steer_lock, spec.steer_lock)
 		steering[i].basis = Basis(_steering_axes[i], -angle) * _steering_rest[i]
 	_lean = lerpf(_lean, clampf(car.turn * absf(speed) * 0.005, -0.08, 0.08), minf(delta * 8.0, 1.0))
-	_pitch = lerpf(_pitch, -0.03 if car.brake else (0.025 if car.boost else 0.0), minf(delta * 7.0, 1.0))
+	var pitch := -0.03 if car.brake else (0.025 if car.boost else 0.0)
+	_pitch = lerpf(_pitch, 0.0 if flying else pitch, minf(delta * 7.0, 1.0))
 	if shell:
 		var jolt := Vector2.ZERO
 		if _jolt_age < 0.45:
 			jolt = _body_jolt * (cos(_jolt_age * 22.0) * exp(-_jolt_age * 10.0))
 			_jolt_age += delta
 		shell.basis = Basis(_shell_roll_axis, _lean + jolt.x) * Basis(_shell_pitch_axis, _pitch + jolt.y) * _shell_rest
-	set_jets(car.boost)
+	if _aero:
+		_aero.animate(delta, car)
+	else:
+		set_jets(car.boost)
 	apply_lights(car.lamps, car.brake, false, car.boost and car.vortex_unlocked())
 	_update_night_beams(delta)
 
 func set_jets(firing: bool) -> void:
+	if _aero:
+		_aero.set_rear(firing)
+		return
 	for i in jets.size():
 		jets[i].visible = firing
 		if firing and not spec.uses_overdrive():

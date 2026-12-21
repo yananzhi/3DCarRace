@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/cloud_isles/course.tscn" id="2"]
+[ext_resource type="Texture2D" path="res://world/tracks/cloud_isles/preview.jpg" id="3"]
+[ext_resource type="AudioStreamOggVorbis" path="res://game/audio/music/twilight_ridge.ogg" id="4"]
+
+[resource]
+script = ExtResource("1")
+id = "cloud_isles"
+display_name = "云海群岛"
+description = "落日机场与跨海公路。全车型混跑，飞翼版可飞越海湾、收翼穿峡谷、触地接力。"
+course = ExtResource("2")
+preview = ExtResource("3")
+music = ExtResource("4")
+race_laps = 1
+free_flight = true
+nitro_pickups = PackedVector2Array(120, 2.2, 660, -2.4, 1130, 2.2, 1690, -2.1, 2135, 2.5, 2695, -2.1, 3120, 2.2, 3680, -2.4, 4270, 2.5, 4860, -2.0, 5485, 2.1, 6050, -2.3, 6640, 2.3, 7240, -2.2, 7905, 2.2, 8525, -2.0, 9070, 2.1, 9650, -2.2)
+graphics_warmup_stations = PackedFloat32Array(440, 1400, 3280, 4170, 5810, 6990, 9390)

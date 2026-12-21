@@ -6,6 +6,7 @@ var markers: Array = []
 var origin := Vector2.ZERO
 var extent := Vector2.ONE
 var start := Vector2.ZERO
+var air_legs: Array[PackedVector2Array] = []
 
 func set_route(track: RaceTrack) -> void:
 	route.clear()
@@ -21,6 +22,14 @@ func set_route(track: RaceTrack) -> void:
 	origin = low
 	extent = (high - low).max(Vector2.ONE)
 	start = route[0]
+	air_legs.clear()
+	for lane in track.air_routes:
+		var leg := PackedVector2Array([Vector2(lane.origin.x, lane.origin.z)])
+		for gate: Vector3 in lane.gates:
+			leg.append(Vector2(gate.x, gate.z))
+		var end: Vector3 = lane.point(lane.length)
+		leg.append(Vector2(end.x, end.z))
+		air_legs.append(leg)
 
 func _draw() -> void:
 	if route.is_empty():
@@ -32,6 +41,9 @@ func _draw() -> void:
 		points.append(top_left + (p - origin) * fit)
 	draw_polyline(points, Color("#22202a"), 8.0, true)
 	draw_polyline(points, Color("#c8aeb8"), 3.0, true)
+	for leg in air_legs:
+		for i in range(1, leg.size()):
+			draw_dashed_line(top_left + (leg[i-1] - origin) * fit, top_left + (leg[i] - origin) * fit, RaceUI.ICE, 1.6, 3.0)
 	var line := top_left + (start - origin) * fit
 	draw_rect(Rect2(line - Vector2(4, 3), Vector2(8, 6)), RaceUI.AMBER)
 	for marker: Array in markers:

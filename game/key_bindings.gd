@@ -1,15 +1,16 @@
 class_name RaceKeyBindings
 extends RefCounted
 
-enum Action { THROTTLE, REVERSE, LEFT, RIGHT, BRAKE, HANDBRAKE, BOOST, LIGHTS, RESET, PAUSE, CAMERA, SELF_DESTRUCT }
+enum Action { THROTTLE, REVERSE, LEFT, RIGHT, BRAKE, HANDBRAKE, BOOST, LIGHTS, RESET, PAUSE, CAMERA, SELF_DESTRUCT, WINGS, GRIP }
 
-const NAMES := ["throttle", "reverse", "left", "right", "brake", "handbrake", "boost", "lights", "reset", "pause", "camera", "self_destruct"]
-const LABELS := ["加速", "减速 / 倒车", "左转", "右转", "刹车", "手刹漂移", "氮气", "车灯", "回检查点", "比赛菜单", "切换视角", "主动自毁（双击）"]
+const NAMES := ["throttle", "reverse", "left", "right", "brake", "handbrake", "boost", "lights", "reset", "pause", "camera", "self_destruct", "wings", "grip"]
+const LABELS := ["加速", "减速 / 倒车", "左转", "右转", "刹车", "手刹漂移", "氮气 / 喷气", "车灯", "回检查点", "比赛菜单", "切换视角", "主动自毁（双击）", "展翼 / 收翼", "吸附 / 空气制动"]
 const DEFAULTS: Array[Vector2i] = [
 	Vector2i(KEY_W, KEY_UP), Vector2i(KEY_S, KEY_DOWN), Vector2i(KEY_A, KEY_LEFT),
 	Vector2i(KEY_D, KEY_RIGHT), Vector2i(KEY_K, 0), Vector2i(KEY_SHIFT, 0),
 	Vector2i(KEY_SPACE, 0), Vector2i(KEY_L, 0), Vector2i(KEY_R, 0), Vector2i(KEY_ESCAPE, 0),
 	Vector2i(KEY_C, 0), Vector2i(KEY_T, 0),
+	Vector2i(KEY_F, 0), Vector2i(KEY_G, 0),
 ]
 
 var _keys: Array[Vector2i] = DEFAULTS.duplicate()
@@ -20,7 +21,7 @@ func load_config(config: ConfigFile) -> void:
 	var seen := {}
 	for action in NAMES.size():
 		var fallback := DEFAULTS[action]
-		if (action == Action.CAMERA or action == Action.SELF_DESTRUCT) and seen.has(fallback.x):
+		if action >= Action.CAMERA and seen.has(fallback.x) and not config.has_section_key("keys", NAMES[action]):
 			# Keep older profiles' custom bindings when adding a new action.
 			var alternate := KEY_V if action == Action.CAMERA else KEY_Y
 			for code: int in [alternate] + range(KEY_A, KEY_Z + 1):

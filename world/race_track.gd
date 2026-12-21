@@ -9,6 +9,60 @@ var length: float
 var points := PackedVector3Array()
 var checkpoints := PackedFloat32Array()
 var has_elevation := false
+# Low flight remains constrained to the road. Air routes have their own gates
+# and rejoin the main road before the next shared checkpoint.
+var flight_zones: Array[Vector2] = []
+var flight_ceiling := 0.0
+var flight_seconds := 0.0
+var air_routes: Array = []
+var free_flight := false
+var flight_bounds := Rect2()
+
+func flight_left(station: float) -> float:
+	for zone in flight_zones:
+		if station >= zone.x and station < zone.y:
+			return zone.y - station
+	return 0.0
+
+func has_takeoff_room(station: float, speed: float) -> bool:
+	# Leave a short climb plus the 1.6 s descent before a low obstacle.
+	return flight_left(station) >= maxf(50.0, speed) * 2.6
+
+func air_route_at(station: float, next_gate: int) -> int:
+	for i in air_routes.size():
+		var along: float = station - air_routes[i].entry
+		if along >= 0.0 and along < 45.0 and next_gate == air_routes[i].checkpoint + 1:
+			return i
+	return -1
+
+func approaching_air_route(station: float) -> int:
+	for i in air_routes.size():
+		var remaining: float = air_routes[i].entry - station
+		if remaining >= 0.0 and remaining <= 270.0:
+			return i
+	return -1
+
+func flight_obstructed(_at: Vector3, _span: float) -> bool:
+	return false
+
+# The ordinary road projection can fall back to scanning the entire circuit.
+# During free flight we only need a landing surface beside the vehicle.
+func landing_surface(at: Vector3) -> Vector2:
+	var cell := _cell_for(at)
+	var closest := 16.0 * 16.0
+	var result := Vector2(-1, 0)
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			var key := cell + Vector2i(x, z)
+			if not _grid.has(key):
+				continue
+			for index in _grid[key]:
+				var floor_point := Vector3(at.x, points[index].y, at.z)
+				var projection := _project_segment(floor_point, index)
+				if projection.y < closest:
+					closest = projection.y
+					result = _projection_result(floor_point, index, projection.x)
+	return result
 
 var _step: float
 var _tangents := PackedVector3Array()

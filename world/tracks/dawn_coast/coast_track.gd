@@ -6,6 +6,9 @@ const Geography := preload("res://world/tracks/dawn_coast/geography.gd")
 
 func _init() -> void:
 	_bake_centerline(Geography.knots())
+	flight_zones = [Vector2(15, length - 15)]
+	flight_ceiling = 10.0
+	flight_seconds = 10.0
 	var gates := ceili(length / 300.0)
 	for i in range(1, gates):
 		checkpoints.append(length * float(i) / gates)

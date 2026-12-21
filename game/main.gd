@@ -112,13 +112,16 @@ func choose(event: String, value: Variant = null) -> void:
 		"practice":
 			message = ""
 			_show_page("practice_tracks")
-		"practice_start":
+		"practice_start", "free_flight":
 			var course := TrackCatalog.find_track(str(value))
 			if course:
+				var free := event == "free_flight"
+				if free and (not course.free_flight or not CarCatalog.get_car(profile.car_id).aero):
+					return
 				profile.practice_track_id = course.id
 				profile.save_local()
 				_launch({1: {"slot": 0, "name": "车手 01", "car": profile.car_id,
-					"paint": profile.paint_for(profile.car_id)}}, null, course)
+					"paint": profile.paint_for(profile.car_id)}}, null, course, free)
 		"garage":
 			garage_from = page
 			preview_car = CarCatalog.get_car(profile.car_id)
@@ -133,6 +136,8 @@ func choose(event: String, value: Variant = null) -> void:
 			garage_lamps = true
 			garage_brake = false
 			_show_page("garage")
+		"garage_wings":
+			showroom.set_wings(bool(value))
 		"garage_lights":
 			garage_lamps = not garage_lamps
 			if showroom.car:
@@ -248,7 +253,7 @@ func _clear_notice() -> void:
 func _launch_online(entries: Dictionary, track_id: String) -> void:
 	_launch(entries, network, TrackCatalog.find_track(track_id))
 
-func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec) -> void:
+func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false) -> void:
 	_close_drift_tutorial()
 	page = "race"
 	_apply_quality()
@@ -263,7 +268,7 @@ func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec) -> void:
 	race = RoadRace.new()
 	add_child(race)
 	race.action.connect(choose)
-	race.setup(entries, lan, profile, canvas, course)
+	race.setup(entries, lan, profile, canvas, course, free)
 
 func _back_to_room() -> void:
 	_show_page("room")

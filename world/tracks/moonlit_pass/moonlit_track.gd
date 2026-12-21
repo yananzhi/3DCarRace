@@ -23,6 +23,9 @@ const Scenery = preload("res://world/tracks/moonlit_pass/moonlit_scenery.gd")
 
 func _init() -> void:
 	_bake_centerline(KNOTS, 0.92)
+	flight_zones = [Vector2(15, 1280), Vector2(1915, length - 15)]
+	flight_ceiling = 4.0
+	flight_seconds = 6.0
 	for gate in range(1, 10):
 		checkpoints.append(length * float(gate) / 10.0)
 

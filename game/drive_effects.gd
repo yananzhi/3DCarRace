@@ -81,7 +81,7 @@ func update_drive(delta: float, car: RacerSim.Car, road_basis: Basis) -> void:
 	_puffs.position = rear + road_basis.y * 0.14
 	_puffs.rotation.y = car.yaw
 	var speed_squared := car.velocity.length_squared()
-	var skidding := (car.drifting and speed_squared > 170.0) or (car.dirt and speed_squared > 9.0)
+	var skidding := not car.flying() and ((car.drifting and speed_squared > 170.0) or (car.dirt and speed_squared > 9.0))
 	_puffs.emitting = skidding
 	if skidding and car.dirt != _dusty:
 		_dusty = car.dirt

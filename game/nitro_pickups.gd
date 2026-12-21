@@ -30,7 +30,7 @@ func collect(cars: Dictionary, origins: Dictionary, elapsed: float) -> void:
 		var winner: RacerSim.Car
 		for peer: int in cars:
 			var car: RacerSim.Car = cars[peer]
-			if car.retired or car.finished_at > 0.0 or car.wrecked() or car.overdriven() or car.nitro >= RacerSim.NITRO_CAPACITY:
+			if car.spec.aero or car.retired or car.finished_at > 0.0 or car.wrecked() or car.overdriven() or car.nitro >= RacerSim.NITRO_CAPACITY:
 				continue
 			var before: Vector3 = origins[peer]
 			var travel := car.position - before

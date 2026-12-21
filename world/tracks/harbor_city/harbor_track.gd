@@ -15,6 +15,9 @@ const Scenery = preload("res://world/tracks/harbor_city/harbor_scenery.gd")
 
 func _init() -> void:
 	_bake_centerline(CONTROL_POINTS)
+	flight_zones = [Vector2(22, 556), Vector2(590, length - 125)]
+	flight_ceiling = 5.0
+	flight_seconds = 6.0
 	for gate in range(1, 9):
 		checkpoints.append(length * float(gate) / 9.0)
 

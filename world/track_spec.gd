@@ -12,6 +12,7 @@ const MAX_RACE_LAPS := 12
 @export var preview: Texture2D
 @export var music: AudioStreamOggVorbis
 @export var night_lighting := false
+@export var free_flight := false
 @export_range(MIN_RACE_LAPS, MAX_RACE_LAPS) var race_laps := 3
 ## Each entry gives the distance along the track and lateral offset, in meters.
 @export var nitro_pickups := PackedVector2Array()

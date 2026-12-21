@@ -25,6 +25,7 @@ const OFFER := "DUSKRIDGE_ROOM/%d:" % VERSION
 const LEGACY_CAR_COUNT := 7
 const CATALOG_PREFIX := "CARS:"
 const VORTEX_SUPPORT := "ford_mustang_boss_429@vortex"
+const AERO_SUPPORT := "tesla_roadster_rocket@flight1"
 const LanTrace := preload("res://net/lan_trace.gd")
 const TRACE_SLOW_SPAN_US := 8_000
 
@@ -60,6 +61,8 @@ var _seen_addresses: Dictionary = {}
 var _loaded: Dictionary = {}
 var _load_deadline := 0.0
 var _racing := false
+var _aero_room := false
+var _departures_pending := false
 var _results := false
 var _trace_enabled := false
 var _trace: LanTrace
@@ -69,11 +72,15 @@ var _trace_frame_us := 0
 
 func _ready() -> void:
 	_trace_enabled = "--lan-trace" in OS.get_cmdline_user_args()
+	# Clients only address the host. Avoid relaying peer-disconnect events to
+	# other departing clients when several windows close in the same frame.
+	(multiplayer as SceneMultiplayer).server_relay = false
 	for car in CarCatalog.CARS:
 		_local_cars.append(car.id)
 	_legacy_cars = _local_cars.slice(0, LEGACY_CAR_COUNT)
 	# A capability alongside the car IDs lets mixed rooms keep the original Boss rules.
 	_local_cars.append(VORTEX_SUPPORT)
+	_local_cars.append(AERO_SUPPORT)
 	(multiplayer as SceneMultiplayer).peer_packet.connect(_receive_catalog)
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
@@ -355,6 +362,14 @@ func _peer_disconnected(id: int) -> void:
 		_loaded.erase(id)
 		if locked:
 			player_left.emit(id)
+		# ENet reports all departed peers before it is safe to broadcast again.
+		if not _departures_pending:
+			_departures_pending = true
+			_after_departures.call_deferred()
+
+func _after_departures() -> void:
+	_departures_pending = false
+	if mode == Mode.HOST and _game_peer and not roster.is_empty():
 		_publish_lobby()
 
 func _driver(slot: int, car: String, is_ready: bool, paint: String, cars: PackedStringArray) -> Dictionary:
@@ -362,9 +377,12 @@ func _driver(slot: int, car: String, is_ready: bool, paint: String, cars: Packed
 
 func can_select_car(car_id: String) -> bool:
 	for row: Dictionary in roster.values():
-		if car_id not in row.get("cars", _legacy_cars):
+		if not _supports_car(car_id, row.get("cars", _legacy_cars)):
 			return false
 	return CarCatalog.has_car(car_id)
+
+static func _supports_car(car_id: String, catalog: PackedStringArray) -> bool:
+	return car_id in catalog and (not CarCatalog.get_car(car_id).aero or AERO_SUPPORT in catalog)
 
 static func supports_vortex(entries: Dictionary) -> bool:
 	for peer: int in entries:
@@ -382,12 +400,12 @@ func _hello(version: int, car_id: String, paint_id: String) -> void:
 	var cars: PackedStringArray = _joining_cars.get(id, _legacy_cars)
 	_joining_cars.erase(id)
 	if version != VERSION or locked or roster.size() >= MAX_PLAYERS \
-			or car_id not in cars or not can_select_car(car_id) or not CarCatalog.has_paint(paint_id):
+			or not _supports_car(car_id, cars) or not can_select_car(car_id) or not CarCatalog.has_paint(paint_id):
 		_game_peer.disconnect_peer(id)
 		return
 	var open_slots := range(MAX_PLAYERS)
 	for row: Dictionary in roster.values():
-		if row["car"] not in cars:
+		if not _supports_car(row["car"], cars):
 			_game_peer.disconnect_peer(id)
 			notice.emit("有车手缺少房间中已选的车辆，无法加入。请换车或使用同一版本。")
 			return
@@ -546,6 +564,10 @@ func start_race() -> void:
 	_loaded = {}
 	_load_deadline = 0.0
 	var entries := roster.duplicate(true)
+	_aero_room = false
+	for row: Dictionary in roster.values():
+		if CarCatalog.get_car(row["car"]).aero:
+			_aero_room = true
 	var free_slots := range(MAX_PLAYERS)
 	for row: Dictionary in roster.values():
 		free_slots.erase(row["slot"])
@@ -635,7 +657,14 @@ func _self_destruct(expected_wreck_count: int) -> void:
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func _input_frame(sequence: int, command: Array) -> void:
 	var id := multiplayer.get_remote_sender_id()
-	if mode != Mode.HOST or not roster.has(id) or not _racing or _results or command.size() != RacerSim.INPUT_SIZE:
+	if mode != Mode.HOST or not roster.has(id) or not _racing or _results:
+		return
+	if CarCatalog.get_car(roster[id]["car"]).aero:
+		if command.size() != RacerSim.AeroState.INPUT_SIZE or typeof(command[8]) != TYPE_INT \
+				or typeof(command[9]) != TYPE_BOOL or typeof(command[10]) != TYPE_INT \
+				or command[8] < 0 or command[8] > 2147483647 or absf(command[10]) > 2147483647:
+			return
+	elif command.size() != RacerSim.INPUT_SIZE:
 		return
 	if typeof(command[0]) != TYPE_FLOAT or not is_finite(command[0]) or typeof(command[6]) != TYPE_INT:
 		return
@@ -646,23 +675,42 @@ func _input_frame(sequence: int, command: Array) -> void:
 		return
 	input_received.emit(id, sequence, command)
 
+func _wire_snapshot(state: Dictionary) -> Dictionary:
+	# Only flight-capable peers may start a race with AERO. Compress the
+	# repeated car state together, so six flyers fit in one ENet datagram.
+	if not _aero_room:
+		return state
+	var bytes := var_to_bytes(state)
+	if bytes.size() <= 1200:
+		return state
+	return {"flight": bytes.compress(FileAccess.COMPRESSION_ZSTD), "length": bytes.size()}
+
 func broadcast_snapshot(state: Dictionary) -> void:
 	if mode == Mode.HOST and _racing and not _results:
 		if _trace:
 			state["trace_race_id"] = _trace_race_id
 			var send_us := Time.get_ticks_usec()
 			state["trace_send_us"] = send_us
-			var error := rpc(&"_snapshot", state)
+			var error := rpc(&"_snapshot", _wire_snapshot(state))
 			var sent_us := Time.get_ticks_usec()
 			_trace.record_snapshot("tx", _trace_race_id, 1, state, 0, _trace_frame_us, error)
 			if sent_us - send_us >= TRACE_SLOW_SPAN_US:
 				trace_timing("snapshot_rpc", state["tick"], state["time"], state["phase"], send_us, sent_us)
 		else:
-			_snapshot.rpc(state)
+			_snapshot.rpc(_wire_snapshot(state))
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
 func _snapshot(state: Dictionary) -> void:
 	if locked and not _results:
+		if state.has("flight"):
+			var length: int = state.get("length", 0)
+			if length <= 0 or length > 65536 or not state["flight"] is PackedByteArray:
+				return
+			var bytes: PackedByteArray = state["flight"].decompress(length, FileAccess.COMPRESSION_ZSTD)
+			var frame: Variant = bytes_to_var(bytes)
+			if not frame is Dictionary:
+				return
+			state = frame
 		if _trace:
 			var recv_us := Time.get_ticks_usec()
 			_trace_race_id = state.get("trace_race_id", _trace_race_id)
