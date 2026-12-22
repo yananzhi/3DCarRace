@@ -47,6 +47,8 @@ var _detail_lap_id := ""
 var _detail_rec_id := ""
 var _expanded_races := {}
 var _notice_text := ""
+var _visible_lap_ids := {}
+var _visible_rec_ids := {}
 
 var _track_picker: OptionButton
 var _car_picker: OptionButton
@@ -66,6 +68,9 @@ var _search_edit: LineEdit
 var _list_box: VBoxContainer
 var _detail_box: VBoxContainer
 var _lib_sel_label: Label
+var _multi_play_btn: Button
+var _multi_export_btn: Button
+var _multi_delete_btn: Button
 var _export_notes: CheckButton
 var _storage_stats_label: Label
 var _commit_slider: HSlider
@@ -200,6 +205,7 @@ func _build() -> void:
 	back.pressed.connect(func() -> void: closed.emit())
 	header.add_child(back)
 	_segment_page = SegmentPage.new()
+	_segment_page.overlay_parent = self
 	_segment_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_build_library(root)
 	root.add_child(_segment_page)
@@ -223,6 +229,8 @@ func _show_tab(tab: String) -> void:
 		_segment_page.setup_page(_store, _profile)
 	if tab == "storage":
 		_refresh_storage()
+	if tab == "library" and _store:
+		_refresh_library()
 
 # ---- library -----------------------------------------------------------------
 
@@ -233,7 +241,7 @@ func _build_library(root: VBoxContainer) -> void:
 	filters.add_theme_constant_override("v_separation", 6)
 	root.add_child(filters)
 	_filters_row1 = filters
-	var view_laps_btn := RaceUI.button("圈", true, 44)
+	var view_laps_btn := RaceUI.button("圈", false, 44)
 	view_laps_btn.toggle_mode = true
 	view_laps_btn.button_pressed = true
 	var view_races_btn := RaceUI.button("场次", false, 44)
@@ -285,20 +293,6 @@ func _build_library(root: VBoxContainer) -> void:
 	fav.toggled.connect(func(on: bool) -> void:
 		_fav_only = on
 		_refresh_library())
-	var self_only := _check(filters, "只看自己")
-	self_only.button_pressed = true
-	_self_check = self_only
-	self_only.toggled.connect(func(on: bool) -> void:
-		_self_only = on
-		_refresh_library())
-	var hid := _check(filters, "显示已隐藏")
-	_hidden_check = hid
-	hid.toggled.connect(func(on: bool) -> void:
-		_show_hidden = on
-		_refresh_library())
-	var imp := _btn(filters, "导入")
-	imp.pressed.connect(_open_import_dialog)
-	_export_notes = _check(filters, "导出含本机备注")
 	var filters2 := HFlowContainer.new()
 	filters2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	filters2.add_theme_constant_override("h_separation", 7)
@@ -354,6 +348,19 @@ func _build_library(root: VBoxContainer) -> void:
 	layout_only.toggled.connect(func(on: bool) -> void:
 		_current_layout_only = on
 		_refresh_library())
+	var hid := _check(filters2, "显示已隐藏")
+	_hidden_check = hid
+	hid.toggled.connect(func(on: bool) -> void:
+		_show_hidden = on
+		_refresh_library())
+	var imp := _btn(filters2, "导入")
+	imp.pressed.connect(_open_import_dialog)
+	var self_only := _check(filters2, "只看自己")
+	self_only.button_pressed = true
+	_self_check = self_only
+	self_only.toggled.connect(func(on: bool) -> void:
+		_self_only = on
+		_refresh_library())
 	_lib_box = HBoxContainer.new()
 	_lib_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_lib_box.add_theme_constant_override("separation", 10)
@@ -376,11 +383,15 @@ func _build_library(root: VBoxContainer) -> void:
 	_lib_sel_label = RaceUI.label("已选 0 条", 17)
 	bottom.add_child(_lib_sel_label)
 	var multi_play := _btn(bottom, "整圈同时回放")
+	_multi_play_btn = multi_play
 	multi_play.pressed.connect(_play_selected_laps)
 	var multi_export := _btn(bottom, "导出选中")
+	_multi_export_btn = multi_export
 	multi_export.pressed.connect(_export_selected)
 	var multi_delete := _btn(bottom, "批量删除")
+	_multi_delete_btn = multi_delete
 	multi_delete.pressed.connect(_delete_selected)
+	_export_notes = _check(bottom, "导出含本机备注")
 	var detail_scroll := ScrollContainer.new()
 	detail_scroll.custom_minimum_size.x = 390
 	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -451,6 +462,7 @@ func _check(parent: Container, text: String) -> CheckButton:
 	var c := CheckButton.new()
 	c.text = text
 	c.custom_minimum_size.y = 40
+	c.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	c.add_theme_font_override("font", RaceUI.body_font())
 	c.add_theme_font_size_override("font_size", 16)
 	c.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -560,6 +572,8 @@ func _rec_matches(rec: Dictionary) -> bool:
 		return false
 	if bool(rec.get("hidden", false)) and not _show_hidden:
 		return false
+	if _self_only and not bool(rec.get("driver_is_local", true)):
+		return false
 	return true
 
 func _lap_matches(lap: Dictionary, rec: Dictionary) -> bool:
@@ -610,6 +624,8 @@ func _local_day_number(unix_seconds: int) -> int:
 func _refresh_library() -> void:
 	if _store == null:
 		return
+	_visible_lap_ids.clear()
+	_visible_rec_ids.clear()
 	for child in _list_box.get_children():
 		_list_box.remove_child(child)
 		child.queue_free()
@@ -617,8 +633,49 @@ func _refresh_library() -> void:
 		_refresh_lap_rows()
 	else:
 		_refresh_race_rows()
+	if not _detail_lap_id.is_empty() and not _visible_lap_ids.has(_detail_lap_id):
+		_detail_lap_id = ""
+	if not _detail_rec_id.is_empty() and not _visible_rec_ids.has(_detail_rec_id):
+		_detail_rec_id = ""
 	_refresh_detail()
 	_lib_sel_label.text = "已选 %d 条" % (_selected_laps.size() if _view_laps else _checked_recs.size())
+	_update_batch_buttons()
+
+func _update_batch_buttons() -> void:
+	var count := _selected_laps.size() if _view_laps else _checked_recs.size()
+	if _multi_play_btn:
+		_multi_play_btn.disabled = count == 0
+	if _multi_export_btn:
+		_multi_export_btn.disabled = count == 0
+	if _multi_delete_btn:
+		_multi_delete_btn.disabled = count == 0
+
+func _empty_label(text: String) -> Label:
+	var label := RaceUI.label(text, 18, RaceUI.SUBTLE)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.custom_minimum_size.y = 120
+	return label
+
+func _mode_label(mode: String) -> String:
+	return {"practice_lap": "自由计时", "race": "定圈比赛", "free_flight": "自由飞行"}.get(mode, mode)
+
+func _driver_label(rec: Dictionary) -> String:
+	var name := str(rec.get("driver_name", "车手"))
+	if not bool(rec.get("driver_is_local", true)) or str(rec.get("origin", "local")) == "import":
+		name += "（导入）"
+	return name
+
+func _track_label(rec: Dictionary) -> String:
+	var track_id := str(rec.get("track_id", ""))
+	var spec := TrackCatalog.find_track(track_id)
+	return spec.display_name if spec else track_id
+
+func _datetime_label(rec: Dictionary) -> String:
+	var dt := Time.get_datetime_dict_from_unix_time(int(rec.get("recorded_at_ms", 0)) / 1000)
+	return "%02d-%02d %02d:%02d" % [int(dt["month"]), int(dt["day"]), int(dt["hour"]), int(dt["minute"])]
 
 func _refresh_lap_rows() -> void:
 	var rows: Array = []
@@ -629,6 +686,8 @@ func _refresh_lap_rows() -> void:
 		if _sort_mode in [1, 2] and str(lap.get("status", "")) != "complete":
 			continue
 		rows.append({"lap": lap, "rec": rec})
+		_visible_lap_ids[str(lap["lap_id"])] = true
+		_visible_rec_ids[str(rec["recording_id"])] = true
 	match _sort_mode:
 		1:
 			rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -649,17 +708,30 @@ func _refresh_lap_rows() -> void:
 				return int(a["rec"].get("recorded_at_ms", 0)) > int(b["rec"].get("recorded_at_ms", 0)))
 	if _sort_mode in [1, 2] and _topn > 0 and rows.size() > _topn:
 		rows.resize(_topn)
+	var flights: Array = []
+	if _kind_filter == 0:
+		for rec in _store.recordings():
+			if str(rec.get("mode", "")) == "free_flight" and _flight_matches(rec):
+				flights.append(rec)
+		flights.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a.get("recorded_at_ms", 0)) > int(b.get("recorded_at_ms", 0)))
 	var visible_ids := {}
 	for row in rows:
 		visible_ids[str((row["lap"] as Dictionary).get("lap_id", ""))] = true
 	for lap_id in _selected_laps.keys():
 		if not visible_ids.has(str(lap_id)):
 			_selected_laps.erase(lap_id)
-	if rows.is_empty():
-		_list_box.add_child(RaceUI.label("暂无记录——去单人计时开启「记录本次驾驶」跑一圈。", 18, RaceUI.SUBTLE))
+	if rows.is_empty() and flights.is_empty():
+		var empty_text := "暂无记录——去单人计时开启「记录本次驾驶」跑一圈。"
+		if not _store.laps().is_empty() or not _store.recordings().is_empty():
+			empty_text = "没有符合当前筛选的记录——清除筛选或搜索条件后再试。"
+		_list_box.add_child(_empty_label(empty_text))
 		return
 	for row in rows:
 		_list_box.add_child(_lap_row(row["lap"], row["rec"]))
+	for rec in flights:
+		_visible_rec_ids[str(rec["recording_id"])] = true
+		_list_box.add_child(_flight_row(rec))
 
 func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	var line := RaceUI.box_horizontal(6)
@@ -679,7 +751,8 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 			_selected_laps[lap_id] = true
 		else:
 			_selected_laps.erase(lap_id)
-		_lib_sel_label.text = "已选 %d 条" % _selected_laps.size())
+		_lib_sel_label.text = "已选 %d 条" % _selected_laps.size()
+		_update_batch_buttons())
 	line.add_child(check)
 	var title := str(lap.get("name_local", ""))
 	if title.is_empty():
@@ -690,13 +763,11 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 		title += " · 未完成"
 	if bool(lap.get("trace_deleted", false)):
 		title += " · 轨迹已删除"
-	var dt := Time.get_datetime_dict_from_unix_time(int(rec.get("recorded_at_ms", 0)) / 1000)
-	var track_name := str(rec.get("track_id", ""))
-	var spec := TrackCatalog.find_track(track_name)
-	if spec:
-		track_name = spec.display_name
-	var meta := "%s · %s · %02d-%02d" % [track_name, _car_label(str(rec.get("car_id", ""))),
-		int(dt["month"]), int(dt["day"])]
+	if bool(lap.get("hidden", false)):
+		title += " · 已隐藏"
+	var meta := "%s · %s · %s · %s · %s" % [
+		_driver_label(rec), _mode_label(str(rec.get("mode", ""))), _track_label(rec),
+		_car_label(str(rec.get("car_id", ""))), _datetime_label(rec)]
 	var main := VBoxContainer.new()
 	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	main.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -708,13 +779,18 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	name_btn.add_theme_font_size_override("font_size", 19)
 	name_btn.flat = true
 	name_btn.custom_minimum_size.y = 44
+	name_btn.clip_text = true
+	name_btn.tooltip_text = title
 	name_btn.add_theme_color_override("font_color", RaceUI.TEXT)
 	name_btn.pressed.connect(func() -> void:
 		_detail_lap_id = lap_id
 		_detail_rec_id = str(lap.get("recording_id", ""))
 		_refresh_library())
 	main.add_child(name_btn)
-	main.add_child(RaceUI.label(meta, 14, RaceUI.MUTED))
+	var meta_lbl := RaceUI.label(meta, 14, RaceUI.MUTED)
+	meta_lbl.clip_text = true
+	meta_lbl.tooltip_text = meta
+	main.add_child(meta_lbl)
 	var fav_btn := RaceUI.button("★" if bool(lap.get("favorite", false)) else "☆", false, 44)
 	fav_btn.custom_minimum_size.x = 52
 	fav_btn.pressed.connect(func() -> void:
@@ -736,6 +812,84 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	line.add_child(time_lbl)
 	return panel
 
+func _flight_matches(rec: Dictionary) -> bool:
+	if not _rec_matches(rec):
+		return false
+	if _fav_only and not bool(rec.get("favorite", false)):
+		return false
+	if _incomplete_only and str(rec.get("status", "")) == "complete":
+		return false
+	if not _search.is_empty():
+		var hay := "%s %s %s %s" % [str(rec.get("name_local", "")),
+			str(rec.get("note_local", "")), str(rec.get("driver_name", "")),
+			str(rec.get("car_id", ""))]
+		if not hay.to_lower().contains(_search.to_lower()):
+			return false
+	return true
+
+func _flight_row(rec: Dictionary) -> Control:
+	var rec_id := str(rec.get("recording_id", ""))
+	var line := RaceUI.box_horizontal(6)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", RaceUI.flat(
+		Color("#2a2433") if rec_id == _detail_rec_id and _detail_lap_id.is_empty() else Color("#1d1a24"),
+		Color("#584956"), 6))
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(line)
+	var indent := Control.new()
+	indent.custom_minimum_size.x = 40
+	indent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(indent)
+	var title := str(rec.get("name_local", ""))
+	if title.is_empty():
+		title = "自由飞行"
+	if bool(rec.get("hidden", false)):
+		title += " · 已隐藏"
+	var meta := "%s · %s · %s · %s · %s" % [_driver_label(rec),
+		_mode_label(str(rec.get("mode", ""))), _track_label(rec),
+		_car_label(str(rec.get("car_id", ""))), _datetime_label(rec)]
+	var main := VBoxContainer.new()
+	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	main.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(main)
+	var name_btn := Button.new()
+	name_btn.text = title
+	name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	name_btn.add_theme_font_override("font", RaceUI.body_font())
+	name_btn.add_theme_font_size_override("font_size", 19)
+	name_btn.flat = true
+	name_btn.custom_minimum_size.y = 44
+	name_btn.clip_text = true
+	name_btn.tooltip_text = title
+	name_btn.add_theme_color_override("font_color", RaceUI.TEXT)
+	name_btn.pressed.connect(func() -> void:
+		_detail_rec_id = rec_id
+		_detail_lap_id = ""
+		_refresh_library())
+	main.add_child(name_btn)
+	var meta_lbl := RaceUI.label(meta, 14, RaceUI.MUTED)
+	meta_lbl.clip_text = true
+	meta_lbl.tooltip_text = meta
+	main.add_child(meta_lbl)
+	var fav_btn := RaceUI.button("★" if bool(rec.get("favorite", false)) else "☆", false, 44)
+	fav_btn.custom_minimum_size.x = 52
+	fav_btn.pressed.connect(func() -> void:
+		_store.set_recording_favorite(rec_id, not bool(rec.get("favorite", false)))
+		_refresh_library())
+	line.add_child(fav_btn)
+	var play := _btn(line, "回放")
+	play.pressed.connect(func() -> void:
+		_open_player({"mode": "race", "recording_id": rec_id,
+			"track_id": str(rec.get("track_id", "")),
+			"layout_revision": int(rec.get("layout_revision", 1)),
+			"title": "回放本趟 · " + str(rec.get("driver_name", ""))}))
+	var ticks := int(rec.get("last_tick", 0)) - int(rec.get("first_tick", 0)) + 1
+	var time_lbl := RaceUI.label(RaceUI.clock_label(float(ticks) / 60.0) if ticks > 0 else "—",
+		19, RaceUI.AMBER, true)
+	time_lbl.custom_minimum_size.x = 110
+	line.add_child(time_lbl)
+	return panel
+
 func _refresh_race_rows() -> void:
 	var groups := {}
 	for rec in _store.recordings():
@@ -747,6 +901,7 @@ func _refresh_race_rows() -> void:
 		if not groups.has(key):
 			groups[key] = []
 		groups[key].append(rec)
+		_visible_rec_ids[str(rec["recording_id"])] = true
 	var keys := groups.keys()
 	if _sort_mode == 1:
 		var finished_keys: Array = []
@@ -779,7 +934,10 @@ func _refresh_race_rows() -> void:
 		if not visible_recs.has(str(rec_id)):
 			_checked_recs.erase(rec_id)
 	if keys.is_empty():
-		_list_box.add_child(RaceUI.label("暂无符合条件的比赛记录——联机比赛勾选「记录我的驾驶」，赛后点「分析本次」。", 18, RaceUI.SUBTLE))
+		var empty_text := "暂无比赛记录——联机比赛勾选「记录我的驾驶」，赛后点「分析本次」。"
+		if not _store.recordings().is_empty():
+			empty_text = "没有符合当前筛选的比赛记录——清除筛选或搜索条件后再试。"
+		_list_box.add_child(_empty_label(empty_text))
 		return
 	for key in keys:
 		_list_box.add_child(_race_group_row(key, groups[key], _race_roster_of(groups[key])))
@@ -804,6 +962,11 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 	var outer := VBoxContainer.new()
 	outer.add_theme_constant_override("separation", 4)
 	var first: Dictionary = recs[0]
+	var local_rec: Dictionary = first
+	for rec in recs:
+		if bool((rec as Dictionary).get("driver_is_local", false)):
+			local_rec = rec
+			break
 	var have_slots := {}
 	for rec in recs:
 		have_slots[int((rec as Dictionary).get("participant_slot", 0))] = true
@@ -811,13 +974,18 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 	for seat in roster:
 		if not have_slots.has(int((seat as Dictionary).get("slot", 0))):
 			missing_slots += 1
-	var spec := TrackCatalog.find_track(str(first.get("track_id", "")))
-	var dt := Time.get_datetime_dict_from_unix_time(int(first.get("recorded_at_ms", 0)) / 1000)
-	var title := str(first.get("name_local", ""))
+	var spec := TrackCatalog.find_track(str(local_rec.get("track_id", "")))
+	var dt := Time.get_datetime_dict_from_unix_time(int(local_rec.get("recorded_at_ms", 0)) / 1000)
+	var title := ""
+	var planned := 0
+	for rec in recs:
+		planned = maxi(planned, int((rec as Dictionary).get("lap_count_planned", 0)))
+		if title.is_empty():
+			title = str((rec as Dictionary).get("name_local", ""))
 	if title.is_empty():
-		title = "%s · %d 圈对战" % [spec.display_name if spec else str(first.get("track_id", "")),
-			int(first.get("lap_count_planned", 0))]
-	var session_name := title + " · %02d-%02d %02d:%02d" % [int(dt["month"]), int(dt["day"]), int(dt["hour"]), int(dt["minute"])]
+		title = "%s · %s · %d 圈对战" % [_driver_label(local_rec),
+			spec.display_name if spec else str(local_rec.get("track_id", "")), planned]
+	var session_name := title
 	var line := RaceUI.box_horizontal(6)
 	outer.add_child(line)
 	var group_check := CheckButton.new()
@@ -835,7 +1003,8 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 				_checked_recs[str(rec["recording_id"])] = true
 			else:
 				_checked_recs.erase(str(rec["recording_id"]))
-		_lib_sel_label.text = "已选 %d 条" % _checked_recs.size())
+		_lib_sel_label.text = "已选 %d 条" % _checked_recs.size()
+		_update_batch_buttons())
 	line.add_child(group_check)
 	var expand := _btn(line, "▾" if _expanded_races.has(key) else "▸")
 	expand.pressed.connect(func() -> void:
@@ -844,12 +1013,22 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 		else:
 			_expanded_races[key] = true
 		_refresh_library())
-	var lbl_text := "%s · %d 位车手有轨迹" % [session_name, recs.size()]
+	var group_main := VBoxContainer.new()
+	group_main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	group_main.add_theme_constant_override("separation", 0)
+	line.add_child(group_main)
+	var lbl := RaceUI.label(session_name, 18)
+	lbl.clip_text = true
+	lbl.tooltip_text = session_name
+	group_main.add_child(lbl)
+	var lbl_text := "%02d-%02d %02d:%02d · %d 位车手有轨迹" % [
+		int(dt["month"]), int(dt["day"]), int(dt["hour"]), int(dt["minute"]), recs.size()]
 	if missing_slots > 0:
 		lbl_text += " · %d 个席位暂无轨迹" % missing_slots
-	var lbl := RaceUI.label(lbl_text, 18)
-	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line.add_child(lbl)
+	var meta_lbl := RaceUI.label(lbl_text, 14, RaceUI.MUTED)
+	meta_lbl.clip_text = true
+	meta_lbl.tooltip_text = lbl_text
+	group_main.add_child(meta_lbl)
 	var play_all := _btn(line, "整场回放")
 	var race_id := str(first.get("race_id", ""))
 	play_all.disabled = race_id.is_empty()
@@ -878,7 +1057,7 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 			var indent := Control.new()
 			indent.custom_minimum_size.x = 26
 			dline.add_child(indent)
-			var dlbl := RaceUI.label("%s · %s" % [str(rec.get("driver_name", "车手")),
+			var dlbl := RaceUI.label("%s · %s" % [_driver_label(rec),
 				_car_label(str(rec.get("car_id", "")))], 17)
 			dlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			dline.add_child(dlbl)
@@ -892,7 +1071,8 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 					_checked_recs[rec_id] = true
 				else:
 					_checked_recs.erase(rec_id)
-				_lib_sel_label.text = "已选 %d 条" % _checked_recs.size())
+				_lib_sel_label.text = "已选 %d 条" % _checked_recs.size()
+				_update_batch_buttons())
 			dline.add_child(rec_check)
 			var show := _btn(dline, "看本车手")
 			show.pressed.connect(func() -> void:
@@ -902,6 +1082,8 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 				_refresh_library())
 			outer.add_child(dline)
 			for lap in _store.laps_of_recording(rec_id):
+				_visible_lap_ids[str(lap["lap_id"])] = true
+				_visible_rec_ids[rec_id] = true
 				outer.add_child(_lap_row(lap, rec))
 		var seats: Array = roster.duplicate()
 		seats.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -940,19 +1122,39 @@ func _refresh_detail() -> void:
 		return
 	if rec.is_empty() and not lap.is_empty():
 		rec = _store.recording(str(lap.get("recording_id", "")))
+	var summary := ""
+	if not lap.is_empty():
+		var bits := "第 %d 圈" % (int(lap.get("lap_number", 0)) + 1)
+		if bool(lap.get("is_start_lap", false)):
+			bits += " · 起步圈"
+		if str(lap.get("status", "")) != "complete":
+			bits += " · 未完成"
+		if bool(lap.get("trace_deleted", false)):
+			bits += " · 轨迹已删除"
+		summary = "%s · %s · %s · %s · %s" % [bits, _driver_label(rec),
+			_mode_label(str(rec.get("mode", ""))), _track_label(rec),
+			_car_label(str(rec.get("car_id", "")))]
+	else:
+		summary = "%s · %s · %s · %s · %s" % [_driver_label(rec),
+			_mode_label(str(rec.get("mode", ""))), _track_label(rec),
+			_car_label(str(rec.get("car_id", ""))), _datetime_label(rec)]
+	var summary_label := RaceUI.label(summary, 15, RaceUI.SUBTLE)
+	summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_box.add_child(summary_label)
 	var name_edit := LineEdit.new()
 	name_edit.text = str(lap.get("name_local", "")) if not lap.is_empty() else str(rec.get("name_local", ""))
-	name_edit.placeholder_text = "名称（圈名）"
+	name_edit.placeholder_text = "名称（圈/场次）"
 	name_edit.custom_minimum_size.y = 44
 	name_edit.add_theme_font_override("font", RaceUI.body_font())
 	_detail_box.add_child(name_edit)
-	var save_name := _btn(_detail_box, "保存名称/备注")
 	var note_edit := TextEdit.new()
 	note_edit.text = str(lap.get("note_local", "")) if not lap.is_empty() else str(rec.get("note_local", ""))
 	note_edit.placeholder_text = "备注，如：第二次入弯时晚一点松刹"
 	note_edit.custom_minimum_size.y = 64
 	note_edit.add_theme_font_override("font", RaceUI.body_font())
 	_detail_box.add_child(note_edit)
+	var save_name := _btn(_detail_box, "保存名称/备注")
 	var lap_id := _detail_lap_id
 	save_name.pressed.connect(func() -> void:
 		if not lap_id.is_empty():
@@ -981,59 +1183,104 @@ func _refresh_detail() -> void:
 				resets += 1
 		if resets > 0:
 			_detail_box.add_child(RaceUI.label("本录制复位 %d 次" % resets, 14, RaceUI.MUTED))
-		var play := _btn(_detail_box, "回放本圈", true)
+		var row1 := RaceUI.box_horizontal(6)
+		_detail_box.add_child(row1)
+		var play := _btn(row1, "回放本圈", true)
+		play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		play.disabled = bool(lap.get("trace_deleted", false))
 		play.pressed.connect(func() -> void:
 			_open_player({"mode": "lap", "recording_id": str(rec["recording_id"]),
 				"lap_id": lap_id, "track_id": str(rec.get("track_id", "")),
 				"layout_revision": int(rec.get("layout_revision", 1)),
 				"title": "回放 · 第 %d 圈" % (int(lap.get("lap_number", 0)) + 1)}))
-		var whole := _btn(_detail_box, "回放整场/整圈录制")
+		var whole := _btn(row1, "回放整场")
+		whole.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		whole.pressed.connect(func() -> void:
 			_open_player({"mode": "race", "recording_id": str(rec["recording_id"]),
 				"track_id": str(rec.get("track_id", "")),
 				"layout_revision": int(rec.get("layout_revision", 1)),
 				"title": "回放整场 · " + str(rec.get("driver_name", ""))}))
-		var ghost_btn := _btn(_detail_box, "用这圈作影子")
+		var row2 := RaceUI.box_horizontal(6)
+		_detail_box.add_child(row2)
+		var ghost_btn := _btn(row2, "作影子")
+		ghost_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ghost_btn.disabled = bool(lap.get("trace_deleted", false))
 		ghost_btn.pressed.connect(func() -> void: _set_shadow(lap_id))
-		var seg_btn := _btn(_detail_box, "在地图上看这圈（设赛段）")
+		var seg_btn := _btn(row2, "在地图上看")
+		seg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		seg_btn.tooltip_text = "在地图上看这圈并设赛段 A/B"
+		seg_btn.disabled = bool(lap.get("trace_deleted", false))
 		seg_btn.pressed.connect(func() -> void:
 			_show_tab("segment")
 			_segment_page.preview_lap(lap_id))
+		var row3 := RaceUI.box_horizontal(6)
+		_detail_box.add_child(row3)
+		var fav_btn := _btn(row3, "取消收藏" if bool(lap.get("favorite", false)) else "收藏")
+		fav_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fav_btn.pressed.connect(func() -> void:
+			_store.set_lap_favorite(lap_id, not bool(lap.get("favorite", false)))
+			_refresh_library())
+		var hide_btn := _btn(row3, "恢复显示" if bool(lap.get("hidden", false)) else "隐藏")
+		hide_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hide_btn.pressed.connect(func() -> void:
+			_store.update_lap_fields(lap_id, {"hidden": not bool(lap.get("hidden", false))})
+			_refresh_library())
+		var row4 := RaceUI.box_horizontal(6)
+		_detail_box.add_child(row4)
 		if str(rec.get("mode", "")) == "race":
-			var to_race := _btn(_detail_box, "查看所属场次")
+			var to_race := _btn(row4, "所属场次")
+			to_race.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			to_race.pressed.connect(func() -> void:
 				_view_laps = false
 				_expanded_races[ReplayPackage.race_session_key(rec)] = true
 				_refresh_library())
-		var fav_btn := _btn(_detail_box, "取消收藏" if bool(lap.get("favorite", false)) else "收藏这圈")
-		fav_btn.pressed.connect(func() -> void:
-			_store.set_lap_favorite(lap_id, not bool(lap.get("favorite", false)))
-			_refresh_library())
-		var hide_btn := _btn(_detail_box, "恢复显示" if bool(lap.get("hidden", false)) else "从分析中隐藏")
-		hide_btn.pressed.connect(func() -> void:
-			_store.update_lap_fields(lap_id, {"hidden": not bool(lap.get("hidden", false))})
-			_refresh_library())
-		var del_btn := _btn(_detail_box, "删除轨迹")
+		var exp_lap := _btn(row4, "导出本圈")
+		exp_lap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		exp_lap.pressed.connect(func() -> void:
+			_open_export_dialog([str(rec["recording_id"])], [lap_id]))
+		var row5 := RaceUI.box_horizontal(6)
+		_detail_box.add_child(row5)
+		var del_btn := _btn(row5, "删除轨迹" if str(rec.get("mode", "")) == "race" else "删除本圈录制")
+		del_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		del_btn.pressed.connect(func() -> void: _confirm_delete([lap_id], []))
 	else:
-		_detail_box.add_child(RaceUI.label("整场录制：展开场次选择车手的一圈。", 16, RaceUI.SUBTLE))
+		var mode := str(rec.get("mode", ""))
+		var hint := "整场录制：展开场次可看车手各圈；这里可回放、导出整场。"
+		if mode == "free_flight":
+			hint = "自由飞行：按一趟录制；这里可回放、导出整趟。"
+		_detail_box.add_child(RaceUI.label(hint, 16, RaceUI.SUBTLE))
 		if not rec.is_empty():
 			var rec_id := str(rec.get("recording_id", ""))
-			var rec_fav := _btn(_detail_box, "取消收藏整场" if bool(rec.get("favorite", false)) else "收藏整场")
+			var row1 := RaceUI.box_horizontal(6)
+			_detail_box.add_child(row1)
+			var rec_play := _btn(row1, "回放本趟" if mode == "free_flight" else "回放本场", true)
+			rec_play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rec_play.pressed.connect(func() -> void:
+				_open_player({"mode": "race", "recording_id": rec_id,
+					"track_id": str(rec.get("track_id", "")),
+					"layout_revision": int(rec.get("layout_revision", 1)),
+					"title": ("回放本趟 · " if mode == "free_flight" else "回放整场 · ") + str(rec.get("driver_name", ""))}))
+			var rec_export := _btn(row1, "导出")
+			rec_export.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rec_export.pressed.connect(func() -> void:
+				_open_export_dialog([rec_id], []))
+			var row2 := RaceUI.box_horizontal(6)
+			_detail_box.add_child(row2)
+			var rec_fav := _btn(row2, "取消收藏" if bool(rec.get("favorite", false)) else "收藏")
+			rec_fav.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rec_fav.pressed.connect(func() -> void:
 				_store.set_recording_favorite(rec_id, not bool(rec.get("favorite", false)))
 				_refresh_library())
-			var rec_hide := _btn(_detail_box, "恢复显示" if bool(rec.get("hidden", false)) else "从分析中隐藏整场")
+			var rec_hide := _btn(row2, "恢复显示" if bool(rec.get("hidden", false)) else "隐藏")
+			rec_hide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rec_hide.pressed.connect(func() -> void:
 				_store.update_recording_fields(rec_id, {"hidden": not bool(rec.get("hidden", false))})
 				_refresh_library())
-			var rec_del := _btn(_detail_box, "删除整场录制")
+			var row3 := RaceUI.box_horizontal(6)
+			_detail_box.add_child(row3)
+			var rec_del := _btn(row3, "删除整场录制")
+			rec_del.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rec_del.pressed.connect(func() -> void: _confirm_delete([], [rec_id]))
-	var exp_btn := _btn(_detail_box, "导出本圈/本场")
-	var export_laps: Array = [lap_id] if not lap.is_empty() else []
-	exp_btn.pressed.connect(func() -> void:
-		_open_export_dialog([str(rec["recording_id"])], export_laps))
 	if _notice_text != "":
 		_detail_box.add_child(RaceUI.label(_notice_text, 15, RaceUI.AMBER))
 
@@ -1116,11 +1363,11 @@ func _confirm_delete(lap_ids: Array, rec_ids: Array) -> void:
 		_store.execute_delete(current)
 		_selected_laps.clear()
 		_checked_recs.clear()
-		body.get_parent().queue_free()
+		_close_modal(body)
 		_notice("已删除，释放约 %.1f MB。" % (float(int(current.get("bytes", 0))) / 1048576.0))
 		_refresh_library())
 	var cancel := _btn(row, "取消")
-	cancel.pressed.connect(func() -> void: body.get_parent().queue_free())
+	cancel.pressed.connect(func() -> void: _close_modal(body))
 
 func _plan_text(plan: Dictionary) -> String:
 	var races: Dictionary = plan.get("races", {})
@@ -1208,8 +1455,8 @@ func _preview_import(path: String) -> void:
 	var summary: Dictionary = preview["summary"]
 	var lines: Array = ["即将导入："]
 	for rec in summary.get("recordings", []):
-		lines.append("· %s · %s · %s%s" % [str(rec.get("driver_name", "")),
-			_car_label(str(rec.get("car_id", ""))), str(rec.get("mode", "")),
+		lines.append("· %s · %s · %s%s" % [_driver_label(rec),
+			_car_label(str(rec.get("car_id", ""))), _mode_label(str(rec.get("mode", ""))),
 			"（已有，重复导入将去重）" if bool(rec.get("exists", false)) else ""])
 	lines.append("新增块 %d · 重复块 %d · 冲突块 %d" % [int(summary.get("new_blocks", 0)),
 		int(summary.get("duplicate_blocks", 0)), (summary.get("conflicts", []) as Array).size()])
@@ -1222,7 +1469,7 @@ func _preview_import(path: String) -> void:
 	var do_import := _btn(row, "导入（冲突保留现有）", true)
 	do_import.pressed.connect(func() -> void:
 		var result := ReplayPackage.import_package(path, _store, false)
-		body.get_parent().queue_free()
+		_close_modal(body)
 		_notice("导入完成：新增 %d 块，跳过 %d 块。" % [int(result.get("added_blocks", 0)),
 			int(result.get("skipped_blocks", 0))] if bool(result.get("ok", false))
 			else "导入未完成：" + str(result.get("error", "")))
@@ -1230,27 +1477,39 @@ func _preview_import(path: String) -> void:
 	var keep_copy := _btn(row, "冲突另存副本")
 	keep_copy.pressed.connect(func() -> void:
 		var result := ReplayPackage.import_package(path, _store, true)
-		body.get_parent().queue_free()
+		_close_modal(body)
 		_notice("导入完成（副本）" if bool(result.get("ok", false)) else "导入失败：" + str(result.get("error", "")))
 		_refresh_library())
 	var cancel := _btn(row, "取消")
-	cancel.pressed.connect(func() -> void: body.get_parent().queue_free())
+	cancel.pressed.connect(func() -> void: _close_modal(body))
 
 func _modal_panel(title: String) -> VBoxContainer:
 	var dim := ColorRect.new()
 	dim.color = Color(0.04, 0.03, 0.06, 0.85)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(560, 0)
 	panel.add_theme_stylebox_override("panel", RaceUI.flat(Color("#221e29"), Color("#584956"), 8))
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	dim.add_child(panel)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
 	var box := RaceUI.box_vertical(10)
 	panel.add_child(box)
 	box.add_child(RaceUI.label(title, 24, RaceUI.AMBER))
+	box.set_meta("modal_root", dim)
 	return box
+
+func _close_modal(body: VBoxContainer) -> void:
+	var root: Variant = body.get_meta("modal_root", null)
+	if root != null and is_instance_valid(root):
+		(root as Node).queue_free()
+	elif body.get_parent() != null:
+		body.get_parent().queue_free()
 
 # ---- storage ---------------------------------------------------------------------
 
@@ -1323,12 +1582,18 @@ func _refresh_storage() -> void:
 		return
 	var stats := _store.storage_stats()
 	var incomplete := 0
+	var official_only := 0
 	for lap in _store.laps():
 		if str(lap.get("status", "")) != "complete":
 			incomplete += 1
-	_storage_stats_label.text = "记录占用 %.1f MB · 录制 %d 条 · 圈 %d 个（完整 %d，未完成 %d）· 索引 %.0f KB" % [
+		elif bool(lap.get("trace_deleted", false)):
+			official_only += 1
+	var lap_text := "完整 %d，未完成 %d" % [int(stats["complete_laps"]), incomplete]
+	if official_only > 0:
+		lap_text += "，仅官方成绩 %d" % official_only
+	_storage_stats_label.text = "记录占用 %.1f MB · 录制 %d 条 · 圈 %d 个（%s）· 索引 %.0f KB" % [
 		float(int(stats["bytes"])) / 1048576.0, int(stats["recordings"]),
-		int(stats["laps"]), int(stats["complete_laps"]), incomplete,
+		int(stats["laps"]), lap_text,
 		float(int(stats["index_bytes"])) / 1024.0]
 	_commit_slider.value = _settings.commit_interval_s
 	_commit_label.text = "%d 秒" % int(round(_settings.commit_interval_s))
@@ -1367,9 +1632,9 @@ func _confirm_clear_all() -> void:
 		if seg_check.button_pressed:
 			for seg in _store.segments():
 				_store.delete_segment(str(seg["segment_id"]))
-		body.get_parent().queue_free()
+		_close_modal(body)
 		_selected_laps.clear()
 		_refresh_all()
 		_notice("驾驶记录已清空。"))
 	var cancel := _btn(row, "取消")
-	cancel.pressed.connect(func() -> void: body.get_parent().queue_free())
+	cancel.pressed.connect(func() -> void: _close_modal(body))

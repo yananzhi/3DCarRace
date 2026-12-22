@@ -145,6 +145,7 @@ func choose(event: String, value: Variant = null) -> void:
 			shadow_lap_id = str(value)
 			replay_settings.shadow_lap_id = shadow_lap_id
 			replay_settings.save_local()
+			message = ""
 			_show_page("practice_tracks")
 		"room_record_toggle":
 			pending_record_room = bool(value)

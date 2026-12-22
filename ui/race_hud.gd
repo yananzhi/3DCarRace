@@ -86,13 +86,11 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	_rec_status = RaceUI.label("", 16, RaceUI.HOT)
 	_rec_status.add_theme_color_override("font_outline_color", RaceUI.INK)
 	_rec_status.add_theme_constant_override("outline_size", 5)
-	add_child(_rec_status)
-	RaceUI.anchors(_rec_status, Rect2(0.032, 0.062, 0.34, 0.045), Vector4(0, 86, 0, 0))
+	timing.add_child(_rec_status)
 	_shadow_gap = RaceUI.label("", 17, RaceUI.ICE)
 	_shadow_gap.add_theme_color_override("font_outline_color", RaceUI.INK)
 	_shadow_gap.add_theme_constant_override("outline_size", 5)
-	add_child(_shadow_gap)
-	RaceUI.anchors(_shadow_gap, Rect2(0.032, 0.062, 0.34, 0.045), Vector4(0, 112, 0, 0))
+	timing.add_child(_shadow_gap)
 
 	var route := RaceUI.card(self, Rect2(0.80, 0.052, 0.17, 0.0), Vector4.ZERO, 0.74, 3)
 	route.add_child(RaceUI.label(course.display_name, 16, RaceUI.AMBER))
@@ -464,22 +462,33 @@ func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = [])
 		clear_overlay()
 	_overlay_base("比赛菜单")
 	var content: VBoxContainer = overlay.get_child(1)
+	content.add_theme_constant_override("separation", 8)
 	if online:
 		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
 	if touch:
 		content.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
+	var extra_grid := GridContainer.new()
+	extra_grid.columns = 2
+	extra_grid.add_theme_constant_override("h_separation", 8)
+	extra_grid.add_theme_constant_override("v_separation", 8)
+	content.add_child(extra_grid)
 	for entry in extra_actions:
 		var row: Dictionary = entry
-		var btn := _overlay_button(content, str(row.get("text", "")), str(row.get("event", "")))
+		var btn := _overlay_button(extra_grid, str(row.get("text", "")), str(row.get("event", "")))
 		btn.disabled = bool(row.get("disabled", false))
 	_overlay_button(content, "继续比赛", "continue", true)
-	_overlay_button(content, "设置", "settings")
+	var normal_grid := GridContainer.new()
+	normal_grid.columns = 2
+	normal_grid.add_theme_constant_override("h_separation", 8)
+	normal_grid.add_theme_constant_override("v_separation", 8)
+	content.add_child(normal_grid)
+	_overlay_button(normal_grid, "设置", "settings")
 	if not online:
-		_overlay_button(content, DriftTutorial.HELP, "drift_help")
+		_overlay_button(normal_grid, DriftTutorial.HELP, "drift_help")
 	if not touch:
-		_overlay_button(content, "键盘转向", "keyboard_steering")
-		_overlay_button(content, "键位设置", "key_settings")
-	_overlay_button(content, "离开比赛" if online else "返回首页", "leave")
+		_overlay_button(normal_grid, "键盘转向", "keyboard_steering")
+		_overlay_button(normal_grid, "键位设置", "key_settings")
+	_overlay_button(normal_grid, "离开比赛" if online else "返回首页", "leave")
 
 func set_body_damage(enabled: bool) -> void:
 	_durability_panel.visible = enabled
@@ -529,7 +538,7 @@ func show_keyboard_steering(profile: DriverProfile) -> void:
 	editor.closed.connect(func() -> void: action.emit("pause"))
 	overlay = editor
 
-func show_results(order: Array, id: int, host: bool, analyze := false) -> void:
+func show_results(order: Array, id: int, host: bool, analyze := false, practice := false) -> void:
 	if overlay:
 		clear_overlay()
 	_overlay_base("比赛结果")
@@ -546,8 +555,11 @@ func show_results(order: Array, id: int, host: bool, analyze := false) -> void:
 	if analyze:
 		_overlay_button(content, "分析本次", "analyze_last", true)
 		_overlay_button(content, "导出我的记录", "export_last")
-	_overlay_button(content, "返回房间" if host else "等待房主返回房间…", "room", host).disabled = not host
-	_overlay_button(content, "退出房间", "leave")
+	if practice:
+		_overlay_button(content, "返回首页", "leave")
+	else:
+		_overlay_button(content, "返回房间" if host else "等待房主返回房间…", "room", host).disabled = not host
+		_overlay_button(content, "退出房间", "leave")
 
 func _overlay_base(title: String) -> void:
 	if touch:

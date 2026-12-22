@@ -15,6 +15,7 @@ func _initialize() -> void:
 	ReplayStore.root_override = _root
 	_wipe()
 	_codec_checks()
+	_input_frame_checks()
 	_store_checks()
 	_session_checks()
 	_session_extra_checks()
@@ -155,6 +156,36 @@ func _codec_checks() -> void:
 				"query decode matches full decode at %d" % idx)
 
 # ---- store ------------------------------------------------------------------
+
+func _input_frame_checks() -> void:
+	var course := TrackCatalog.TRACKS[0].course.instantiate() as RaceTrack
+	var car := RacerSim.Car.new()
+	car.spec = CarCatalog.get_car("luce_spider")
+	car.velocity = Vector3(0, 0, -20)
+	car.boost = true
+	car.drifting = true
+	var command := [0.5, true, false, true, true, true, 1, true]
+	var frame := RecordingSession.make_frame(car, command, course, 1.0)
+	_expect(absf(float(frame["steer"]) - 0.5) < 0.01, "input frame steering angle")
+	_expect(float(frame["thr"]) > 0.99, "input frame throttle")
+	_expect(float(frame["brk"]) > 0.99, "input frame service brake")
+	_expect(int(frame["status"]) & RecordingSession.STATUS_HANDBRAKE != 0, "input handbrake bit")
+	_expect(int(frame["status"]) & RecordingSession.STATUS_NITRO != 0, "input nitro bit")
+	_expect(int(frame["status"]) & RecordingSession.STATUS_SERVICE_BRAKE != 0,
+		"input service brake bit")
+	_expect(int(frame["status"]) & RecordingSession.STATUS_RESET != 0, "input reset bit")
+	_expect(int(frame["status"]) & RecordingSession.STATUS_LAMPS != 0, "input lamps bit")
+	_expect(int(frame["status"]) & RecordingSession.STATUS_DRIFT != 0, "input drift state bit")
+	_expect(int(frame["appear"]) & 1 != 0, "input lamps appearance bit")
+	_expect(int(frame["appear"]) & 4 != 0, "input boost appearance bit")
+	var block := ReplayChunkCodec.encode([frame])
+	var decoded := ReplayChunkCodec.decode(block)
+	var got: Array = decoded["frames"]
+	_expect(got.size() == 1, "single input frame encodes")
+	if got.size() == 1:
+		_expect(int(got[0]["status"]) == int(frame["status"]),
+			"input status bits survive the chunk codec")
+	course.free()
 
 func _store_checks() -> void:
 	var store := _new_store()

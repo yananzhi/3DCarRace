@@ -11,6 +11,7 @@ const TOPN_VALUES := [3, 5, 10, 20, 0]
 
 var _store: ReplayStore
 var _profile: DriverProfile
+var overlay_parent: Control
 var _built := false
 var _preview_lap_id := ""
 var _preview_track: PlaybackTrack
@@ -28,6 +29,7 @@ var _selected := {}  # passage_id -> passage
 var _saved_segment_id := ""
 var _saved_revision := 0
 var _ab_too_close := false
+var _no_preview := false
 
 var _track_picker: OptionButton
 var _preview_picker: OptionButton
@@ -49,6 +51,14 @@ var _ab_label: Label
 var _play_btn: Button
 var _name_edit: LineEdit
 var _saved_picker: OptionButton
+var _saved_ids: Array = []
+var _save_btn: Button
+var _set_a_btn: Button
+var _set_b_btn: Button
+var _swap_btn: Button
+var _clear_btn: Button
+var _together_btn: Button
+var _curve_btn: Button
 var _curve_modal: PanelContainer
 var _curve_ref_elapsed := 0.0
 var _curve_passages: Array = []
@@ -87,6 +97,7 @@ func _build() -> void:
 	_topn_picker.item_selected.connect(func(_i: int) -> void: _run_query())
 	row1.add_child(_topn_picker)
 	var save_btn := _btn(row1, "保存赛段")
+	_save_btn = save_btn
 	save_btn.pressed.connect(_toggle_name_row)
 	_saved_picker = _picker("我的赛段")
 	_saved_picker.item_selected.connect(_on_saved_opened)
@@ -149,10 +160,13 @@ func _build() -> void:
 		_playing_preview = on
 		_play_btn.text = "⏸ 预览暂停" if on else "▶ 预览播放")
 	var set_a := _btn(transport, "设为 A")
+	_set_a_btn = set_a
 	set_a.pressed.connect(func() -> void: _set_point_from_playhead("a"))
 	var set_b := _btn(transport, "设为 B")
+	_set_b_btn = set_b
 	set_b.pressed.connect(func() -> void: _set_point_from_playhead("b"))
 	var swap := _btn(transport, "交换 A/B")
+	_swap_btn = swap
 	swap.pressed.connect(func() -> void:
 		var tmp := _plane_a
 		_plane_a = _plane_b
@@ -195,11 +209,13 @@ func _build() -> void:
 	_sel_label = RaceUI.label("已选 0 条", 18)
 	bottom.add_child(_sel_label)
 	var clear_btn := _btn(bottom, "清除选择")
+	_clear_btn = clear_btn
 	clear_btn.pressed.connect(func() -> void:
 		_selected.clear()
 		_refresh_selection_bar()
 		_publish_results())
 	var together := _btn(bottom, "同时回放", true)
+	_together_btn = together
 	together.pressed.connect(func() -> void:
 		var chosen := _selected_values()
 		chosen.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -209,6 +225,7 @@ func _build() -> void:
 		if not chosen.is_empty():
 			play_passages.emit(chosen, -2000000.0))
 	var curve_btn := _btn(bottom, "曲线对比")
+	_curve_btn = curve_btn
 	curve_btn.pressed.connect(_open_curve_compare)
 
 func _picker(accessibility: String) -> OptionButton:
@@ -262,10 +279,13 @@ func _refresh_track_picker(force := false) -> void:
 
 func _refresh_saved_picker() -> void:
 	_saved_picker.clear()
+	_saved_ids = [""]
 	_saved_picker.add_item("我的赛段…")
 	for seg in _store.segments():
 		_saved_picker.add_item(str(seg.get("name", "赛段")))
-	_saved_picker.select(0)
+		_saved_ids.append(str(seg.get("segment_id", "")))
+	var selected := _saved_ids.find(_saved_segment_id)
+	_saved_picker.select(maxi(0, selected))
 
 func _on_track_changed(_force := false) -> void:
 	_rebuild_car_checks()
@@ -338,19 +358,75 @@ func _refresh_preview_options() -> void:
 			label += " · 起步圈"
 		_preview_picker.add_item(label, idx)
 	if candidates.is_empty():
+		_no_preview = true
+		if _play_btn:
+			_play_btn.set_pressed_no_signal(false)
+			_play_btn.text = "▶ 预览播放"
+		_playing_preview = false
+		_preview_lap_id = ""
+		_preview_track = null
+		_preview_frames = []
+		_plane_a = {}
+		_plane_b = {}
+		_ab_too_close = false
+		_timeline.has_a = false
+		_timeline.has_b = false
+		_timeline.a_us = 0
+		_timeline.b_us = 0
+		_timeline.playhead_us = 0
+		_timeline.range_min_us = 0
+		_timeline.range_max_us = 1
+		_timeline.queue_redraw()
+		_clock_us = 0
+		_map.set_route_points([])
+		_map.a_point = Vector2.INF
+		_map.b_point = Vector2.INF
+		_map.queue_redraw()
+		_ab_label.text = "A/B 未设定"
+		_all_passages = []
+		_publish_results()
+		_status.text = "暂无可预览的圈：先去单人计时录一圈，或换一条有记录的赛道。"
+		_set_controls_enabled(false)
 		_preview_picker.add_item("暂无可预览的圈")
 		_preview_picker.disabled = true
-		_preview_track = null
-		_map.set_route_points([])
-		_status.text = "暂无可预览的圈：先去单人计时录一圈，或在地图上点选设 A/B。"
 		return
+	_no_preview = false
 	_preview_picker.disabled = false
-	_set_preview_lap(_preview_options[0])
+	var chosen := 0
+	for i in _preview_options.size():
+		var lap := _store.lap(str(_preview_options[i]))
+		var rec := _store.recording(str(lap.get("recording_id", "")))
+		var cid := str(rec.get("car_id", ""))
+		if _car_checks.has(cid) and (_car_checks[cid] as CheckButton).button_pressed:
+			chosen = i
+			break
+	_set_preview_lap(str(_preview_options[chosen]))
+	_preview_picker.select(chosen)
+	_set_controls_enabled(true)
+	_refresh_selection_bar()
+
+func _set_controls_enabled(enabled: bool) -> void:
+	for control in [_save_btn, _play_btn, _set_a_btn, _set_b_btn, _swap_btn, _clear_btn,
+			_together_btn, _curve_btn]:
+		if control:
+			(control as BaseButton).disabled = not enabled
+	if not enabled:
+		if _clear_btn:
+			_clear_btn.disabled = true
+		if _together_btn:
+			_together_btn.disabled = true
+		if _curve_btn:
+			_curve_btn.disabled = true
 
 func _set_preview_lap(lap_id: String) -> void:
 	var lap := _store.lap(lap_id)
 	if lap.is_empty():
 		return
+	_no_preview = false
+	if _play_btn:
+		_play_btn.set_pressed_no_signal(false)
+		_play_btn.text = "▶ 预览播放"
+	_playing_preview = false
 	_preview_lap_id = lap_id
 	_preview_track = PlaybackTrack.new(_store, str(lap["recording_id"]))
 	_preview_frames = _preview_track.all_frames()
@@ -364,6 +440,9 @@ func _set_preview_lap(lap_id: String) -> void:
 	_timeline.range_max_us = _range_max
 	_timeline.playhead_us = _clock_us
 	var rec := _preview_track.recording
+	var car_id := str(rec.get("car_id", ""))
+	if _car_checks.has(car_id) and not (_car_checks[car_id] as CheckButton).button_pressed:
+		(_car_checks[car_id] as CheckButton).set_pressed_no_signal(true)
 	var poly: Array = rec.get("route_polyline", [])
 	if poly.is_empty():
 		poly = _live_route_points(_selected_track_id())
@@ -384,6 +463,8 @@ func _set_preview_lap(lap_id: String) -> void:
 	_timeline.queue_redraw()
 	_refresh_preview_marker()
 	_refresh_ab()
+	_set_controls_enabled(true)
+	_refresh_selection_bar()
 	_run_query()
 
 func _live_route_points(track_id: String) -> Array:
@@ -462,6 +543,8 @@ func _refresh_ab() -> void:
 		_map.a_point = Vector2.INF
 		_map.b_point = Vector2.INF
 		_ab_too_close = false
+		if _save_btn:
+			_save_btn.disabled = true
 		return
 	var ca: Vector3 = _plane_a["center"]
 	var cb: Vector3 = _plane_b["center"]
@@ -483,6 +566,8 @@ func _refresh_ab() -> void:
 				_ab_too_close = true
 				dur += " · 过近 %.2f m" % span_m
 	_ab_label.text = "A→B%s" % dur
+	if _save_btn:
+		_save_btn.disabled = _ab_too_close
 
 func _set_point_from_playhead(which: String) -> void:
 	var plane := _plane_at_us(_clock_us)
@@ -577,6 +662,11 @@ func _run_query() -> void:
 	_retire_pending()
 	_day_filter = ""
 	if not _built:
+		return
+	if _no_preview:
+		_all_passages = []
+		_publish_results()
+		_status.text = "暂无可预览的圈：先去单人计时录一圈，或换一条有记录的赛道。"
 		return
 	if _plane_a.is_empty() or _plane_b.is_empty():
 		_all_passages = []
@@ -797,6 +887,13 @@ func _selected_values() -> Array:
 
 func _refresh_selection_bar() -> void:
 	_sel_label.text = "已选 %d 条" % _selected.size()
+	var none := _selected.is_empty()
+	if _clear_btn:
+		_clear_btn.disabled = none
+	if _together_btn:
+		_together_btn.disabled = none
+	if _curve_btn:
+		_curve_btn.disabled = none
 
 func _publish_trend(use_trend_source := false) -> void:
 	for child in _trend_box.get_children():
@@ -804,7 +901,9 @@ func _publish_trend(use_trend_source := false) -> void:
 		child.queue_free()
 	var rows: Array = _trend_source if use_trend_source else _all_passages
 	if _saved_segment_id.is_empty() or rows.is_empty():
-		_trend_box.add_child(RaceUI.label("保存赛段后，这里按天显示最快 / 中位数 / 次数。", 15, RaceUI.MUTED))
+		_trend_box.add_child(RaceUI.label(
+			"保存赛段后，这里按天显示最快 / 中位数 / 次数。" if _saved_segment_id.is_empty()
+			else "该赛段当前没有符合条件的通过。", 15, RaceUI.MUTED))
 		return
 	var by_day := {}
 	for p in rows:
@@ -875,6 +974,9 @@ func _save_segment() -> void:
 		name = "未命名赛段"
 	if _plane_a.is_empty() or _plane_b.is_empty():
 		_status.text = "先设定 A/B 再保存。"
+		return
+	if _ab_too_close:
+		_status.text = "A/B 距离过近（不足 5 m），请拉开后再保存。"
 		return
 	var seg_id := _saved_segment_id
 	if seg_id.is_empty():
@@ -987,18 +1089,21 @@ func _open_curve_compare() -> void:
 		_curve_modal.queue_free()
 	var dim := ColorRect.new()
 	dim.color = Color(0.05, 0.04, 0.08, 0.82)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dim)
+	var overlay: Control = overlay_parent if overlay_parent else get_parent() as Control
+	if overlay == null:
+		overlay = self
+	overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.add_child(center)
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(720, 520)
+	panel.custom_minimum_size = Vector2(760, 0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.add_theme_stylebox_override("panel", RaceUI.flat(Color("#221e29"), Color("#584956"), 8))
-	dim.add_child(panel)
-	# Center the panel manually after layout settles.
-	panel.resized.connect(func() -> void:
-		panel.position = (size - panel.size) * 0.5)
-	panel.position = (size - Vector2(720, 520)) * 0.5
+	center.add_child(panel)
 	var box := RaceUI.box_vertical(8)
 	panel.add_child(box)
 	box.add_child(RaceUI.label("曲线对比 · 同一赛道位置的时间差", 22))
@@ -1006,19 +1111,6 @@ func _open_curve_compare() -> void:
 	for p in chosen:
 		all_samples.append(_passage_samples(p))
 	var colors := [RaceUI.HOT, RaceUI.ICE, RaceUI.AMBER, Color("#8fceb0")]
-	# Speed by progress.
-	var speed_plot := CurvePlot.new()
-	speed_plot.y_label = "km/h"
-	var speed_series: Array = []
-	for i in chosen.size():
-		var pts := PackedVector2Array()
-		for s in all_samples[i]:
-			pts.append(Vector2(float(s["prog_m"]), float(s["speed_kph"])))
-		speed_series.append({"points": pts, "color": colors[i % colors.size()],
-			"label": "第%d圈 %.3f s" % [int((chosen[i].get("lap_numbers", [0]) as Array)[0]) + 1,
-				float(chosen[i]["duration_us"]) / 1000000.0]})
-	speed_plot.series = speed_series
-	box.add_child(speed_plot)
 	# Time gap vs reference (fastest = series 0).
 	var gap_plot := CurvePlot.new()
 	gap_plot.y_label = "落后参考车 (s)"
@@ -1083,3 +1175,15 @@ func preview_lap(lap_id: String) -> void:
 			break
 	_on_track_changed()
 	_set_preview_lap(lap_id)
+	var idx := _preview_options.find(lap_id)
+	if idx < 0:
+		idx = _preview_options.size()
+		_preview_options.append(lap_id)
+		var label := "第%d圈 · %s · %s" % [int(lap.get("lap_number", 0)) + 1,
+			_car_label(str(rec.get("car_id", ""))),
+			RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
+		if bool(lap.get("is_start_lap", false)):
+			label += " · 起步圈"
+		_preview_picker.add_item(label)
+		_preview_picker.disabled = false
+	_preview_picker.select(idx)

@@ -13,6 +13,18 @@ signal saved_notice(text: String)
 const CHUNK_FRAMES := 120
 const TELEPORT_METERS := 12.0
 
+## Frame status bits. Inputs are kept apart from vehicle state so the replay
+# UI can show exactly what the driver pressed.
+const STATUS_HANDBRAKE := 1
+const STATUS_REVERSE := 2
+const STATUS_NITRO := 4
+const STATUS_SERVICE_BRAKE := 8
+const STATUS_DRIFT := 16
+const STATUS_FLYING := 32
+const STATUS_WRECKED := 64
+const STATUS_RESET := 128
+const STATUS_LAMPS := 256
+
 enum State { OFF, WAITING_START, RECORDING }
 
 var store: ReplayStore
@@ -232,19 +244,23 @@ static func make_frame(car: RacerSim.Car, command: Array, track: RaceTrack, elap
 		basis = Basis(Vector3.UP, car.yaw)
 	var status := 0
 	if command.size() > 3 and bool(command[3]):
-		status |= 1
+		status |= STATUS_HANDBRAKE
 	if command.size() > 2 and bool(command[2]):
-		status |= 2
+		status |= STATUS_REVERSE
 	if command.size() > 4 and bool(command[4]):
-		status |= 4
-	if command.size() > 9 and bool(command[9]):
-		status |= 8
+		status |= STATUS_NITRO
+	if command.size() > 7 and bool(command[7]):
+		status |= STATUS_SERVICE_BRAKE
+	if command.size() > 5 and bool(command[5]):
+		status |= STATUS_LAMPS
+	if command.size() > 6 and int(command[6]) != 0:
+		status |= STATUS_RESET
 	if car.drifting:
-		status |= 16
+		status |= STATUS_DRIFT
 	if car.flying():
-		status |= 32
+		status |= STATUS_FLYING
 	if car.wrecked() or car.retired:
-		status |= 64
+		status |= STATUS_WRECKED
 	var appear := 0
 	if car.lamps:
 		appear |= 1

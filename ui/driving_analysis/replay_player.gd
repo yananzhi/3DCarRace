@@ -40,6 +40,8 @@ var _cam_top := false
 var _follow_idx := 0
 var _boundaries: Array = []  # clock us values for 跳圈界
 var _rolls: Array = []
+var _cam_btn: Button
+var _envs: Array = []
 
 var _layer: CanvasLayer
 var _title: Label
@@ -47,12 +49,20 @@ var _status: Label
 var _time_label: Label
 var _slider: HSlider
 var _play_btn: Button
-var _legend: HBoxContainer
+var _legend: VBoxContainer
+var _legend_scroll: ScrollContainer
 var _follow_picker: OptionButton
 var _jump_row: HBoxContainer
 var _next_gap_btn: Button
 var _syncing_slider := false
 var _open := false
+var _steer_meter: InputMeter
+var _throttle_meter: InputMeter
+var _brake_meter: InputMeter
+var _nitro_label: Label
+var _chip_labels: Dictionary = {}
+var _input_plot: InputPlot
+var _input_samples: Array = []
 
 func _ready() -> void:
 	_layer = CanvasLayer.new()
@@ -83,12 +93,61 @@ func _build_ui() -> void:
 	RaceUI.space(top, 1, true, true)
 	_status = RaceUI.label("", 17, RaceUI.AMBER)
 	top.add_child(_status)
+	var card := RaceUI.card(ui, Rect2(0, 0, 0, 0), Vector4(10, 64, 330, 484), 0.90, 12)
+	card.add_theme_constant_override("separation", 5)
+	var card_panel := card.get_parent().get_parent() as Control
+	if card_panel:
+		card_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.add_child(RaceUI.label("驾驶操作", 19, RaceUI.AMBER))
+	_follow_picker = OptionButton.new()
+	_follow_picker.custom_minimum_size = Vector2(280, 40)
+	_follow_picker.add_theme_font_override("font", RaceUI.body_font())
+	_follow_picker.add_theme_font_size_override("font_size", 16)
+	_follow_picker.item_selected.connect(func(i: int) -> void:
+		_follow_idx = i
+		_rebuild_input_plot()
+		_apply_clock(true))
+	card.add_child(_follow_picker)
+	_steer_meter = InputMeter.new()
+	_steer_meter.caption = "转向"
+	_steer_meter.centered = true
+	_steer_meter.color = RaceUI.AMBER
+	card.add_child(_steer_meter)
+	_throttle_meter = InputMeter.new()
+	_throttle_meter.caption = "油门"
+	_throttle_meter.color = Color("#7fd6a4")
+	card.add_child(_throttle_meter)
+	_brake_meter = InputMeter.new()
+	_brake_meter.caption = "刹车"
+	_brake_meter.color = RaceUI.HOT
+	card.add_child(_brake_meter)
+	_nitro_label = RaceUI.label("氮气：未按", 15, RaceUI.MUTED)
+	card.add_child(_nitro_label)
+	var chips := GridContainer.new()
+	chips.columns = 4
+	chips.add_theme_constant_override("h_separation", 6)
+	chips.add_theme_constant_override("v_separation", 2)
+	card.add_child(chips)
+	for item in [["handbrake", "手刹"], ["reverse", "倒车"], ["reset", "复位"],
+			["lamps", "大灯"], ["drift", "漂移"], ["flying", "腾空"],
+			["wings", "尾翼"], ["suction", "吸附"]]:
+		var chip := RaceUI.label("○ " + str(item[1]), 14, RaceUI.MUTED)
+		chip.set_meta("caption", str(item[1]))
+		chips.add_child(chip)
+		_chip_labels[str(item[0])] = chip
+	_legend_scroll = ScrollContainer.new()
+	_legend_scroll.custom_minimum_size.y = 100
+	_legend_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_legend_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	card.add_child(_legend_scroll)
+	_legend = RaceUI.box_vertical(2)
+	_legend.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_legend_scroll.add_child(_legend)
 	var bottom := VBoxContainer.new()
 	bottom.mouse_filter = Control.MOUSE_FILTER_STOP
+	bottom.add_theme_constant_override("separation", 6)
 	ui.add_child(bottom)
-	RaceUI.anchors(bottom, Rect2(0, 1, 1, 1), Vector4(10, -178, -10, -8))
-	_legend = RaceUI.box_horizontal(10)
-	bottom.add_child(_legend)
+	RaceUI.anchors(bottom, Rect2(0, 1, 1, 1), Vector4(10, -230, -10, -8))
 	var row := RaceUI.box_horizontal(7)
 	bottom.add_child(row)
 	_play_btn = RaceUI.button("⏸ 暂停", true, 44)
@@ -111,6 +170,9 @@ func _build_ui() -> void:
 		var idx := i
 		b.pressed.connect(func() -> void: _set_speed(idx))
 		speed_row.add_child(b)
+	_input_plot = InputPlot.new()
+	_input_plot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(_input_plot)
 	_slider = HSlider.new()
 	_slider.min_value = 0.0
 	_slider.max_value = 1000000.0
@@ -135,16 +197,10 @@ func _build_ui() -> void:
 	row2.add_child(step_fwd)
 	var cam_btn := RaceUI.button("俯视镜头", false, 44)
 	cam_btn.toggle_mode = true
-	cam_btn.toggled.connect(func(on: bool) -> void: _cam_top = on)
+	cam_btn.toggled.connect(func(on: bool) -> void: _set_cam_top(on))
+	_cam_btn = cam_btn
 	row2.add_child(cam_btn)
-	_follow_picker = OptionButton.new()
-	_follow_picker.custom_minimum_size = Vector2(190, 44)
-	_follow_picker.add_theme_font_override("font", RaceUI.body_font())
-	_follow_picker.add_theme_font_size_override("font_size", 17)
-	_follow_picker.item_selected.connect(func(i: int) -> void: _follow_idx = i)
-	row2.add_child(_follow_picker)
 	RaceUI.space(row2, 1, true, true)
-	_time_label = _time_label  # keep reference (already in main row)
 
 func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary) -> void:
 	_store = store
@@ -153,6 +209,9 @@ func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary) -> void:
 	_open = true
 	show()
 	_layer.visible = true
+	_cam_top = false
+	if _cam_btn:
+		_cam_btn.set_pressed_no_signal(false)
 	_title.text = "正在准备回放…"
 	_play_btn.text = "播放"
 	_playing = false
@@ -167,6 +226,16 @@ func _close() -> void:
 
 func is_open() -> bool:
 	return _open
+
+func _set_cam_top(on: bool) -> void:
+	_cam_top = on
+	_apply_environment()
+	_apply_clock(true)
+
+func _apply_environment() -> void:
+	for entry in _envs:
+		var env: Environment = entry["env"]
+		env.fog_enabled = false if _cam_top else bool(entry["fog"])
 
 func _input(event: InputEvent) -> void:
 	if _open and event is InputEventKey and event.pressed and not event.echo \
@@ -203,6 +272,13 @@ func _build() -> void:
 		add_child(_track_node)
 		if _track_node.has_method("build_visuals"):
 			_track_node.call("build_visuals", _profile.quality if _profile else 0)
+		for node in _track_node.find_children("*", "WorldEnvironment", true, false):
+			var world_env := node as WorldEnvironment
+			if world_env and world_env.environment:
+				var env := world_env.environment.duplicate() as Environment
+				world_env.environment = env
+				_envs.append({"env": env, "fog": env.fog_enabled})
+		_apply_environment()
 	else:
 		_build_fallback_ground()
 		_cam_top = true
@@ -216,6 +292,12 @@ func _build() -> void:
 	_camera.near = 0.16
 	_camera.far = 4000.0
 	add_child(_camera)
+	var default_follow := 0
+	for i in _tracks.size():
+		if bool((_tracks[i] as Dictionary).get("is_local", false)):
+			default_follow = i
+			break
+	_follow_idx = default_follow
 	_follow_picker.clear()
 	for entry in _tracks:
 		_follow_picker.add_item(str(entry["label"]))
@@ -227,8 +309,11 @@ func _build() -> void:
 	_slider.max_value = _clock_max
 	_slider.value = _clock_us
 	_title.text = str(_spec.get("title", "回放"))
+	_rebuild_input_plot()
 	_playing = true
 	_play_btn.text = "⏸ 暂停"
+	if _cam_btn:
+		_cam_btn.set_pressed_no_signal(_cam_top)
 	_apply_clock(true)
 
 func _clear_scene() -> void:
@@ -237,6 +322,7 @@ func _clear_scene() -> void:
 			remove_child(child)
 			child.queue_free()
 	_tracks.clear()
+	_envs.clear()
 
 func _build_fallback_ground() -> void:
 	_track_node = Node3D.new()
@@ -257,25 +343,62 @@ func _build_fallback_ground() -> void:
 	if not _tracks.is_empty():
 		var chains: Array = _tracks[0]["chains"]
 		var rec: Dictionary = (chains[0] as PlaybackTrack).recording
-		var poly: Array = rec.get("route_polyline", [])
-		for pt in poly:
-			if not (pt is Array and (pt as Array).size() >= 2):
-				continue
-			var seg := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(10, 0.1, 4)
-			seg.mesh = bm
-			var sm := StandardMaterial3D.new()
-			sm.albedo_color = Color("#c8aeb8")
-			seg.material_override = sm
-			seg.position = Vector3(float(pt[0]), 0.06, float(pt[1]))
-			_track_node.add_child(seg)
+		_build_ribbon(rec.get("route_polyline", []))
+
+func _build_ribbon(poly: Array) -> void:
+	if poly.size() < 2:
+		return
+	var verts := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var half_width := 1.2
+	for i in range(poly.size() - 1):
+		var pa: Variant = poly[i]
+		var pb: Variant = poly[i + 1]
+		if not (pa is Array and pb is Array and (pa as Array).size() >= 2 \
+				and (pb as Array).size() >= 2):
+			continue
+		var a := Vector2(float((pa as Array)[0]), float((pa as Array)[1]))
+		var b := Vector2(float((pb as Array)[0]), float((pb as Array)[1]))
+		var dir := b - a
+		if dir.length_squared() < 0.0001:
+			continue
+		dir = dir.normalized()
+		var n := Vector2(-dir.y, dir.x) * half_width
+		var base := verts.size()
+		verts.append(Vector3(a.x + n.x, 0.08, a.y + n.y))
+		verts.append(Vector3(a.x - n.x, 0.08, a.y - n.y))
+		verts.append(Vector3(b.x + n.x, 0.08, b.y + n.y))
+		verts.append(Vector3(b.x - n.x, 0.08, b.y - n.y))
+		indices.append_array(PackedInt32Array([base, base + 1, base + 2,
+			base + 1, base + 3, base + 2]))
+	if verts.is_empty():
+		return
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var ribbon := MeshInstance3D.new()
+	ribbon.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#c8aeb8")
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ribbon.material_override = mat
+	_track_node.add_child(ribbon)
 
 func _chain(recording_ids: Array) -> Array:
 	var out: Array = []
 	for rid in recording_ids:
 		out.append(PlaybackTrack.new(_store, str(rid)))
 	return out
+
+func _car_label(car_id: String) -> String:
+	if CarCatalog.has_car(car_id):
+		var car := CarCatalog.get_car(car_id)
+		return car.display_name_local if not car.display_name_local.is_empty() else car.display_name
+	return car_id
 
 func _build_single() -> void:
 	var rec_id := str(_spec.get("recording_id", ""))
@@ -301,7 +424,7 @@ func _build_single() -> void:
 			_boundaries.append(float(int(lap.get("lap_start_us", 0))))
 	_tracks.append({"label": label, "color": COLORS[0], "chains": chain,
 		"origin_us": origin, "end_us": cmax, "finished": false, "visible_on": true,
-		"car_id": str(rec.get("car_id", "")), "hold_us": -1})
+		"car_id": str(rec.get("car_id", "")), "hold_us": -1, "is_local": true})
 	_clock_min = cmin
 	_clock_max = cmax
 
@@ -315,11 +438,16 @@ func _build_segment() -> void:
 		var end_us := int(p["duration_us"])
 		var laps: Array = p.get("lap_numbers", [])
 		var label := "第 %d 圈" % (int(laps[0]) + 1) if not laps.is_empty() else "通过"
-		label += " · " + str(p.get("car_id", ""))
+		label += " · " + _car_label(str(p.get("car_id", "")))
+		var local := false
+		for rid in p.get("recording_ids", []):
+			if bool(_store.recording(str(rid)).get("driver_is_local", false)):
+				local = true
+				break
 		_tracks.append({"label": label, "color": COLORS[i % COLORS.size()],
 			"chains": chain, "origin_us": int(p["t_a_us"]), "end_us": float(end_us),
 			"finished": false, "visible_on": true, "car_id": str(p.get("car_id", "")),
-			"hold_us": int(p["t_b_us"])})
+			"hold_us": int(p["t_b_us"]), "is_local": local})
 		_clock_max = maxf(_clock_max, float(end_us))
 	_boundaries = [0.0, _clock_max]
 
@@ -349,10 +477,11 @@ func _build_race_multi() -> void:
 		var track := chain[0] as PlaybackTrack
 		_clock_max = maxf(_clock_max, float(track.end_us()))
 		_tracks.append({"label": "%s · %s" % [str(rec.get("driver_name", "车手")),
-				str(rec.get("car_id", ""))],
+				_car_label(str(rec.get("car_id", "")))],
 			"color": COLORS[i % COLORS.size()], "chains": chain, "origin_us": 0,
 			"end_us": float(track.end_us()), "finished": false, "visible_on": true,
-			"car_id": str(rec.get("car_id", "")), "hold_us": -1})
+			"car_id": str(rec.get("car_id", "")), "hold_us": -1,
+			"is_local": bool(rec.get("driver_is_local", false))})
 		for lap in _store.laps_of_recording(str(rec["recording_id"])):
 			_boundaries.append(float(int(lap.get("lap_start_us", 0))))
 
@@ -372,7 +501,7 @@ func _build_laps_multi() -> void:
 			"color": COLORS[i % COLORS.size()], "chains": chain, "origin_us": origin,
 			"end_us": dur, "finished": false, "visible_on": true,
 			"car_id": str(_store.recording(str(lap["recording_id"])).get("car_id", "")),
-			"hold_us": -1})
+			"hold_us": -1, "is_local": true})
 
 func _spawn_car(entry: Dictionary, use_3d: bool) -> void:
 	var car_id := str(entry.get("car_id", ""))
@@ -432,11 +561,15 @@ func _rebuild_legend() -> void:
 		dot.custom_minimum_size = Vector2(12, 12)
 		chip.add_child(dot)
 		var lbl := RaceUI.label(str(entry["label"]), 16)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.clip_text = true
+		lbl.tooltip_text = str(entry["label"])
 		chip.add_child(lbl)
 		var status := RaceUI.label("", 15, RaceUI.AMBER)
 		status.name = "Status"
+		status.clip_text = true
 		chip.add_child(status)
-		var eye := RaceUI.button("◉", false, 36)
+		var eye := RaceUI.button("◉", false, 32)
 		var idx := i
 		eye.pressed.connect(func() -> void:
 			_tracks[idx]["visible_on"] = not bool(_tracks[idx].get("visible_on", true))
@@ -444,6 +577,87 @@ func _rebuild_legend() -> void:
 			_apply_clock())
 		chip.add_child(eye)
 		_legend.add_child(chip)
+
+func _collect_input_samples(entry: Dictionary) -> Array:
+	var origin := int(entry.get("origin_us", 0))
+	var hold := int(entry.get("hold_us", -1))
+	var out: Array = []
+	for reader in entry.get("chains", []):
+		var frames: Array = (reader as PlaybackTrack).all_frames()
+		var stride := maxi(1, int(ceil(float(frames.size()) / 900.0)))
+		for idx in range(0, frames.size(), stride):
+			var f: Dictionary = frames[idx]
+			var tick_us := ReplayChunkCodec.tick_to_us(int(f.get("tick", 0)))
+			if hold >= 0 and tick_us > hold:
+				continue
+			var t := float(tick_us - origin)
+			if t < _clock_min - 5000.0 or t > _clock_max + 5000.0:
+				continue
+			var status := int(f.get("status", 0))
+			out.append({"t": t, "steer": float(f.get("steer", 0.0)),
+				"thr": float(f.get("thr", 0.0)), "brk": float(f.get("brk", 0.0)),
+				"nitro": bool(status & RecordingSession.STATUS_NITRO)})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["t"]) < float(b["t"]))
+	return out
+
+func _rebuild_input_plot() -> void:
+	if _input_plot == null:
+		return
+	if _tracks.is_empty():
+		_input_plot.set_data([], _clock_min, _clock_max, _clock_us)
+		return
+	var idx := clampi(_follow_idx, 0, _tracks.size() - 1)
+	_input_samples = _collect_input_samples(_tracks[idx])
+	_input_plot.set_data(_input_samples, _clock_min, _clock_max, _clock_us)
+
+func _update_input_panel(pose: Dictionary, entry: Dictionary) -> void:
+	if _steer_meter == null:
+		return
+	if pose.is_empty() or not bool(pose.get("ok", false)):
+		_steer_meter.set_value(0.0, "无画面")
+		_throttle_meter.set_value(0.0, "—")
+		_brake_meter.set_value(0.0, "—")
+		_nitro_label.text = "氮气：—"
+		_nitro_label.add_theme_color_override("font_color", RaceUI.MUTED)
+		_update_input_chips({})
+		return
+	var steer := float(pose.get("steer", 0.0))
+	var thr := float(pose.get("thr", 0.0))
+	var brk := float(pose.get("brk", 0.0))
+	var status := int(pose.get("status", 0))
+	var appear := int(pose.get("appear", 0))
+	var car_id := str(entry.get("car_id", ""))
+	var lock := 0.54
+	if CarCatalog.has_car(car_id):
+		lock = CarCatalog.get_car(car_id).steer_lock
+	var degrees := steer * lock * 180.0 / PI
+	_steer_meter.set_value(steer, "%+d%% · %+d°" % [int(round(steer * 100.0)), int(round(degrees))])
+	_throttle_meter.set_value(thr, "%d%%" % int(round(thr * 100.0)))
+	_brake_meter.set_value(brk, "%d%%" % int(round(brk * 100.0)))
+	var nitro := bool(status & RecordingSession.STATUS_NITRO)
+	var boost := bool(appear & 4)
+	_nitro_label.text = "氮气：%s%s" % ["按住" if nitro else "未按",
+		" · 推进中" if boost else ""]
+	_nitro_label.add_theme_color_override("font_color",
+		RaceUI.ICE if nitro or boost else RaceUI.MUTED)
+	_update_input_chips({
+		"handbrake": bool(status & RecordingSession.STATUS_HANDBRAKE),
+		"reverse": bool(status & RecordingSession.STATUS_REVERSE),
+		"reset": bool(status & RecordingSession.STATUS_RESET),
+		"lamps": bool(status & RecordingSession.STATUS_LAMPS) or bool(appear & 1),
+		"drift": bool(status & RecordingSession.STATUS_DRIFT),
+		"flying": bool(status & RecordingSession.STATUS_FLYING),
+		"wings": bool(appear & 8),
+		"suction": bool(appear & 16),
+	})
+
+func _update_input_chips(active: Dictionary) -> void:
+	for key in _chip_labels:
+		var chip: Label = _chip_labels[key]
+		var on := bool(active.get(key, false))
+		chip.text = ("● " if on else "○ ") + str(chip.get_meta("caption", ""))
+		chip.add_theme_color_override("font_color", RaceUI.AMBER if on else RaceUI.MUTED)
 
 # ---- transport --------------------------------------------------------------
 
@@ -519,6 +733,7 @@ func _apply_clock(snap_camera := false) -> void:
 			finished = true
 		var pose: Dictionary = pose_in_chain(chains, read_us)
 		entry["finished"] = finished
+		entry["last_pose"] = pose
 		var legend := _legend.get_child(i) if i < _legend.get_child_count() else null
 		var status_label: Label = legend.get_node_or_null("Status") if legend else null
 		if bool(pose.get("ok", false)) and bool(entry.get("visible_on", true)):
@@ -534,15 +749,23 @@ func _apply_clock(snap_camera := false) -> void:
 			rig.visible = false
 			if status_label:
 				status_label.text = "暂无画面" if not finished else ""
+	var target_idx := clampi(_follow_idx, 0, maxi(_tracks.size() - 1, 0))
+	if not _tracks.is_empty():
+		var target_entry: Dictionary = _tracks[target_idx]
+		_update_input_panel(target_entry.get("last_pose", {}), target_entry)
+	if _input_plot:
+		_input_plot.playhead = _clock_us
+		_input_plot.queue_redraw()
 	_syncing_slider = true
 	_slider.value = _clock_us
 	_syncing_slider = false
 	_time_label.text = _clock_text()
 	# A missing pre-roll is allowed to advance silently until A (or until data
 	# begins). Only an all-track gap at/after A stops the clock and offers a jump.
-	if all_gap and _playing and _clock_us >= 0.0:
-		_playing = false
-		_play_btn.text = "▶ 播放"
+	if all_gap and _clock_us >= 0.0:
+		if _playing:
+			_playing = false
+			_play_btn.text = "▶ 播放"
 		_status.text = "当前段无画面"
 		_next_gap_btn.show()
 	elif _clock_us <= _clock_min + 1.0 and str(_spec.get("mode", "")) == "segment":
@@ -590,7 +813,7 @@ func _update_camera(snap: bool) -> void:
 			center /= float(count)
 		elif rig:
 			center = rig.position
-		_camera.position = center + Vector3(0, 260, 0.01)
+		_camera.position = center + Vector3(0, 90, 0.01)
 		_camera.look_at(center, Vector3.FORWARD)
 		_camera.fov = 55.0
 		return

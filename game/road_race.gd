@@ -1041,7 +1041,7 @@ func show_results(order: Array) -> void:
 	if _rec_session and _rec_session.is_recording():
 		_rec_session.finish({"finished_at_s": cars[id].finished_at})
 	_update_replay_scope()
-	hud.show_results(order, id, authority_game, not last_replay_scope.is_empty())
+	hud.show_results(order, id, authority_game, not last_replay_scope.is_empty(), is_practice)
 
 func _update_vehicle_visuals(delta: float) -> void:
 	prediction_offset = prediction_offset.lerp(Vector3.ZERO, 1.0 - exp(-delta * 11.5))

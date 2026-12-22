@@ -171,7 +171,21 @@ func _run() -> void:
 	print("UISMOKE player_visible=%s layer=%s" % [
 		str(analysis._player.visible), str(analysis._player._layer.visible)])
 	var player_layer_shown := analysis._player._layer.visible
-	var ok := layout_ok and reset_ok and player_layer_hidden and player_layer_shown
+	var player := analysis._player
+	var input_ok := player._input_plot != null and player._steer_meter != null \
+		and not player._input_samples.is_empty()
+	player._update_input_panel({"ok": true, "steer": 0.5, "thr": 1.0, "brk": 0.0,
+		"status": RecordingSession.STATUS_HANDBRAKE | RecordingSession.STATUS_NITRO
+			| RecordingSession.STATUS_SERVICE_BRAKE | RecordingSession.STATUS_RESET
+			| RecordingSession.STATUS_LAMPS,
+		"appear": 4}, {"car_id": "luce_spider"})
+	input_ok = input_ok and player._nitro_label.text.contains("按住") \
+		and player._throttle_meter.value > 0.9 and player._steer_meter.value > 0.4
+	print("UISMOKE input samples=%d steer=%.2f throttle=%.2f nitro=%s" % [
+		player._input_samples.size(), player._steer_meter.value,
+		player._throttle_meter.value, player._nitro_label.text])
+	player._apply_clock(true)
+	var ok := layout_ok and reset_ok and player_layer_hidden and player_layer_shown and input_ok
 	analysis._player._close()
 	await process_frame
 	analysis._show_tab("library")
