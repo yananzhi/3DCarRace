@@ -75,6 +75,7 @@ func _home() -> void:
 	_small_button(actions, "快速匹配   →", "match", null, true, 55)
 	_small_button(actions, "开房", "host")
 	_small_button(actions, "单人计时", "practice")
+	_small_button(actions, "驾驶分析", "analysis")
 	var utility := RaceUI.box_horizontal(9)
 	actions.add_child(utility)
 	_small_button(utility, "车库", "garage").size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -157,7 +158,97 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 		var flight := _small_button(actions, "自由飞行练习" if can_fly else "请先选飞翼版", "free_flight", course.id)
 		flight.disabled = not can_fly
 		flight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Recording + shadow (spec §1/§4): default off, independent toggles.
+	var record_row := RaceUI.box_horizontal(6)
+	content.add_child(record_row)
+	var record_toggle := CheckButton.new()
+	record_toggle.text = "记录本次驾驶"
+	record_toggle.button_pressed = bool(options.get("record_practice", false))
+	record_toggle.custom_minimum_size.y = 40
+	record_toggle.add_theme_font_override("font", RaceUI.body_font())
+	record_toggle.add_theme_font_size_override("font_size", 17)
+	record_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	record_toggle.accessibility_name = "记录本次驾驶"
+	record_toggle.toggled.connect(func(on: bool) -> void: action.emit("practice_record_toggle", on))
+	record_row.add_child(record_toggle)
+	var shadow_picker := _option_picker(true, 210)
+	shadow_picker.accessibility_name = "影子对手"
+	var shadow_ids: Array = [""]
+	shadow_picker.add_item("影子：关闭", 0)
+	var store: ReplayStore = options.get("replay_store")
+	var wanted := str(options.get("shadow_lap_id", ""))
+	var shadow_laps := _shadow_candidates(store, course, driver.car_id, wanted)
+	for lap in shadow_laps:
+		var idx := shadow_ids.size()
+		shadow_ids.append(str(lap["lap_id"]))
+		var label := "第%d圈 %s" % [int(lap.get("lap_number", 0)) + 1,
+			RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
+		if bool(lap.get("is_start_lap", false)):
+			label += " · 起步圈"
+		if str(lap.get("car_id", "")) != driver.car_id:
+			label += " · " + _car_label(str(lap.get("car_id", "")))
+		shadow_picker.add_item(label, idx)
+	if shadow_ids.has(wanted):
+		shadow_picker.select(shadow_ids.find(wanted))
+	else:
+		shadow_picker.select(0)
+	shadow_picker.item_selected.connect(func(index: int) -> void:
+		action.emit("practice_shadow", shadow_ids[index]))
+	record_row.add_child(shadow_picker)
 	return panel
+
+func _car_label(car_id: String) -> String:
+	if not CarCatalog.has_car(car_id):
+		return car_id
+	var car := CarCatalog.get_car(car_id)
+	return car.display_name_local if not car.display_name_local.is_empty() else car.display_name
+
+func _shadow_candidates(store: ReplayStore, course: TrackSpec, car_id: String,
+		wanted_id := "") -> Array:
+	var out: Array = []
+	if store == null:
+		return out
+	for lap in store.laps():
+		var rec := store.recording(str(lap.get("recording_id", "")))
+		if rec.is_empty():
+			continue
+		if str(rec.get("track_id", "")) != course.id \
+				or int(rec.get("layout_revision", 1)) != course.layout_revision:
+			continue
+		if not CarCatalog.has_car(str(rec.get("car_id", ""))):
+			continue
+		if str(lap.get("status", "")) != "complete" or bool(lap.get("trace_deleted", false)):
+			continue
+		if not bool(ReplayPackage.shadow_eligibility(store, str(lap["lap_id"])).get("ok", false)):
+			continue
+		var row: Dictionary = lap.duplicate()
+		row["car_id"] = str(rec.get("car_id", ""))
+		out.append(row)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_same := str(a.get("car_id", "")) == car_id
+		var b_same := str(b.get("car_id", "")) == car_id
+		if a_same != b_same:
+			return a_same
+		var a_fav := bool(a.get("favorite", false))
+		var b_fav := bool(b.get("favorite", false))
+		if a_fav != b_fav:
+			return a_fav
+		return int(a.get("official_us", 0)) < int(b.get("official_us", 0)))
+	if out.size() > 12:
+		var keep: Array = out.slice(0, 12)
+		if not wanted_id.is_empty():
+			var kept := false
+			for row in keep:
+				if str((row as Dictionary).get("lap_id", "")) == wanted_id:
+					kept = true
+					break
+			if not kept:
+				for row in out:
+					if str((row as Dictionary).get("lap_id", "")) == wanted_id:
+						keep[11] = row
+						break
+		out = keep
+	return out
 
 func _garage() -> void:
 	RaceUI.shade(self, 1)
@@ -362,6 +453,16 @@ func _room(finding: bool) -> void:
 		ai_options.add_child(all_bots)
 	else:
 		pane.add_child(RaceUI.label("等房主发车", 16, RaceUI.SUBTLE))
+	var record_room := CheckButton.new()
+	record_room.text = "记录我的驾驶"
+	record_room.button_pressed = bool(options.get("record_room", false))
+	record_room.custom_minimum_size.y = 40
+	record_room.add_theme_font_override("font", RaceUI.body_font())
+	record_room.add_theme_font_size_override("font_size", 18)
+	record_room.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	record_room.accessibility_name = "记录我的驾驶"
+	record_room.toggled.connect(func(on: bool) -> void: action.emit("room_record_toggle", on))
+	pane.add_child(record_room)
 	var buttons := RaceUI.box_horizontal(7)
 	pane.add_child(buttons)
 	_small_button(buttons, "离开", "leave")

@@ -116,8 +116,39 @@ var _trace_render_detail := ""
 var _trace_next_render_sample_us := 0
 var _warm_opponents := true
 var _hide_opponents := false
+# Driving-analysis recording (default off; spec §2) and shadow ghost (§5).
+var _record_enabled := false
+var _rec_store: ReplayStore
+var _rec_settings: ReplaySettings
+var _rec_session: RecordingSession
+var _rec_store_override: ReplayStore
+var _rec_begun := false
+var _rec_practice_id := ""
+var _rec_race_id := ""
+var _rec_notice := ""
+var _rec_notice_until := 0
+var _last_rec_tick := -1
+var _prev_frame: Dictionary = {}
+var _prev_laps := 0
+var _prev_started := false
+var _prev_track_s := 0.0
+var _prev_penalty := 0.0
+var last_replay_scope: Dictionary = {}
+var _shadow_lap: Dictionary = {}
+var _shadow_track: PlaybackTrack
+var _shadow_rig: RoadCarVisual
+var _shadow_mats: Array = []
+var _shadow_hidden := false
+var _shadow_active := false
+var _shadow_player_lap_start_us := 0
+var _shadow_frames: Array = []
+var _shadow_roll := 0.0
+var _shadow_wanted_lap_id := ""
 
-func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec, free := false) -> void:
+func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec, free := false, record_enabled := false, shadow_lap_id := "", shared_store: ReplayStore = null) -> void:
+	_record_enabled = record_enabled
+	_shadow_wanted_lap_id = shadow_lap_id
+	_rec_store_override = shared_store
 	roster = entries
 	paints = CarCatalog.race_paints(roster)
 	connection = network
@@ -212,6 +243,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive(), cars[id].spec.aero)
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
+	_init_recording(has_graphics)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
 	if has_graphics:
 		await _warm_race_graphics()
@@ -493,6 +525,7 @@ func _step_authority() -> void:
 		_commands[peer] = cmd
 	sim.step_field(cars, _commands, elapsed)
 	pickups.collect(cars, _step_origins, elapsed)
+	_record_local_sample(_commands[id])
 	if track.free_flight:
 		return
 	_record_ai_reference_laps()
@@ -514,6 +547,309 @@ func _record_ai_reference_laps() -> void:
 			updated = true
 	if updated:
 		_ai_lap_history.save()
+
+# ---- driving-analysis recording ----------------------------------------------
+# Local car only, one sample per physics step after pickups settle (spec §2).
+# Client prediction revises recent ticks inside the session's pending window.
+
+func _init_recording(has_graphics: bool) -> void:
+	_rec_store = _rec_store_override if _rec_store_override != null else ReplayStore.new()
+	_rec_settings = ReplaySettings.new()
+	_rec_settings.load_local()
+	var ctx := _recording_context()
+	_rec_practice_id = str(ctx.get("practice_id", ""))
+	_rec_race_id = str(ctx.get("race_id", ""))
+	_rec_session = RecordingSession.new(_rec_store, ctx,
+		_rec_settings.commit_interval_s, _rec_settings.buffer_cap_bytes)
+	_rec_session.saved_notice.connect(func(text: String) -> void:
+		_rec_notice = text
+		_rec_notice_until = Time.get_ticks_msec() + 6000
+		_update_replay_scope())
+	_prev_laps = cars[id].laps
+	_prev_started = cars[id].started_lap
+	_prev_track_s = cars[id].track_s
+	_prev_penalty = cars[id].penalty
+	if _shadow_wanted_lap_id != "":
+		_init_ghost(has_graphics)
+
+func _recording_context() -> Dictionary:
+	var rec_mode := "free_flight" if track.free_flight else ("practice" if is_practice else "race")
+	var race_id := ""
+	var time_base := "local"
+	if connection:
+		var rc := connection.replay_context()
+		race_id = str(rc.get("race_id", ""))
+		if not race_id.is_empty():
+			time_base = str(rc.get("time_base", "race_elapsed_60hz_v1"))
+		elif authority_game:
+			time_base = "race_elapsed_60hz_v1"
+	var polyline: Array = []
+	for d in range(0, ceili(track.length), 8):
+		var p := track.position_at(float(d))
+		polyline.append([p.x, p.z])
+	var p0 := track.position_at(0.0)
+	var race_roster: Array = []
+	if not is_practice:
+		for peer in roster:
+			var row: Dictionary = roster[peer]
+			race_roster.append({"slot": int(row.get("slot", 0)),
+				"name": str(row.get("name", "")), "car": str(row.get("car", "")),
+				"paint": str(row.get("paint", "")), "is_ai": peer < 0})
+		race_roster.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a.get("slot", 0)) < int(b.get("slot", 0)))
+	return {
+		"mode": rec_mode,
+		"track_id": track_spec.id,
+		"layout_revision": track_spec.layout_revision,
+		"track_length_m": track.length,
+		"route_polyline": polyline,
+		"start_position": [p0.x, p0.y, p0.z],
+		"car_id": cars[id].spec.id,
+		"driver_name": str(roster[id].get("name", "我")),
+		"slot": int(roster[id].get("slot", 0)),
+		"race_id": race_id,
+		"time_base": time_base,
+		"practice_id": ReplayStore.new_id("practice") if is_practice else "",
+		"paint_id": str(roster[id].get("paint", CarCatalog.FACTORY_PAINT)),
+		"lap_count_planned": sim.target_laps,
+		"rules": {"damage": sim.body_damage, "laps": sim.target_laps,
+			"free_flight": track.free_flight, "mode": rec_mode},
+		"race_roster": race_roster,
+	}
+
+func _update_replay_scope() -> void:
+	if _rec_session == null or _rec_session.current_recording_id().is_empty():
+		return
+	last_replay_scope = {"practice_id": _rec_practice_id, "race_id": _rec_race_id,
+		"recording_id": _rec_session.current_recording_id()}
+
+func _maybe_begin_recording() -> void:
+	if _record_enabled and not _rec_begun and stage == Stage.RUNNING and _rec_session:
+		_rec_session.begin()
+		_rec_begun = true
+		_update_replay_scope()
+
+func _record_local_sample(command: Array) -> void:
+	if _rec_session == null or stage != Stage.RUNNING:
+		return
+	_maybe_begin_recording()
+	var car: RacerSim.Car = cars[id]
+	var frame := RecordingSession.make_frame(car, command, track, elapsed)
+	var crossed := car.laps != _prev_laps or (car.started_lap and not _prev_started)
+	if crossed:
+		var anchor := _boundary_anchor(frame)
+		if _rec_session.is_recording() or _rec_session.is_waiting():
+			_rec_session.on_lap_boundary(anchor, {
+				"completed_laps": car.laps,
+				"last_lap_s": car.last_lap if car.laps != _prev_laps else 0.0,
+				"penalty_s": _prev_penalty,
+				"finished_at_s": car.finished_at,
+			})
+			_update_replay_scope()
+		_on_player_lap_crossed(anchor)
+	if _rec_session.is_awaiting_next_lap():
+		# Practice stores one recording per lap; start the next lap lazily on
+		# the boundary sample instead of waiting for is_recording().
+		_rec_session.on_physics_sample(frame)
+		_last_rec_tick = maxi(_last_rec_tick, int(frame["tick"]))
+	elif _rec_session.is_recording():
+		var ftick := int(frame["tick"])
+		var host_tick := int(round(server_time / RacerSim.STEP))
+		if not authority_game and ftick > host_tick + 120:
+			# Client predictions are recorded at most 120 host steps ahead. A
+			# later sample past the last recorded tick seals a gap.
+			pass
+		elif not authority_game and ftick <= _last_rec_tick:
+			if not _rec_session.replace_sample(frame):
+				# Committed blocks cannot be revised. Keep the old sample; the
+				# next sample past the last recorded tick seals a gap event.
+				pass
+			else:
+				_last_rec_tick = maxi(_last_rec_tick, ftick)
+		else:
+			_rec_session.on_physics_sample(frame)
+			_last_rec_tick = maxi(_last_rec_tick, ftick)
+	_update_replay_scope()
+	_prev_frame = frame
+	_prev_laps = car.laps
+	_prev_started = car.started_lap
+	_prev_track_s = car.track_s
+	_prev_penalty = car.penalty
+
+func _boundary_anchor(frame: Dictionary) -> Dictionary:
+	var speed_kph := (frame["vel"] as Vector3).length() * 3.6
+	if _prev_frame.is_empty():
+		return {"t_us": ReplayChunkCodec.tick_to_us(int(frame["tick"])),
+			"tick": float(frame["tick"]), "pos": frame["pos"], "quat": frame["quat"],
+			"vel": frame["vel"], "prog_cm": int(frame.get("prog_cm", ReplayChunkCodec.PROGRESS_UNKNOWN)),
+			"speed_kph": speed_kph}
+	var length := track.length
+	var cur_s: float = cars[id].track_s
+	var advance := wrapf(cur_s - _prev_track_s, -length * 0.5, length * 0.5)
+	var to_gate := fposmod(-_prev_track_s, length)
+	var alpha := clampf(to_gate / advance, 0.0, 1.0) if advance > 0.01 else 0.0
+	var tickf := lerpf(float(_prev_frame["tick"]), float(frame["tick"]), alpha)
+	return {
+		"t_us": int(round(tickf * 1000000.0 / 60.0)),
+		"tick": tickf,
+		"pos": (_prev_frame["pos"] as Vector3).lerp(frame["pos"], alpha),
+		"quat": (_prev_frame["quat"] as Quaternion).slerp(frame["quat"], alpha).normalized(),
+		"vel": (_prev_frame["vel"] as Vector3).lerp(frame["vel"], alpha),
+		"prog_cm": int(frame.get("prog_cm", ReplayChunkCodec.PROGRESS_UNKNOWN)),
+		"speed_kph": speed_kph,
+	}
+
+func _recording_hud_text() -> String:
+	if _rec_session == null:
+		return ""
+	if _rec_session.is_recording() or _rec_session.is_waiting():
+		var text := _rec_session.status_text()
+		if not authority_game:
+			text += " · 本机记录"
+		return text
+	if Time.get_ticks_msec() < _rec_notice_until:
+		return _rec_notice
+	return ""
+
+# ---- shadow ghost ------------------------------------------------------------
+
+func _init_ghost(has_graphics: bool) -> void:
+	if not is_practice or track.free_flight:
+		return
+	var lap := _rec_store.lap(_shadow_wanted_lap_id)
+	if lap.is_empty():
+		_rec_notice = "影子不可用：记录已删除"
+		_rec_notice_until = Time.get_ticks_msec() + 6000
+		return
+	var rec := _rec_store.recording(str(lap.get("recording_id", "")))
+	var elig := ReplayPackage.shadow_eligibility(_rec_store, _shadow_wanted_lap_id)
+	var reason := str(elig.get("reason", ""))
+	if reason.is_empty() and (str(rec.get("track_id", "")) != track_spec.id \
+			or int(rec.get("layout_revision", 1)) != track_spec.layout_revision):
+		reason = "影子赛道布局与当前比赛不匹配"
+	elif reason.is_empty() and not CarCatalog.has_car(str(rec.get("car_id", ""))):
+		reason = "本机没有影子车型资源"
+	if not bool(elig.get("ok", false)) or not reason.is_empty():
+		_rec_notice = "影子不可用：" + reason
+		_rec_notice_until = Time.get_ticks_msec() + 6000
+		return
+	_shadow_lap = lap
+	_shadow_track = PlaybackTrack.new(_rec_store, str(rec["recording_id"]))
+	var start_us := int(lap["lap_start_us"])
+	var end_us := int(lap["lap_end_us"])
+	for f in _shadow_track.all_frames():
+		var t := ReplayChunkCodec.tick_to_us(int(f["tick"]))
+		if t >= start_us and t <= end_us:
+			_shadow_frames.append(f)
+	if has_graphics:
+		_spawn_ghost_rig(CarCatalog.get_car(str(rec["car_id"])),
+			CarCatalog.paint_color(CarCatalog.get_car(str(rec["car_id"])), str(rec.get("paint_id", ""))))
+
+func _spawn_ghost_rig(spec: CarSpec, paint: Color) -> void:
+	var rig := RoadCarVisual.new()
+	rig.name = "ShadowGhost"
+	add_child(rig)
+	rig.configure(spec, paint, true, false, false)
+	rig.visible = false
+	for node in rig.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var src: Material = mesh.material_override
+		var base: StandardMaterial3D = src as StandardMaterial3D
+		if base == null and mesh.mesh:
+			base = mesh.mesh.surface_get_material(0) as StandardMaterial3D
+		if base:
+			var ghost := base.duplicate() as StandardMaterial3D
+			ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			var col := ghost.albedo_color
+			col.a = 0.38
+			ghost.albedo_color = col
+			mesh.material_override = ghost
+			_shadow_mats.append(ghost)
+	_shadow_rig = rig
+
+func _on_player_lap_crossed(anchor: Dictionary) -> void:
+	if _shadow_lap.is_empty():
+		return
+	_shadow_player_lap_start_us = int(anchor.get("t_us", 0))
+	_shadow_active = true
+
+func _shadow_arrival_us(at_s_m: float) -> float:
+	# Ghost lap time (s within the lap) at which the ghost was at route s.
+	var best := -1.0
+	var best_err := INF
+	var start_us := int(_shadow_lap.get("lap_start_us", 0))
+	for f in _shadow_frames:
+		var pc := int(f.get("prog_cm", ReplayChunkCodec.PROGRESS_UNKNOWN))
+		if pc == ReplayChunkCodec.PROGRESS_UNKNOWN:
+			continue
+		var prog_s := fposmod(float(pc) * 0.01, track.length)
+		var err := absf(wrapf(prog_s - at_s_m, -track.length * 0.5, track.length * 0.5))
+		if err < best_err:
+			best_err = err
+			best = float(ReplayChunkCodec.tick_to_us(int(f["tick"])) - start_us) / 1000000.0
+	if best_err > 25.0:
+		return -1.0
+	return best
+
+func _update_ghost(delta: float) -> void:
+	if _shadow_lap.is_empty() or _shadow_rig == null:
+		return
+	var hide := _shadow_hidden or not _shadow_active or paused_menu
+	if hide:
+		_shadow_rig.visible = false
+		hud.set_shadow_gap("")
+		return
+	var rec_start := int(_shadow_lap.get("lap_start_us", 0))
+	var rec_end := int(_shadow_lap.get("lap_end_us", 0))
+	var player_t := float(elapsed) - float(_shadow_player_lap_start_us) / 1000000.0
+	if player_t < 0.0:
+		_shadow_rig.visible = false
+		return
+	var target := rec_start + int(round(player_t * 1000000.0))
+	if target > rec_end:
+		_shadow_rig.visible = false
+		hud.set_shadow_gap("")
+		return
+	var pose := _shadow_track.pose_at(target)
+	if not bool(pose.get("ok", false)):
+		_shadow_rig.visible = false
+		hud.set_shadow_gap("")
+		return
+	_shadow_rig.visible = true
+	_shadow_rig.position = pose["pos"]
+	_shadow_rig.basis = pose["basis"]
+	var speed := (pose["vel"] as Vector3).length()
+	_shadow_roll = wrapf(_shadow_roll - speed * delta / _shadow_rig.spec.wheel_radius, -PI, PI)
+	var spin := Basis(_shadow_rig.spec.wheel_spin_axis.normalized(), _shadow_roll)
+	for i in range(_shadow_rig.wheels.size()):
+		_shadow_rig.wheels[i].basis = _shadow_rig.wheel_rest[i] * spin
+	var appear := int(pose.get("appear", 0))
+	_shadow_rig.apply_lights(bool(appear & 1), bool(appear & 2))
+	_shadow_rig.set_jets(bool(int(pose.get("status", 0)) & 4))
+	# Fade when close to the player so overlap never blocks the view.
+	var me_pos: Vector3 = cars[id].position
+	var alpha := 0.38
+	if _shadow_rig.position.distance_to(me_pos) < 7.0:
+		alpha = 0.14
+	for mat in _shadow_mats:
+		var m := mat as StandardMaterial3D
+		var col := m.albedo_color
+		col.a = alpha
+		m.albedo_color = col
+	# Gap readout only once both cars have passed the same route position.
+	if cars[id].started_lap:
+		var ghost_arrival := _shadow_arrival_us(cars[id].track_s)
+		if ghost_arrival >= 0.0 and player_t >= 0.05:
+			var diff := player_t - ghost_arrival
+			if diff > 0.005:
+				hud.set_shadow_gap("影子 · 落后 %.3f s" % diff)
+			elif diff < -0.005:
+				hud.set_shadow_gap("影子 · 领先 %.3f s" % -diff)
+			else:
+				hud.set_shadow_gap("影子 · 并驾齐驱")
+			return
+	hud.set_shadow_gap("")
 
 func gather_input() -> Array:
 	var command := _driving_controls()
@@ -562,6 +898,7 @@ func _predict() -> void:
 	local_sequence += 1
 	var cmd := gather_input()
 	_simulate_local(cmd, elapsed)
+	_record_local_sample(cmd)
 	input_history.append([local_sequence, cmd])
 	if input_history.size() > 90:
 		input_history.pop_front()
@@ -656,6 +993,14 @@ func accept_snapshot(state: Dictionary) -> void:
 			prediction_offset = prediction_offset.limit_length(0.16)
 		else:
 			prediction_offset = prediction_offset.limit_length(1.25) if prediction_offset.length() < 4.0 else Vector3.ZERO
+	# After an authoritative correction the next predicted step starts from the
+	# corrected state; reset recorder boundary tracking to match.
+	if cars.has(id):
+		_prev_laps = cars[id].laps
+		_prev_started = cars[id].started_lap
+		_prev_track_s = cars[id].track_s
+		_prev_penalty = cars[id].penalty
+		_prev_frame = {}
 
 func _advance_finish() -> void:
 	var all_done := true
@@ -693,7 +1038,10 @@ func _ranking() -> Array:
 func show_results(order: Array) -> void:
 	stage = Stage.RESULTS
 	result_remaining = 14.0
-	hud.show_results(order, id, authority_game)
+	if _rec_session and _rec_session.is_recording():
+		_rec_session.finish({"finished_at_s": cars[id].finished_at})
+	_update_replay_scope()
+	hud.show_results(order, id, authority_game, not last_replay_scope.is_empty())
 
 func _update_vehicle_visuals(delta: float) -> void:
 	prediction_offset = prediction_offset.lerp(Vector3.ZERO, 1.0 - exp(-delta * 11.5))
@@ -883,6 +1231,7 @@ func _update_race_frame(delta: float) -> void:
 	if audio and stage != _prev_stage:
 		audio.update_music(stage == Stage.RUNNING, profile.music_enabled)
 	_prev_stage = stage
+	_update_ghost(delta)
 	_hud_delay -= delta
 	if _hud_delay > 0.0:
 		return
@@ -894,6 +1243,7 @@ func _update_race_frame(delta: float) -> void:
 	var remaining := maxf(0.0, finish_deadline - elapsed)
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
 		marks, profile.best_lap(track_spec.record_id(), me.spec.id) if is_practice else 0.0, remaining)
+	hud.set_recording_status(_recording_hud_text())
 
 func _kick_camera(kick: Vector3, strength: float) -> void:
 	if strength < _camera_tremor:
@@ -1111,7 +1461,31 @@ func _reset_action() -> bool:
 
 func _show_pause() -> void:
 	hud.update_key_labels(profile.keys)
-	hud.show_pause(not is_practice, profile)
+	var extras: Array = []
+	if is_practice and _rec_session:
+		if track.free_flight:
+			if _rec_session.is_recording():
+				extras.append({"text": "立即停止并保存", "event": "rec_stop_now"})
+			elif _rec_session.is_waiting():
+				extras.append({"text": "取消预约录制", "event": "rec_reserve"})
+			else:
+				extras.append({"text": "从现在开始录制", "event": "rec_start_now"})
+		else:
+			if _rec_session.is_waiting():
+				extras.append({"text": "取消预约录制", "event": "rec_reserve"})
+			elif _rec_session.is_recording():
+				if not _rec_session.stop_at_lap_end:
+					extras.append({"text": "本圈结束后停止记录", "event": "rec_stop_end"})
+				extras.append({"text": "立即停止并保存", "event": "rec_stop_now"})
+			else:
+				extras.append({"text": "从下一圈开始录制", "event": "rec_reserve"})
+	if _rec_session and not is_practice and _rec_session.is_recording():
+		extras.append({"text": "停止记录我的驾驶", "event": "rec_stop_race"})
+	if not _shadow_lap.is_empty():
+		extras.append({"text": "显示虚影" if _shadow_hidden else "隐藏虚影", "event": "rec_hide_ghost"})
+	if not last_replay_scope.is_empty():
+		extras.append({"text": "分析本次", "event": "analyze_last"})
+	hud.show_pause(not is_practice, profile, extras)
 
 func _set_music_enabled(enabled: bool) -> void:
 	profile.music_enabled = enabled
@@ -1174,6 +1548,32 @@ func _hud_action(event: String) -> void:
 				_set_body_damage if authority_game else Callable())
 		"pause":
 			_show_pause()
+		"rec_reserve":
+			if _rec_session.is_waiting():
+				_rec_session.cancel_reservation()
+			else:
+				_rec_session.reserve_next_lap()
+			_show_pause()
+		"rec_stop_end":
+			_rec_session.request_stop_at_lap_end()
+			_show_pause()
+		"rec_stop_now", "rec_stop_race":
+			_rec_session.request_immediate_stop()
+			_show_pause()
+		"rec_start_now":
+			if is_practice and track.free_flight and _rec_session \
+					and not _rec_session.is_recording() and not _rec_session.is_waiting():
+				_rec_session.begin()
+				_rec_begun = true
+				_update_replay_scope()
+			_show_pause()
+		"rec_hide_ghost":
+			_shadow_hidden = not _shadow_hidden
+			_show_pause()
+		"analyze_last":
+			action.emit("analyze_last")
+		"export_last":
+			action.emit("export_last")
 		"room":
 			if not is_practice:
 				connection.reopen_room()
@@ -1181,5 +1581,8 @@ func _hud_action(event: String) -> void:
 			action.emit(event)
 
 func _exit_tree() -> void:
+	# Leaving the race tail-commits any pending recording (spec §2).
+	if _rec_session and _rec_session.is_recording():
+		_rec_session.finish()
 	if is_instance_valid(hud):
 		hud.queue_free()

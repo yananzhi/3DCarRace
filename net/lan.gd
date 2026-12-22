@@ -69,6 +69,20 @@ var _trace: LanTrace
 var _trace_race_id := ""
 var _trace_last_frame_us := 0
 var _trace_frame_us := 0
+# Replay exchange context for the running race (spec §6). VERSION stays 19:
+# the context rides inside the existing entries rows, which older builds
+# ignore (they only read slot/name/car/paint/difficulty). Old hosts simply
+# never send it, and new clients then record standalone recordings.
+var _replay_context: Dictionary = {}
+
+func replay_context() -> Dictionary:
+	return _replay_context.duplicate(true)
+
+func _make_replay_context() -> Dictionary:
+	return {"v": 1, "race_id": Crypto.new().generate_random_bytes(8).hex_encode(),
+		"layout_revision": TrackCatalog.get_track(track_id).layout_revision,
+		"time_base": "race_elapsed_60hz_v1",
+		"rules": {"laps": race_laps, "damage": body_damage, "track_id": track_id}}
 
 func _ready() -> void:
 	_trace_enabled = "--lan-trace" in OS.get_cmdline_user_args()
@@ -585,6 +599,9 @@ func start_race() -> void:
 	_loaded = {}
 	_load_deadline = 0.0
 	var entries := roster.duplicate(true)
+	_replay_context = _make_replay_context()
+	for row: Dictionary in entries.values():
+		row["replay_context"] = _replay_context.duplicate(true)
 	_aero_room = false
 	for row: Dictionary in roster.values():
 		if CarCatalog.get_car(row["car"]).aero:
@@ -610,8 +627,16 @@ func _begin(entries: Dictionary, course_id: String, laps: int, damage_enabled: b
 	race_laps = clampi(laps, TrackSpec.MIN_RACE_LAPS, TrackSpec.MAX_RACE_LAPS)
 	body_damage = damage_enabled
 	locked = true
+	_capture_replay_context(entries)
 	_prepare_trace()
 	race_opened.emit(entries, track_id)
+
+func _capture_replay_context(entries: Dictionary) -> void:
+	_replay_context = {}
+	for row in entries.values():
+		if row is Dictionary and (row as Dictionary).get("replay_context") is Dictionary:
+			_replay_context = (row["replay_context"] as Dictionary).duplicate(true)
+			return
 
 func _prepare_trace() -> void:
 	if not _trace_enabled:
@@ -763,6 +788,7 @@ func reopen_room() -> void:
 	back_to_room.emit()
 
 func _locked_back(client: bool) -> void:
+	_replay_context = {}
 	if _trace:
 		_trace.request_flush()
 	locked = false

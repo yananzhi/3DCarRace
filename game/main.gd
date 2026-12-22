@@ -16,8 +16,26 @@ var message := ""
 var _notice_timer: Timer
 var _drift_tutorial: DriftTutorial
 var _paused_before_tutorial := false
+# Driving analysis (Agent C): shared store/settings + per-entry recording intent.
+var replay_store := ReplayStore.new()
+var replay_settings := ReplaySettings.new()
+var analysis_ui: DrivingAnalysis
+var pending_record_practice := false
+var pending_record_room := false
+var shadow_lap_id := ""
 
 func _ready() -> void:
+	if "--replay-selftest" in OS.get_cmdline_user_args():
+		# Packaging diagnostic: proves the exported build loaded the SQLite
+		# GDExtension and can open a schema. Uses a scratch store, then exits.
+		ReplayStore.root_override = "user://replay_selftest"
+		var selftest_store := ReplayStore.new()
+		print("REPLAY_SELFTEST sqlite=%s schema=%s" % [
+			str(ClassDB.class_exists("SQLite")), str(selftest_store.schema_supported())])
+		get_tree().quit(0)
+		return
+	replay_settings.load_local()
+	shadow_lap_id = replay_settings.shadow_lap_id
 	profile.load_local()
 	preview_car = CarCatalog.get_car(profile.car_id)
 	profile.car_id = preview_car.id
@@ -99,19 +117,43 @@ func _show_page(where: String) -> void:
 		"profile": profile,
 		"fullscreen": profile.fullscreen,
 		"notice": message,
+		"replay_store": replay_store,
+		"replay_settings": replay_settings,
+		"record_practice": pending_record_practice,
+		"record_room": pending_record_room,
+		"shadow_lap_id": shadow_lap_id,
 	})
 
 func choose(event: String, value: Variant = null) -> void:
 	match event:
 		"match":
 			message = ""
+			pending_record_room = false
 			network.quick_match(profile.car_id, profile.paint_for(profile.car_id))
 		"host":
 			message = ""
+			pending_record_room = false
 			network.open_room(profile.car_id, profile.paint_for(profile.car_id), profile.body_damage)
 		"practice":
 			message = ""
+			pending_record_practice = false
+			_validate_shadow()
 			_show_page("practice_tracks")
+		"practice_record_toggle":
+			pending_record_practice = bool(value)
+		"practice_shadow":
+			shadow_lap_id = str(value)
+			replay_settings.shadow_lap_id = shadow_lap_id
+			replay_settings.save_local()
+			_show_page("practice_tracks")
+		"room_record_toggle":
+			pending_record_room = bool(value)
+		"analysis":
+			_open_analysis({})
+		"analyze_last", "export_last":
+			_open_analysis_from_race(event == "export_last")
+		"analysis_back":
+			_close_analysis()
 		"practice_start", "free_flight":
 			var course := TrackCatalog.find_track(str(value))
 			if course:
@@ -120,8 +162,19 @@ func choose(event: String, value: Variant = null) -> void:
 					return
 				profile.practice_track_id = course.id
 				profile.save_local()
+				var chosen_shadow := ""
+				if not free and not shadow_lap_id.is_empty():
+					var shadow_lap := replay_store.lap(shadow_lap_id)
+					if not shadow_lap.is_empty():
+						var shadow_rec := replay_store.recording(
+							str(shadow_lap.get("recording_id", "")))
+						if str(shadow_rec.get("track_id", "")) == course.id \
+								and int(shadow_rec.get("layout_revision", 1)) == course.layout_revision \
+								and CarCatalog.has_car(str(shadow_rec.get("car_id", ""))):
+							chosen_shadow = shadow_lap_id
 				_launch({1: {"slot": 0, "name": "车手 01", "car": profile.car_id,
-					"paint": profile.paint_for(profile.car_id)}}, null, course, free)
+					"paint": profile.paint_for(profile.car_id)}}, null, course, free,
+					pending_record_practice, chosen_shadow)
 		"garage":
 			garage_from = page
 			preview_car = CarCatalog.get_car(profile.car_id)
@@ -212,14 +265,57 @@ func choose(event: String, value: Variant = null) -> void:
 			network.set_bot_difficulty(selection.x, selection.y)
 		"leave":
 			message = ""
+			pending_record_room = false
 			network.close_room(false)
 			_show_page("home")
 		"quit":
 			network.close_room(false)
 			get_tree().quit()
 
+func _validate_shadow() -> void:
+	if shadow_lap_id.is_empty():
+		return
+	var lap := replay_store.lap(shadow_lap_id)
+	if lap.is_empty() or bool(lap.get("trace_deleted", false)):
+		shadow_lap_id = ""
+		replay_settings.shadow_lap_id = ""
+		replay_settings.save_local()
+		_notice("所选影子已删除，请重新选择。")
+
+func _open_analysis(scope: Dictionary) -> void:
+	if race:
+		_show_page("home")
+	page = "analysis"
+	if analysis_ui == null:
+		analysis_ui = DrivingAnalysis.new()
+		canvas.add_child(analysis_ui)
+		analysis_ui.closed.connect(_close_analysis)
+		analysis_ui.shadow_chosen.connect(func(lap_id: String) -> void:
+			shadow_lap_id = lap_id)
+		_fit_menu()
+	if menu:
+		menu.hide()
+	showroom.set_garage(false)
+	analysis_ui.open_with(profile, replay_store, replay_settings, scope)
+	analysis_ui.show()
+
+func _open_analysis_from_race(export_first := false) -> void:
+	var scope: Dictionary = race.last_replay_scope.duplicate() if race else {}
+	if race and not race.is_practice:
+		network.close_room(false)
+	_open_analysis(scope)
+	if export_first and analysis_ui:
+		analysis_ui.focus_recording_for_export(scope)
+
+func _close_analysis() -> void:
+	if analysis_ui:
+		analysis_ui.hide()
+	_show_page("home")
+
 func _back() -> void:
 	match page:
+		"analysis":
+			_close_analysis()
 		"garage":
 			showroom.show_car(CarCatalog.get_car(profile.car_id), profile.paint_for(profile.car_id))
 			_show_page(garage_from)
@@ -251,9 +347,10 @@ func _clear_notice() -> void:
 		_show_page(page)
 
 func _launch_online(entries: Dictionary, track_id: String) -> void:
-	_launch(entries, network, TrackCatalog.find_track(track_id))
+	_launch(entries, network, TrackCatalog.find_track(track_id), false, pending_record_room)
 
-func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false) -> void:
+func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false,
+		record_enabled := false, shadow_lap := "") -> void:
 	_close_drift_tutorial()
 	page = "race"
 	_apply_quality()
@@ -268,9 +365,11 @@ func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false
 	race = RoadRace.new()
 	add_child(race)
 	race.action.connect(choose)
-	race.setup(entries, lan, profile, canvas, course, free)
+	race.setup(entries, lan, profile, canvas, course, free, record_enabled, shadow_lap,
+		replay_store)
 
 func _back_to_room() -> void:
+	pending_record_room = false
 	_show_page("room")
 
 func _apply_volume() -> void:
@@ -301,6 +400,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _fit_menu() -> void:
 	if is_instance_valid(menu):
 		RaceUI.fit_android_safe_area(menu)
+	if is_instance_valid(analysis_ui):
+		RaceUI.fit_android_safe_area(analysis_ui)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and OS.has_feature("android"):

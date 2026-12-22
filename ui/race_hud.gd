@@ -45,6 +45,8 @@ var _view_hint: Label
 var _view_hint_until := 0
 var _drift_help_button: Button
 var touch: RaceTouchDrive
+var _rec_status: Label
+var _shadow_gap: Label
 var _flight_track: RaceTrack
 var _flight_hint: Label
 var _flight_key := ""
@@ -81,6 +83,16 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	timing.add_child(time)
 	best = RaceUI.label("最快圈  —", 15, RaceUI.SUBTLE)
 	timing.add_child(best)
+	_rec_status = RaceUI.label("", 16, RaceUI.HOT)
+	_rec_status.add_theme_color_override("font_outline_color", RaceUI.INK)
+	_rec_status.add_theme_constant_override("outline_size", 5)
+	add_child(_rec_status)
+	RaceUI.anchors(_rec_status, Rect2(0.032, 0.062, 0.34, 0.045), Vector4(0, 86, 0, 0))
+	_shadow_gap = RaceUI.label("", 17, RaceUI.ICE)
+	_shadow_gap.add_theme_color_override("font_outline_color", RaceUI.INK)
+	_shadow_gap.add_theme_constant_override("outline_size", 5)
+	add_child(_shadow_gap)
+	RaceUI.anchors(_shadow_gap, Rect2(0.032, 0.062, 0.34, 0.045), Vector4(0, 112, 0, 0))
 
 	var route := RaceUI.card(self, Rect2(0.80, 0.052, 0.17, 0.0), Vector4.ZERO, 0.74, 3)
 	route.add_child(RaceUI.label(course.display_name, 16, RaceUI.AMBER))
@@ -209,6 +221,19 @@ func update_vortex_glare(exposed: bool, delta: float) -> void:
 		return
 	_glare.modulate.a = move_toward(_glare.modulate.a, 1.0 if exposed else 0.0, delta * (14.0 if exposed else 5.0))
 	_glare.visible = _glare.modulate.a > 0.0
+
+## Recording indicator (spec §1/§4): empty text hides the chip.
+func set_recording_status(text: String) -> void:
+	if not is_instance_valid(_rec_status):
+		return
+	_rec_status.text = ("●  " + text) if not text.is_empty() else ""
+	_rec_status.visible = not text.is_empty()
+
+func set_shadow_gap(text: String) -> void:
+	if not is_instance_valid(_shadow_gap):
+		return
+	_shadow_gap.text = text
+	_shadow_gap.visible = not text.is_empty()
 
 func flash_view(title: String) -> void:
 	_view_hint.text = title
@@ -434,7 +459,7 @@ func _update_health(car: RacerSim.Car) -> void:
 			_health_fill.bg_color = Color("#8fceb0")
 	health_status.add_theme_color_override("font_color", _health_fill.bg_color)
 
-func show_pause(online: bool, profile: DriverProfile) -> void:
+func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = []) -> void:
 	if overlay:
 		clear_overlay()
 	_overlay_base("比赛菜单")
@@ -443,6 +468,10 @@ func show_pause(online: bool, profile: DriverProfile) -> void:
 		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
 	if touch:
 		content.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
+	for entry in extra_actions:
+		var row: Dictionary = entry
+		var btn := _overlay_button(content, str(row.get("text", "")), str(row.get("event", "")))
+		btn.disabled = bool(row.get("disabled", false))
 	_overlay_button(content, "继续比赛", "continue", true)
 	_overlay_button(content, "设置", "settings")
 	if not online:
@@ -500,7 +529,7 @@ func show_keyboard_steering(profile: DriverProfile) -> void:
 	editor.closed.connect(func() -> void: action.emit("pause"))
 	overlay = editor
 
-func show_results(order: Array, id: int, host: bool) -> void:
+func show_results(order: Array, id: int, host: bool, analyze := false) -> void:
 	if overlay:
 		clear_overlay()
 	_overlay_base("比赛结果")
@@ -514,6 +543,9 @@ func show_results(order: Array, id: int, host: bool) -> void:
 		line.add_child(RaceUI.label(row["name"], 18, RaceUI.AMBER if row["id"] == id else RaceUI.TEXT))
 		RaceUI.space(line, 0, true, true)
 		line.add_child(RaceUI.label(RaceUI.clock_label(row["time"]) if row["time"] > 0.0 else "未完赛", 18))
+	if analyze:
+		_overlay_button(content, "分析本次", "analyze_last", true)
+		_overlay_button(content, "导出我的记录", "export_last")
 	_overlay_button(content, "返回房间" if host else "等待房主返回房间…", "room", host).disabled = not host
 	_overlay_button(content, "退出房间", "leave")
 
