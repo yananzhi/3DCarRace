@@ -208,6 +208,27 @@ static func _interface_broadcasts() -> PackedStringArray:
 				var broadcast := line.get_slice(" broadcast ", 1).get_slice(" ", 0).strip_edges()
 				if broadcast.is_valid_ip_address():
 					result.append(broadcast)
+	elif OS.get_name() == "Linux":
+		var addressed := false
+		for command: String in ["ip", "/usr/sbin/ip", "/sbin/ip"]:
+			if OS.execute(command, ["-4", "-o", "addr", "show", "scope", "global"], output) != 0:
+				continue
+			addressed = true
+			if output.is_empty():
+				break
+			for line: String in str(output[0]).split("\n"):
+				if not line.contains(" brd "):
+					continue
+				var broadcast := line.get_slice(" brd ", 1).get_slice(" ", 0).strip_edges()
+				if broadcast.is_valid_ip_address() and not broadcast.contains(":"):
+					result.append(broadcast)
+			break
+		if not addressed and OS.execute("/sbin/ifconfig", ["-a"], output) == 0 and not output.is_empty():
+			for line: String in str(output[0]).split("\n"):
+				if line.contains(" broadcast "):
+					var broadcast := line.get_slice(" broadcast ", 1).get_slice(" ", 0).strip_edges()
+					if broadcast.is_valid_ip_address():
+						result.append(broadcast)
 	return result
 
 func _exit_tree() -> void:

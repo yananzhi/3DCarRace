@@ -139,8 +139,17 @@ powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1 -Preset Android
 ```
 
 ```bash
-# Linux
+# Linux / WSL：默认导出 Linux x86_64
 bash tools/build_linux.sh
+
+# Linux / WSL：导出 Windows x64
+bash tools/build_linux.sh 4.6.3 Windows
+
+# Linux / WSL：导出 Android 调试 APK（首次自动准备 JDK 17 和 Android SDK）
+bash tools/build_linux.sh 4.6.3 Android
+
+# Linux / WSL：自定义产物路径
+bash tools/build_linux.sh 4.6.3 Linux builds/DuskRidge-Linux.x86_64
 
 # macOS
 bash tools/build_macos.sh
@@ -152,6 +161,15 @@ pwsh -NoProfile -File tools/build_windows.ps1 -Output builds/DuskRidge-0.4.2-Win
 bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 ```
 
+Linux 版是内嵌 PCK 的 x86_64 可执行文件，在 Linux 桌面或启用了 WSLg 的 WSL 中直接运行：
+
+```bash
+chmod +x builds/DuskRidge-Linux.x86_64
+./builds/DuskRidge-Linux.x86_64
+```
+
+在 WSL 里运行时窗口会直接出现在 Windows 桌面；没有硬件 OpenGL 时 Godot 会使用 Mesa llvmpipe 软件渲染，WSLg 音频也可能回退为 dummy 驱动。也可以把文件复制到原生 Linux 桌面运行（保持可执行权限），建议放在 Linux 文件系统中，避免从 `/mnt/c` 等 Windows 盘符直接执行。Android 调试 APK 用 `DEPS/android-sdk/platform-tools/adb install -r builds/DuskRidge-Android.apk` 安装。
+
 在 Mac 上解压 Windows 生成的 ZIP 即可得到 `.app`。macOS 构建脚本的第三个参数接受 `.app` 或 `.dmg` 路径，两个产物使用同一目录和文件名主体。
 
 需要走代理时设环境变量 `GODOT_PROXY`（或沿用 `HTTPS_PROXY` / `HTTP_PROXY`）：
@@ -162,7 +180,7 @@ bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 `authoring/*.blend` 有 `.gdignore`，根目录两份 Luce-Spider 原作是 `importer="skip"`，
 都不会触发 Blender。
 
-安卓所需的 JDK、SDK、导出模板和真机调试步骤见[安卓开发环境](docs/安卓开发环境.md)。
+安卓所需的 JDK、SDK、导出模板和真机调试步骤见[安卓开发环境](docs/安卓开发环境.md)。Linux / WSL 的 `build_linux.sh` 会在首次导出 Android 时把 JDK 17、Android SDK 下载到 `DEPS/`，并自动配置 Godot 的 Java / Android SDK 路径。
 
 公路磨胎音效剪辑自 audible-edge（Tom Haigh）的轮胎实录。[原始录音](https://freesound.org/people/audible-edge/sounds/71739/) · [CC0 许可](https://creativecommons.org/publicdomain/zero/1.0/)
 
