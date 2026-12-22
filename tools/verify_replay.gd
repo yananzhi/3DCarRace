@@ -707,10 +707,12 @@ func _race_integration() -> void:
 	# Load the shared store before the race so the test proves the UI's store
 	# observes recordings committed by the race through the same instance.
 	_expect(main_store.recordings().is_empty(), "shared store starts empty")
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
 	var race := RoadRace.new()
 	root.add_child(race)
 	race.setup({1: {"slot": 0, "name": "车手 01", "car": "luce_spider", "paint": "factory"}},
-		null, profile, CanvasLayer.new(), TrackCatalog.TRACKS[0], false, true, "", main_store)
+		null, profile, layer, TrackCatalog.TRACKS[0], false, true, "", main_store)
 	await process_frame
 	await process_frame
 	race.stage = RoadRace.Stage.RUNNING
@@ -730,23 +732,25 @@ func _race_integration() -> void:
 				"practice lap %d complete" % i)
 			_expect(bool((laps[i] as Dictionary).get("is_start_lap", false)) == (i == 0),
 				"practice lap %d start flag" % i)
-	var before := main_store.recordings().size()
-	_expect(before >= 3, "shared store sees the practice recordings (got %d)" % before)
-	print("INTEG before=%d ids=%s" % [before, str(main_store.recordings().map(func(r: Dictionary) -> String: return str(r["recording_id"])))])
-	race._exit_tree()
 	root.remove_child(race)
 	race.queue_free()
 	await process_frame
+	var before := main_store.recordings().size()
+	_expect(before >= 3, "shared store sees the practice recordings (got %d)" % before)
+	print("INTEG before=%d ids=%s" % [before, str(main_store.recordings().map(func(r: Dictionary) -> String: return str(r["recording_id"])))])
 	# Default off: a second race without recording adds nothing.
 	var race2 := RoadRace.new()
 	root.add_child(race2)
 	race2.setup({1: {"slot": 0, "name": "车手 01", "car": "luce_spider", "paint": "factory"}},
-		null, profile, CanvasLayer.new(), TrackCatalog.TRACKS[0], false, false)
+		null, profile, layer, TrackCatalog.TRACKS[0], false, false)
 	await process_frame
 	race2.stage = RoadRace.Stage.RUNNING
 	race2.elapsed = 0.0
 	_drive_steps(race2, 600, 99)
-	race2._exit_tree()
+	root.remove_child(race2)
+	race2.queue_free()
+	layer.queue_free()
+	await process_frame
 	var fresh := _new_store()
 	print("INTEG after=%d ids=%s" % [fresh.recordings().size(), str(fresh.recordings().map(func(r: Dictionary) -> String: return str(r["recording_id"])))])
 	_expect(fresh.recordings().size() == before, "recording default off adds nothing")

@@ -82,6 +82,7 @@ func _ready() -> void:
 	_show_page("home")
 
 func _show_page(where: String) -> void:
+	_discard_analysis()
 	page = where
 	_apply_quality()
 	get_viewport().msaa_3d = Viewport.MSAA_2X if profile.quality > 0 else Viewport.MSAA_DISABLED
@@ -123,6 +124,7 @@ func _show_page(where: String) -> void:
 		"record_room": pending_record_room,
 		"shadow_lap_id": shadow_lap_id,
 	})
+	menu.show()
 
 func choose(event: String, value: Variant = null) -> void:
 	match event:
@@ -154,7 +156,7 @@ func choose(event: String, value: Variant = null) -> void:
 		"analyze_last", "export_last":
 			_open_analysis_from_race(event == "export_last")
 		"analysis_back":
-			_close_analysis()
+			_back()
 		"practice_start", "free_flight":
 			var course := TrackCatalog.find_track(str(value))
 			if course:
@@ -284,21 +286,21 @@ func _validate_shadow() -> void:
 		_notice("所选影子已删除，请重新选择。")
 
 func _open_analysis(scope: Dictionary) -> void:
+	if analysis_ui:
+		return
 	if race:
 		_show_page("home")
 	page = "analysis"
-	if analysis_ui == null:
-		analysis_ui = DrivingAnalysis.new()
-		canvas.add_child(analysis_ui)
-		analysis_ui.closed.connect(_close_analysis)
-		analysis_ui.shadow_chosen.connect(func(lap_id: String) -> void:
-			shadow_lap_id = lap_id)
-		_fit_menu()
+	analysis_ui = DrivingAnalysis.new()
+	canvas.add_child(analysis_ui)
+	analysis_ui.closed.connect(_close_analysis)
+	analysis_ui.shadow_chosen.connect(func(lap_id: String) -> void:
+		shadow_lap_id = lap_id)
+	_fit_menu()
 	if menu:
 		menu.hide()
 	showroom.set_garage(false)
 	analysis_ui.open_with(profile, replay_store, replay_settings, scope)
-	analysis_ui.show()
 
 func _open_analysis_from_race(export_first := false) -> void:
 	var scope: Dictionary = race.last_replay_scope.duplicate() if race else {}
@@ -309,14 +311,20 @@ func _open_analysis_from_race(export_first := false) -> void:
 		analysis_ui.focus_recording_for_export(scope)
 
 func _close_analysis() -> void:
-	if analysis_ui:
-		analysis_ui.hide()
 	_show_page("home")
+
+func _discard_analysis() -> void:
+	if not analysis_ui:
+		return
+	var old := analysis_ui
+	analysis_ui = null
+	canvas.remove_child(old)
+	old.queue_free()
 
 func _back() -> void:
 	match page:
 		"analysis":
-			_close_analysis()
+			analysis_ui.go_back()
 		"garage":
 			showroom.show_car(CarCatalog.get_car(profile.car_id), profile.paint_for(profile.car_id))
 			_show_page(garage_from)
@@ -328,6 +336,8 @@ func _back() -> void:
 			choose("leave")
 
 func _lobby_changed() -> void:
+	if page == "analysis":
+		return
 	match network.mode:
 		RaceLan.Mode.IDLE:
 			_show_page("home")
@@ -339,7 +349,8 @@ func _lobby_changed() -> void:
 
 func _notice(reason: String) -> void:
 	message = reason
-	_show_page(page if network.mode in [RaceLan.Mode.HOST, RaceLan.Mode.CLIENT] else "home")
+	if page != "analysis":
+		_show_page(page if network.mode in [RaceLan.Mode.HOST, RaceLan.Mode.CLIENT] else "home")
 	_notice_timer.start()
 
 func _clear_notice() -> void:
@@ -353,6 +364,7 @@ func _launch_online(entries: Dictionary, track_id: String) -> void:
 func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false,
 		record_enabled := false, shadow_lap := "") -> void:
 	_close_drift_tutorial()
+	_discard_analysis()
 	page = "race"
 	_apply_quality()
 	if menu:
@@ -394,7 +406,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not _drift_tutorial and not race and event is InputEventKey and event.pressed and not event.echo \
+	if page != "analysis" and not _drift_tutorial and not race \
+			and event is InputEventKey and event.pressed and not event.echo \
 			and RaceKeyBindings.event_code(event) == KEY_ESCAPE:
 		_back()
 

@@ -61,7 +61,9 @@ func _run() -> void:
 		game.shadow_lap_id, str(game.replay_settings.shadow_lap_id)])
 	game.choose("practice_start", "twilight_ridge")
 	await process_frame
-	await process_frame
+	var deadline := Time.get_ticks_msec() + 20000
+	while game.race and not game.race.ready_to_render and Time.get_ticks_msec() < deadline:
+		await process_frame
 	var ghost_ok := game.race != null and not game.race._shadow_lap.is_empty() \
 		and not (game.race._shadow_frames as Array).is_empty()
 	var ok := game.race != null and game.race._record_enabled \
@@ -74,6 +76,8 @@ func _run() -> void:
 		str(game.race._rec_store_override == game.replay_store) if game.race else "false"])
 	print("MAINSMOKE ghost_lap=%s ghost_frames=%d" % [
 		str(ghost_ok), (game.race._shadow_frames as Array).size() if game.race else 0])
+	var navigation_ok := await _analysis_roundtrip(game, laps[0])
+	ok = ok and navigation_ok
 	print("MAINSMOKE %s" % ("OK" if ok else "FAIL"))
 	root.remove_child(game)
 	game.queue_free()
@@ -81,6 +85,50 @@ func _run() -> void:
 	_restore(SETTINGS_PATH, settings_backup)
 	_restore(PROFILE_PATH, profile_backup)
 	quit(0 if ok else 1)
+
+func _analysis_roundtrip(game: DuskGame, lap: Dictionary) -> bool:
+	if not game.race or not game.race.ready_to_render:
+		return false
+	# Feed a known recorded result through the real HUD button and main scene.
+	game.race.last_replay_scope = {"recording_id": str(lap["recording_id"])}
+	game.race.show_results([])
+	for node in game.race.hud.overlay.find_children("*", "Button", true, false):
+		if node.text == "分析本次":
+			node.pressed.emit()
+			break
+	await process_frame
+	var analysis := game.analysis_ui
+	if game.page != "analysis" or not analysis or game.race or game.menu.visible:
+		return false
+	var scoped := analysis._detail_lap_id == str(lap["lap_id"])
+	analysis._show_tab("storage")
+	analysis._confirm_clear_all()
+	game._back() # Same dispatch the Android back notification uses.
+	var modal_closed := analysis._modal == null and game.page == "analysis" \
+		and analysis._storage_box.is_visible_in_tree()
+	game._back()
+	var home_returned := game.page == "home" and game.menu.visible and game.analysis_ui == null
+	await process_frame
+	home_returned = home_returned and not is_instance_valid(analysis)
+	game.choose("analysis")
+	await process_frame
+	analysis = game.analysis_ui
+	var reopened := analysis._lib_box.is_visible_in_tree() and analysis._detail_lap_id.is_empty() \
+		and analysis._topn == 5 and not analysis._player._layer.visible
+	for node in analysis._list_box.find_children("*", "Button", true, false):
+		if node.text == "回放":
+			node.pressed.emit()
+			break
+	await process_frame
+	var replay_opened := analysis._player.is_open()
+	game._back()
+	var replay_closed := game.page == "analysis" and not analysis._player.is_open() \
+		and root.get_camera_3d() == game.showroom.camera
+	game._back()
+	home_returned = home_returned and game.page == "home" and game.menu.is_visible_in_tree()
+	print("MAINSMOKE scoped=%s modal_closed=%s home_returned=%s reopened=%s replay_opened=%s replay_closed=%s"
+		% [scoped, modal_closed, home_returned, reopened, replay_opened, replay_closed])
+	return scoped and modal_closed and home_returned and reopened and replay_opened and replay_closed
 
 func _frame(tick: int, x: float) -> Dictionary:
 	return {"tick": tick, "pos": Vector3(x, 0, 0), "quat": Quaternion.IDENTITY,

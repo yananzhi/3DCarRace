@@ -44,6 +44,7 @@ var _cam_btn: Button
 var _envs: Array = []
 
 var _layer: CanvasLayer
+var _back_button: Button
 var _title: Label
 var _status: Label
 var _time_label: Label
@@ -56,6 +57,8 @@ var _jump_row: HBoxContainer
 var _next_gap_btn: Button
 var _syncing_slider := false
 var _open := false
+var _build_queued := false
+var _previous_camera: Camera3D
 var _steer_meter: InputMeter
 var _throttle_meter: InputMeter
 var _brake_meter: InputMeter
@@ -85,12 +88,13 @@ func _build_ui() -> void:
 	top.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui.add_child(top)
 	RaceUI.anchors(top, Rect2(0, 0, 1, 0), Vector4(10, 8, -10, 56))
-	var back := RaceUI.button("← 返回分析", false, 44)
-	back.pressed.connect(func() -> void: _close())
-	top.add_child(back)
+	_back_button = RaceUI.button("← 返回分析", false, 44)
+	_back_button.pressed.connect(close)
+	top.add_child(_back_button)
 	_title = RaceUI.label("", 22)
+	_title.clip_text = true
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_title)
-	RaceUI.space(top, 1, true, true)
 	_status = RaceUI.label("", 17, RaceUI.AMBER)
 	top.add_child(_status)
 	var card := RaceUI.card(ui, Rect2(0, 0, 0, 0), Vector4(10, 64, 330, 484), 0.90, 12)
@@ -203,25 +207,48 @@ func _build_ui() -> void:
 	RaceUI.space(row2, 1, true, true)
 
 func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary) -> void:
+	if not _open:
+		_previous_camera = get_viewport().get_camera_3d()
+	_clear_scene()
 	_store = store
 	_profile = profile
 	_spec = spec
 	_open = true
 	show()
 	_layer.visible = true
+	_back_button.grab_focus()
 	_cam_top = false
+	_speed_idx = 2
 	if _cam_btn:
 		_cam_btn.set_pressed_no_signal(false)
 	_title.text = "正在准备回放…"
+	_status.text = ""
+	_next_gap_btn.hide()
+	_input_samples.clear()
+	_rebuild_input_plot()
+	_rebuild_legend()
 	_play_btn.text = "播放"
 	_playing = false
-	_build.call_deferred()
+	if not _build_queued:
+		_build_queued = true
+		_build.call_deferred()
 
-func _close() -> void:
+func close() -> void:
+	if not _open:
+		return
+	_clock_min = 0.0
+	_clock_max = 0.0
 	_open = false
 	_playing = false
 	_layer.visible = false
 	hide()
+	_clear_scene()
+	if is_instance_valid(_previous_camera) and _previous_camera.is_inside_tree():
+		_previous_camera.make_current()
+	_previous_camera = null
+	_store = null
+	_profile = null
+	_spec = {}
 	closed.emit()
 
 func is_open() -> bool:
@@ -237,27 +264,18 @@ func _apply_environment() -> void:
 		var env: Environment = entry["env"]
 		env.fog_enabled = false if _cam_top else bool(entry["fog"])
 
-func _input(event: InputEvent) -> void:
-	if _open and event is InputEventKey and event.pressed and not event.echo \
-			and RaceKeyBindings.event_code(event) == KEY_ESCAPE:
-		get_viewport().set_input_as_handled()
-		_close()
-
 # ---- build ------------------------------------------------------------------
 
 func _build() -> void:
+	_build_queued = false
 	if not _open:
 		return
-	_clear_scene()
 	var mode := str(_spec.get("mode", "lap"))
 	var track_id := str(_spec.get("track_id", ""))
 	var layout_rev := int(_spec.get("layout_revision", 1))
 	var course := TrackCatalog.find_track(track_id)
 	var use_3d := course != null and course.layout_revision == layout_rev \
 		and DisplayServer.get_name() != "headless"
-	_tracks.clear()
-	_boundaries.clear()
-	_rolls.clear()
 	match mode:
 		"segment":
 			_build_segment()
@@ -267,6 +285,10 @@ func _build() -> void:
 			_build_laps_multi()
 		_:
 			_build_single()
+	if _tracks.is_empty():
+		_title.text = str(_spec.get("title", "回放"))
+		_status.text = "没有可回放的轨迹"
+		return
 	if use_3d:
 		_track_node = course.course.instantiate() as Node3D
 		add_child(_track_node)
@@ -301,13 +323,15 @@ func _build() -> void:
 	_follow_picker.clear()
 	for entry in _tracks:
 		_follow_picker.add_item(str(entry["label"]))
-	_follow_picker.select(clampi(_follow_idx, 0, maxi(0, _tracks.size() - 1)))
+	_follow_picker.select(_follow_idx)
 	_rebuild_jump_row()
 	_rebuild_legend()
 	_clock_us = clampf(float(_spec.get("initial_clock_us", _clock_min)), _clock_min, _clock_max)
+	_syncing_slider = true
 	_slider.min_value = _clock_min
 	_slider.max_value = _clock_max
 	_slider.value = _clock_us
+	_syncing_slider = false
 	_title.text = str(_spec.get("title", "回放"))
 	_rebuild_input_plot()
 	_playing = true
@@ -323,6 +347,10 @@ func _clear_scene() -> void:
 			child.queue_free()
 	_tracks.clear()
 	_envs.clear()
+	_boundaries.clear()
+	_rolls.clear()
+	_track_node = null
+	_camera = null
 
 func _build_fallback_ground() -> void:
 	_track_node = Node3D.new()
@@ -404,6 +432,8 @@ func _build_single() -> void:
 	var rec_id := str(_spec.get("recording_id", ""))
 	var rec := _store.recording(rec_id)
 	var lap_id := str(_spec.get("lap_id", ""))
+	if rec.is_empty():
+		return
 	var chain := _chain([rec_id])
 	var track := chain[0] as PlaybackTrack
 	var origin := 0
@@ -412,6 +442,9 @@ func _build_single() -> void:
 	var label := "回放"
 	if rec_id != "" and not lap_id.is_empty():
 		var lap := _store.lap(lap_id)
+		if lap.is_empty() or str(lap.get("recording_id", "")) != rec_id \
+				or bool(lap.get("trace_deleted", false)):
+			return
 		origin = int(lap.get("lap_start_us", 0))
 		cmin = float(track.start_us() - origin) if bool(lap.get("has_prefix", false)) else 0.0
 		cmax = float(int(lap.get("lap_end_us", 0)) - origin)
@@ -426,7 +459,7 @@ func _build_single() -> void:
 		"origin_us": origin, "end_us": cmax, "finished": false, "visible_on": true,
 		"car_id": str(rec.get("car_id", "")), "hold_us": -1, "is_local": true})
 	_clock_min = cmin
-	_clock_max = cmax
+	_clock_max = maxf(cmin, cmax)
 
 func _build_segment() -> void:
 	var passages: Array = _spec.get("passages", [])
@@ -491,7 +524,7 @@ func _build_laps_multi() -> void:
 	_clock_max = 0.0
 	for i in lap_ids.size():
 		var lap := _store.lap(str(lap_ids[i]))
-		if lap.is_empty():
+		if lap.is_empty() or bool(lap.get("trace_deleted", false)):
 			continue
 		var chain := _chain([str(lap["recording_id"])])
 		var origin := int(lap.get("lap_start_us", 0))
@@ -662,6 +695,8 @@ func _update_input_chips(active: Dictionary) -> void:
 # ---- transport --------------------------------------------------------------
 
 func _toggle_play() -> void:
+	if _tracks.is_empty():
+		return
 	if _playing:
 		_playing = false
 		_play_btn.text = "▶ 播放"
@@ -694,6 +729,8 @@ func _jump_next_boundary() -> void:
 func _jump_next_gap() -> void:
 	var best := -1.0
 	for entry in _tracks:
+		if not bool(entry.get("visible_on", true)):
+			continue
 		var chain: Array = entry["chains"]
 		var target := int(entry["origin_us"]) + int(_clock_us)
 		for reader in chain:
@@ -717,8 +754,10 @@ func _process(delta: float) -> void:
 		_apply_clock()
 
 func _apply_clock(snap_camera := false) -> void:
-	var any_visible := false
-	var all_gap := true
+	if _tracks.is_empty():
+		return
+	var shown_tracks := 0
+	var covered_tracks := 0
 	for i in _tracks.size():
 		var entry: Dictionary = _tracks[i]
 		var rig: Node3D = entry.get("rig")
@@ -736,13 +775,15 @@ func _apply_clock(snap_camera := false) -> void:
 		entry["last_pose"] = pose
 		var legend := _legend.get_child(i) if i < _legend.get_child_count() else null
 		var status_label: Label = legend.get_node_or_null("Status") if legend else null
-		if bool(pose.get("ok", false)) and bool(entry.get("visible_on", true)):
+		var shown := bool(entry.get("visible_on", true))
+		if shown:
+			shown_tracks += 1
+		if bool(pose.get("ok", false)) and shown:
 			rig.visible = true
 			rig.position = pose["pos"]
 			rig.basis = pose["basis"]
 			_apply_visual_state(i, entry, pose, rig, _playing)
-			any_visible = true
-			all_gap = false
+			covered_tracks += 1
 			if status_label:
 				status_label.text = "已到 B · %.3f s" % (float(entry["end_us"]) / 1000000.0) if finished else ""
 		else:
@@ -762,7 +803,7 @@ func _apply_clock(snap_camera := false) -> void:
 	_time_label.text = _clock_text()
 	# A missing pre-roll is allowed to advance silently until A (or until data
 	# begins). Only an all-track gap at/after A stops the clock and offers a jump.
-	if all_gap and _clock_us >= 0.0:
+	if shown_tracks > 0 and covered_tracks == 0 and _clock_us >= 0.0:
 		if _playing:
 			_playing = false
 			_play_btn.text = "▶ 播放"
@@ -796,7 +837,7 @@ func _clock_text() -> String:
 	return RaceUI.clock_label(maxf(0.0, _clock_us) / 1000000.0)
 
 func _update_camera(snap: bool) -> void:
-	if _camera == null:
+	if _camera == null or _tracks.is_empty():
 		return
 	var target_idx := clampi(_follow_idx, 0, _tracks.size() - 1)
 	var target: Dictionary = _tracks[target_idx]

@@ -1247,7 +1247,7 @@ func execute_delete(plan: Dictionary) -> bool:
 	for lap_id in plan.get("laps", []):
 		if not ok:
 			break
-		var lap_row := _laps.get(str(lap_id), {}) as Dictionary
+		var lap_row := lap(str(lap_id))
 		if lap_row.is_empty():
 			continue
 		var rec_id := str(lap_row.get("recording_id", ""))

@@ -13,6 +13,7 @@ var _store: ReplayStore
 var _profile: DriverProfile
 var overlay_parent: Control
 var _built := false
+var _track_id := ""
 var _preview_lap_id := ""
 var _preview_track: PlaybackTrack
 var _preview_frames: Array = []
@@ -59,9 +60,7 @@ var _swap_btn: Button
 var _clear_btn: Button
 var _together_btn: Button
 var _curve_btn: Button
-var _curve_modal: PanelContainer
-var _curve_ref_elapsed := 0.0
-var _curve_passages: Array = []
+var _curve_modal: Control
 var _trend_source: Array = []
 var _day_filter := ""
 
@@ -71,7 +70,9 @@ func setup_page(store: ReplayStore, profile: DriverProfile) -> void:
 	if not _built:
 		_build()
 		_built = true
-	_refresh_track_picker(true)
+		_refresh_track_picker()
+	else:
+		_on_track_changed()
 
 func _btn(parent: Container, text: String, primary := false) -> Button:
 	var b := RaceUI.button(text, primary, 44)
@@ -94,7 +95,13 @@ func _build() -> void:
 	for n in TOPN_VALUES:
 		_topn_picker.add_item("Top %s" % ("全部" if n == 0 else str(n)), n)
 	_topn_picker.select(1)
-	_topn_picker.item_selected.connect(func(_i: int) -> void: _run_query())
+	_topn_picker.item_selected.connect(func(_i: int) -> void:
+		var used_incomplete := _inc_incomplete.button_pressed
+		_sync_incomplete_filter()
+		if used_incomplete and not _inc_incomplete.button_pressed:
+			_run_query()
+		else:
+			_publish_results())
 	row1.add_child(_topn_picker)
 	var save_btn := _btn(row1, "保存赛段")
 	_save_btn = save_btn
@@ -121,6 +128,7 @@ func _build() -> void:
 	var inc := _check(row2, "含未完成")
 	inc.toggled.connect(func(_on: bool) -> void: _run_query())
 	_inc_incomplete = inc
+	_sync_incomplete_filter()
 	var inc2 := _check(row2, "含复位")
 	inc2.toggled.connect(func(_on: bool) -> void: _run_query())
 	_inc_resets = inc2
@@ -264,7 +272,7 @@ func _selected_track_id() -> String:
 		return TrackCatalog.TRACKS[idx].id
 	return TrackCatalog.DEFAULT_ID
 
-func _refresh_track_picker(force := false) -> void:
+func _refresh_track_picker() -> void:
 	_track_picker.clear()
 	var preferred := _profile.practice_track_id if _profile else TrackCatalog.DEFAULT_ID
 	var select_idx := 0
@@ -274,8 +282,7 @@ func _refresh_track_picker(force := false) -> void:
 		if t.id == preferred:
 			select_idx = i
 	_track_picker.select(select_idx)
-	_refresh_saved_picker()
-	_on_track_changed(force)
+	_on_track_changed()
 
 func _refresh_saved_picker() -> void:
 	_saved_picker.clear()
@@ -285,12 +292,32 @@ func _refresh_saved_picker() -> void:
 		_saved_picker.add_item(str(seg.get("name", "赛段")))
 		_saved_ids.append(str(seg.get("segment_id", "")))
 	var selected := _saved_ids.find(_saved_segment_id)
+	if selected < 0:
+		_saved_segment_id = ""
+		_saved_revision = 0
 	_saved_picker.select(maxi(0, selected))
 
-func _on_track_changed(_force := false) -> void:
+func _on_track_changed(saved: Dictionary = {}, preferred_lap := "") -> void:
+	var track_changed := _track_id != _selected_track_id()
+	_track_id = _selected_track_id()
+	if track_changed or not saved.is_empty():
+		_plane_a = {}
+		_plane_b = {}
+		_saved_segment_id = ""
+		_saved_revision = 0
+		_selected.clear()
+		(get_node("NameRow") as Control).hide()
+		_name_edit.text = ""
+	if not saved.is_empty():
+		var definition: Dictionary = saved.get("definition", {})
+		_plane_a = _deserialize_plane(definition.get("a", {}))
+		_plane_b = _deserialize_plane(definition.get("b", {}))
+		_saved_segment_id = str(saved["segment_id"])
+		_saved_revision = int(saved.get("revision", 1))
+		_name_edit.text = str(saved.get("name", ""))
+	_refresh_saved_picker()
 	_rebuild_car_checks()
-	_refresh_preview_options()
-	_run_query()
+	_refresh_preview_options(preferred_lap)
 
 func _rebuild_car_checks() -> void:
 	var row := get_node_or_null("CarRow") as HBoxContainer
@@ -314,10 +341,6 @@ func _rebuild_car_checks() -> void:
 		c.button_pressed = car_id == _profile.car_id
 		c.toggled.connect(func(_on: bool) -> void: _run_query())
 		_car_checks[car_id] = c
-	# Keep filter/limit toggles at the front: move new checks after them.
-	for i in 3:
-		if row.get_child_count() > 3:
-			row.move_child(row.get_child(row.get_child_count() - 1), 3 + i)
 
 func _car_label(car_id: String) -> String:
 	if not CarCatalog.has_car(car_id):
@@ -335,17 +358,23 @@ func _preview_candidates() -> Array:
 			continue
 		if spec and int(rec.get("layout_revision", 1)) != spec.layout_revision:
 			continue
-		if str(lap.get("status", "")) != "complete" or bool(lap.get("trace_deleted", false)):
+		if str(lap.get("status", "")) != "complete" or bool(lap.get("trace_deleted", false)) \
+				or bool(lap.get("hidden", false)) or bool(rec.get("hidden", false)):
 			continue
 		out.append({"lap": lap, "rec": rec})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a["rec"].get("recorded_at_ms", 0)) > int(b["rec"].get("recorded_at_ms", 0)))
 	return out
 
-func _refresh_preview_options() -> void:
+func _refresh_preview_options(preferred_lap := "") -> void:
 	_preview_picker.clear()
 	_preview_options.clear()
 	var candidates := _preview_candidates()
+	if not preferred_lap.is_empty() and not candidates.any(func(c: Dictionary) -> bool:
+		return str(c["lap"]["lap_id"]) == preferred_lap):
+		var lap := _store.lap(preferred_lap)
+		if not lap.is_empty():
+			candidates.push_front({"lap": lap, "rec": _store.recording(str(lap["recording_id"]))})
 	for cand in candidates:
 		var lap: Dictionary = cand["lap"]
 		var rec: Dictionary = cand["rec"]
@@ -358,6 +387,7 @@ func _refresh_preview_options() -> void:
 			label += " · 起步圈"
 		_preview_picker.add_item(label, idx)
 	if candidates.is_empty():
+		_retire_pending()
 		_no_preview = true
 		if _play_btn:
 			_play_btn.set_pressed_no_signal(false)
@@ -394,10 +424,13 @@ func _refresh_preview_options() -> void:
 	_preview_picker.disabled = false
 	var chosen := 0
 	for i in _preview_options.size():
+		if str(_preview_options[i]) == preferred_lap:
+			chosen = i
+			break
 		var lap := _store.lap(str(_preview_options[i]))
 		var rec := _store.recording(str(lap.get("recording_id", "")))
 		var cid := str(rec.get("car_id", ""))
-		if _car_checks.has(cid) and (_car_checks[cid] as CheckButton).button_pressed:
+		if preferred_lap.is_empty() and _car_checks.has(cid) and (_car_checks[cid] as CheckButton).button_pressed:
 			chosen = i
 			break
 	_set_preview_lap(str(_preview_options[chosen]))
@@ -462,8 +495,8 @@ func _set_preview_lap(lap_id: String) -> void:
 		_timeline.has_b = true
 	_timeline.queue_redraw()
 	_refresh_preview_marker()
-	_refresh_ab()
 	_set_controls_enabled(true)
+	_refresh_ab()
 	_refresh_selection_bar()
 	_run_query()
 
@@ -488,10 +521,13 @@ func _time_at_route_point(center: Variant) -> int:
 	var best := _range_min
 	var best_d := INF
 	for f in _preview_frames:
+		var t_us := ReplayChunkCodec.tick_to_us(int(f["tick"]))
+		if t_us < _range_min or t_us > _range_max:
+			continue
 		var d := (f["pos"] as Vector3).distance_squared_to(target)
 		if d < best_d:
 			best_d = d
-			best = ReplayChunkCodec.tick_to_us(int(f["tick"]))
+			best = t_us
 	return best
 
 func _plane_at_us(us: int) -> Dictionary:
@@ -542,6 +578,7 @@ func _refresh_ab() -> void:
 		_ab_label.text = "A/B 未设定"
 		_map.a_point = Vector2.INF
 		_map.b_point = Vector2.INF
+		_map.queue_redraw()
 		_ab_too_close = false
 		if _save_btn:
 			_save_btn.disabled = true
@@ -619,7 +656,7 @@ func _refresh_preview_marker() -> void:
 
 func _process(delta: float) -> void:
 	_poll_query_tasks()
-	if not _playing_preview or _preview_track == null or not visible:
+	if not _playing_preview or _preview_track == null or not is_visible_in_tree():
 		return
 	_clock_us = int(float(_clock_us) + delta * 1000000.0)
 	if _clock_us > _range_max:
@@ -629,7 +666,8 @@ func _process(delta: float) -> void:
 	_refresh_preview_marker()
 
 func _exit_tree() -> void:
-	for entry in _pending_tasks + _retired_tasks:
+	_retire_pending()
+	for entry in _retired_tasks:
 		WorkerThreadPool.wait_for_task_completion(int(entry["id"]))
 	_pending_tasks.clear()
 	_retired_tasks.clear()
@@ -638,6 +676,12 @@ func _exit_tree() -> void:
 
 func _topn() -> int:
 	return int(_topn_picker.get_item_id(_topn_picker.selected)) if _topn_picker else 5
+
+func _sync_incomplete_filter() -> void:
+	_inc_incomplete.disabled = _topn() > 0
+	_inc_incomplete.tooltip_text = "选择 Top 全部后可查看未完成圈的通过记录。"
+	if _inc_incomplete.disabled:
+		_inc_incomplete.set_pressed_no_signal(false)
 
 var _pending_tasks: Array = []
 var _retired_tasks: Array = []
@@ -653,7 +697,7 @@ func _current_opts() -> Dictionary:
 		"car_ids": checked_cars,
 		"track_id": _selected_track_id(),
 		"layout_revision": spec.layout_revision if spec else -1,
-		"include_incomplete": _inc_incomplete.button_pressed,
+		"include_incomplete": _topn() == 0 and _inc_incomplete.button_pressed,
 		"include_resets": _inc_resets.button_pressed,
 		"include_others": _inc_others.button_pressed,
 	}
@@ -678,6 +722,10 @@ func _run_query() -> void:
 		_publish_results()
 		_status.text = "A/B 沿赛道相距不足 5 m，请拉开或交换 A/B。"
 		return
+	# Rows from another track, A/B definition, or filter must not be playable
+	# during a new query.
+	_all_passages = []
+	_publish_results()
 	_query_counter += 1
 	_pending_counter = _query_counter
 	_status.text = "正在查询…"
@@ -788,10 +836,12 @@ func _publish_results(result: Dictionary = {}) -> void:
 		for p in base_shown:
 			if _passage_day(p) == _day_filter:
 				shown.append(p)
-	# Selections that no longer exist under the current filters/A-B leave the
-	# selection set, so the footer count always matches the visible rows.
+	var n := _topn()
+	var fastest := SegmentQuery.rank(shown, true, n)
+	var slowest := SegmentQuery.rank(shown, false, n)
+	# A passage can appear in both columns. Keep only selections still shown.
 	var valid := {}
-	for p in shown:
+	for p in fastest + slowest:
 		valid[str((p as Dictionary).get("passage_id", ""))] = true
 	for pid in _selected.keys():
 		if not valid.has(str(pid)):
@@ -802,9 +852,6 @@ func _publish_results(result: Dictionary = {}) -> void:
 	for child in _slow_box.get_children():
 		_slow_box.remove_child(child)
 		child.queue_free()
-	var n := _topn()
-	var fastest := SegmentQuery.rank(shown, true, n)
-	var slowest := SegmentQuery.rank(shown, false, n)
 	var best_us := 0
 	if not shown.is_empty():
 		best_us = int(SegmentQuery.rank(shown, true, 1)[0]["duration_us"])
@@ -996,50 +1043,41 @@ func _save_segment() -> void:
 	var seg_id := _saved_segment_id
 	if seg_id.is_empty():
 		seg_id = ReplayStore.new_id("seg")
-	_saved_revision += 1
+	var revision := _saved_revision + 1
 	var spec := TrackCatalog.find_track(_selected_track_id())
-	_store.upsert_segment({
+	var saved := _store.upsert_segment({
 		"segment_id": seg_id,
-		"revision": _saved_revision,
+		"revision": revision,
 		"name": name,
 		"track_id": _selected_track_id(),
 		"layout_revision": spec.layout_revision if spec else 1,
 		"definition": {"a": _serialize_plane(_plane_a), "b": _serialize_plane(_plane_b)},
 	})
+	if not saved:
+		_status.text = "赛段保存失败，可以稍后重试。"
+		return
 	_saved_segment_id = seg_id
+	_saved_revision = revision
 	(get_node("NameRow") as Control).hide()
 	_refresh_saved_picker()
 	_status.text = "已保存赛段「%s」。" % name
 	_publish_trend()
 
 func _on_saved_opened(index: int) -> void:
-	if index <= 0:
+	if index <= 0 or index >= _saved_ids.size():
 		return
-	var segs := _store.segments()
-	if index - 1 >= segs.size():
+	for seg: Dictionary in _store.segments():
+		if str(seg["segment_id"]) != _saved_ids[index]:
+			continue
+		var track_id := str(seg.get("track_id", ""))
+		var track := TrackCatalog.find_track(track_id)
+		if track == null or track.layout_revision != int(seg.get("layout_revision", 1)):
+			_status.text = "赛段所属赛道或布局不可用。"
+			_refresh_saved_picker()
+			return
+		_track_picker.select(TrackCatalog.TRACKS.find(track))
+		_on_track_changed(seg)
 		return
-	var seg: Dictionary = segs[index - 1]
-	var def: Dictionary = seg.get("definition", {})
-	if def.is_empty():
-		return
-	_saved_segment_id = str(seg.get("segment_id", ""))
-	_saved_revision = int(seg.get("revision", 1))
-	_name_edit.text = str(seg.get("name", ""))
-	_plane_a = _deserialize_plane(def.get("a", {}))
-	_plane_b = _deserialize_plane(def.get("b", {}))
-	var tidx := 0
-	for i in TrackCatalog.TRACKS.size():
-		if TrackCatalog.TRACKS[i].id == str(seg.get("track_id", "")):
-			tidx = i
-	_track_picker.select(tidx)
-	_on_track_changed()
-	_timeline.a_us = _time_at_route_point(_plane_a["center"])
-	_timeline.b_us = _time_at_route_point(_plane_b["center"])
-	_timeline.has_a = true
-	_timeline.has_b = true
-	_timeline.queue_redraw()
-	_refresh_ab()
-	_run_query()
 
 # ---- curve comparison ---------------------------------------------------------
 
@@ -1099,9 +1137,7 @@ func _open_curve_compare() -> void:
 		return int(a["duration_us"]) < int(b["duration_us"]))
 	if chosen.size() > 4:
 		chosen.resize(4)
-	_curve_passages = chosen
-	if _curve_modal and is_instance_valid(_curve_modal):
-		_curve_modal.queue_free()
+	close_curve_compare()
 	var dim := ColorRect.new()
 	dim.color = Color(0.05, 0.04, 0.08, 0.82)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1140,40 +1176,47 @@ func _open_curve_compare() -> void:
 				var other := _time_at_prog(all_samples[i], float(s["prog_m"]))
 				if other >= 0.0:
 					pts.append(Vector2(float(s["prog_m"]), other - float(s["t_rel_s"])))
+		var lap_numbers: Array = chosen[i].get("lap_numbers", [])
 		gap_series.append({"points": pts, "color": colors[i % colors.size()],
-			"label": "第%d圈" % (int((chosen[i].get("lap_numbers", [0]) as Array)[0]) + 1)})
+			"label": "通过" if lap_numbers.is_empty() else "第%d圈" % (int(lap_numbers[0]) + 1)})
 	gap_plot.series = gap_series
 	box.add_child(gap_plot)
 	var picked_label := RaceUI.label("点曲线选择弯心位置，然后在回放中定位。", 16, RaceUI.SUBTLE)
 	box.add_child(picked_label)
-	var picked_prog := {"v": -1.0}
+	var picked_elapsed := {"seconds": 0.0}
 	gap_plot.picked.connect(func(frac: float) -> void:
-		var lo := 0.0
-		var hi := 1.0
-		if not all_samples[0].is_empty():
-			lo = float(all_samples[0][0]["prog_m"])
-			hi = float(all_samples[0].back()["prog_m"])
-		picked_prog["v"] = lerpf(lo, hi, frac)
-		_curve_ref_elapsed = _time_at_prog(all_samples[0], picked_prog["v"])
-		var ref_t := _curve_ref_elapsed
+		if all_samples[0].is_empty():
+			return
+		var picked_prog := lerpf(float(all_samples[0][0]["prog_m"]),
+			float(all_samples[0].back()["prog_m"]), frac)
+		var ref_t := _time_at_prog(all_samples[0], picked_prog)
+		picked_elapsed["seconds"] = maxf(ref_t, 0.0)
 		var others_txt := ""
 		for i in range(1, chosen.size()):
-			var other := _time_at_prog(all_samples[i], picked_prog["v"])
+			var other := _time_at_prog(all_samples[i], picked_prog)
 			if other >= 0.0:
 				others_txt += " · 对比车 %.3f s" % (other - ref_t)
-		picked_label.text = "位置 %.0f m · 参考车 %.3f s%s" % [picked_prog["v"], ref_t, others_txt])
+		picked_label.text = "位置 %.0f m · 参考车 %.3f s%s" % [picked_prog, ref_t, others_txt])
 	var btns := RaceUI.box_horizontal(7)
 	box.add_child(btns)
 	var locate := RaceUI.button("在回放中定位", true, 44)
 	locate.pressed.connect(func() -> void:
-		var init_us := int(round(_curve_ref_elapsed * 1000000.0))
-		dim.queue_free()
+		var init_us := float(picked_elapsed["seconds"]) * 1000000.0
+		close_curve_compare()
 		play_passages.emit(chosen, init_us))
 	btns.add_child(locate)
 	var close_btn := RaceUI.button("关闭", false, 44)
-	close_btn.pressed.connect(func() -> void: dim.queue_free())
+	close_btn.pressed.connect(close_curve_compare)
 	btns.add_child(close_btn)
-	_curve_modal = panel
+	_curve_modal = dim
+
+func close_curve_compare() -> bool:
+	if not _curve_modal:
+		return false
+	_curve_modal.hide()
+	_curve_modal.queue_free()
+	_curve_modal = null
+	return true
 
 func planned_track_spec() -> TrackSpec:
 	return TrackCatalog.find_track(_selected_track_id())
@@ -1184,21 +1227,9 @@ func preview_lap(lap_id: String) -> void:
 	if lap.is_empty():
 		return
 	var rec := _store.recording(str(lap.get("recording_id", "")))
-	for i in TrackCatalog.TRACKS.size():
-		if TrackCatalog.TRACKS[i].id == str(rec.get("track_id", "")):
-			_track_picker.select(i)
-			break
-	_on_track_changed()
-	_set_preview_lap(lap_id)
-	var idx := _preview_options.find(lap_id)
-	if idx < 0:
-		idx = _preview_options.size()
-		_preview_options.append(lap_id)
-		var label := "第%d圈 · %s · %s" % [int(lap.get("lap_number", 0)) + 1,
-			_car_label(str(rec.get("car_id", ""))),
-			RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
-		if bool(lap.get("is_start_lap", false)):
-			label += " · 起步圈"
-		_preview_picker.add_item(label)
-		_preview_picker.disabled = false
-	_preview_picker.select(idx)
+	var track := TrackCatalog.find_track(str(rec.get("track_id", "")))
+	if track == null or track.layout_revision != int(rec.get("layout_revision", 1)):
+		_status.text = "这圈的赛道或布局不可用于赛段分析。"
+		return
+	_track_picker.select(TrackCatalog.TRACKS.find(track))
+	_on_track_changed({}, lap_id)

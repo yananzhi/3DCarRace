@@ -99,7 +99,7 @@ func _run() -> void:
 	for i in 20:
 		await process_frame
 	var laps_tracks: int = (player._tracks as Array).size()
-	player._close()
+	player.close()
 	await process_frame
 	player.open(store, profile, {"mode": "race_multi", "race_id": race_id,
 		"track_id": "twilight_ridge", "layout_revision": 1,
@@ -110,7 +110,7 @@ func _run() -> void:
 	var race_labels: Array = []
 	for entry in player._tracks:
 		race_labels.append(str((entry as Dictionary).get("label", "")))
-	player._close()
+	player.close()
 	await process_frame
 	var ok := laps_tracks == 2 and race_tracks == 2
 	# Library race view: one local recording + roster of three seats.

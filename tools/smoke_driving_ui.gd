@@ -32,16 +32,27 @@ func _run() -> void:
 		session.on_lap_boundary({"t_us": ReplayChunkCodec.tick_to_us(tick), "tick": float(tick),
 			"pos": Vector3(90, 0, 0), "speed_kph": 36.0},
 			{"completed_laps": lap + 1, "last_lap_s": 10.0, "penalty_s": 0.0, "finished_at_s": 0.0})
+	# A newer, much shorter recording has crossed A/B but not the finish line.
+	for i in 60:
+		session.on_physics_sample(_frame(tick, float(i)))
+		tick += 1
 	session.finish()
 	var recs := store.recordings()
 	var laps := store.laps()
+	var incomplete_id := ""
+	for lap in laps:
+		if lap["status"] == "incomplete":
+			incomplete_id = str(lap["lap_id"])
 	print("UISMOKE records=%d laps=%d" % [recs.size(), laps.size()])
-	if recs.is_empty() or laps.is_empty():
-		print("UISMOKE FAIL no fixture")
+	if laps.size() != 4 or incomplete_id.is_empty():
+		print("UISMOKE FAIL missing complete or incomplete lap fixture")
 		quit(1)
 		return
 	var profile := DriverProfile.new()
 	var settings := ReplaySettings.new()
+	var menu_camera := Camera3D.new()
+	root.add_child(menu_camera)
+	menu_camera.make_current()
 	var analysis := DrivingAnalysis.new()
 	analysis.size = Vector2(1280, 720)
 	root.add_child(analysis)
@@ -55,12 +66,9 @@ func _run() -> void:
 		str(analysis._panel.size), analysis._lib_box.size.y,
 		analysis._list_box.get_child_count(), str(analysis._player._layer.visible)])
 	analysis._show_tab("segment")
-	# Let the worker-pool segment query finish.
-	for i in 120:
-		await process_frame
-		if analysis._segment_page._pending_tasks.is_empty():
-			break
-	var passages: int = (analysis._segment_page._all_passages as Array).size()
+	var seg := analysis._segment_page
+	var query_ok := await _wait_for_query(seg)
+	var passages := seg._all_passages.size()
 	print("UISMOKE segment_passages=%d ab_too_close=%s" % [
 		passages, str(analysis._segment_page._ab_too_close)])
 	var rec0: Dictionary = recs[0]
@@ -110,17 +118,35 @@ func _run() -> void:
 	print("UISMOKE reset view_laps=%s mode=[%s] kind=%d date=%d rows=%d" % [
 		str(analysis._view_laps), analysis._mode_filter, analysis._kind_filter,
 		analysis._date_filter, analysis._list_box.get_child_count()])
-	# Top N must also limit the default "最近录制" order, not only fastest/slowest.
-	analysis._topn = 2
-	analysis._sort_mode = 0
-	analysis._refresh_library()
+	# The newest unfinished lap must not displace any of the three complete laps.
+	_select_option(analysis._topn_picker, 3)
 	await process_frame
-	var topn_ok := analysis._list_box.get_child_count() == 2
-	print("UISMOKE topn recent rows=%d" % analysis._list_box.get_child_count())
-	analysis._topn = 5
-	analysis._refresh_library()
+	var topn_ok := analysis._visible_lap_ids.size() == 3 \
+		and not analysis._visible_lap_ids.has(incomplete_id)
+	print("UISMOKE top3 complete_only=%s" % str(topn_ok))
+	_select_option(analysis._topn_picker, 0)
+	var all_ok := analysis._visible_lap_ids.size() == 4 \
+		and analysis._visible_lap_ids.has(incomplete_id)
+	print("UISMOKE unlimited includes unfinished=%s" % str(all_ok))
+	_select_option(analysis._topn_picker, 5)
 	await process_frame
-	var seg := analysis._segment_page
+	analysis._show_tab("storage")
+	_button(analysis, "找未完成记录").pressed.emit()
+	var quick_ok := analysis._view_laps_btn.button_pressed and analysis._topn == 0 \
+		and analysis._visible_lap_ids.size() == 1 and analysis._visible_lap_ids.has(incomplete_id)
+	analysis._show_tab("storage")
+	_button(analysis, "查看全部记录").pressed.emit()
+	quick_ok = quick_ok and analysis._visible_lap_ids.size() == 4
+	print("UISMOKE storage shortcuts=%s" % str(quick_ok))
+	analysis._show_tab("segment")
+	_select_option(seg._topn_picker, 0)
+	seg._inc_incomplete.button_pressed = true
+	var segment_top_ok := await _wait_for_query(seg)
+	segment_top_ok = segment_top_ok and _has_passage_from(seg, incomplete_id)
+	_select_option(seg._topn_picker, 5)
+	query_ok = await _wait_for_query(seg) and query_ok
+	segment_top_ok = segment_top_ok and not _has_passage_from(seg, incomplete_id)
+	print("UISMOKE segment Top N excludes unfinished=%s" % str(segment_top_ok))
 	seg._saved_segment_id = "seg_smoke"
 	seg._trend_source = seg._all_passages
 	seg._publish_trend(true)
@@ -144,32 +170,42 @@ func _run() -> void:
 	var segment_count: int = analysis._store.segments().size()
 	seg._saved_segment_id = ""
 	seg._on_saved_opened(1)
-	await process_frame
+	query_ok = await _wait_for_query(seg) and query_ok
 	var reopened_segment := not seg._plane_a.is_empty() and not seg._plane_b.is_empty()
 	print("UISMOKE saved_segments=%d reopened=%s" % [
 		segment_count, str(reopened_segment)])
 	seg._saved_segment_id = ""
 	seg._publish_trend()
-	if passages > 0:
-		analysis._open_player({"mode": "segment",
-			"passages": analysis._segment_page._all_passages,
-			"track_id": "twilight_ridge", "layout_revision": 1,
-			"initial_clock_us": 0.0, "title": "segment smoke"})
-		for i in 20:
-			await process_frame
-		var segment_tracks: int = (analysis._player._tracks as Array).size()
+	var segment_ok := false
+	if not seg._all_passages.is_empty():
+		var fastest_check := seg._fast_box.find_children("*", "CheckButton", true, false)[0] as CheckButton
+		fastest_check.button_pressed = true
+		var a_before := seg._plane_a.duplicate()
+		var b_before := seg._plane_b.duplicate()
+		seg._curve_btn.pressed.emit()
+		await process_frame
+		var curve_visible := is_instance_valid(seg._curve_modal)
+		_send_escape()
+		await process_frame
+		segment_ok = curve_visible and seg._curve_modal == null
+		seg._together_btn.pressed.emit()
+		await process_frame
+		var segment_tracks := analysis._player._tracks.size()
 		analysis._player._playing = false
 		analysis._player._clock_us = analysis._player._clock_max
 		analysis._player._apply_clock(true)
-		var all_finished := true
-		for entry in analysis._player._tracks:
-			if not bool((entry as Dictionary).get("finished", false)):
-				all_finished = false
-		print("UISMOKE segment_player_tracks=%d all_finished=%s" % [
-			segment_tracks, str(all_finished)])
-		analysis._player._close()
+		segment_ok = segment_ok and segment_tracks == 1 \
+			and bool(analysis._player._tracks[0].get("finished", false))
+		_send_escape()
 		await process_frame
-	var player_layer_hidden := not analysis._player._layer.visible
+		segment_ok = segment_ok and seg.is_visible_in_tree() and fastest_check.button_pressed \
+			and seg._selected.size() == 1 and seg._plane_a == a_before and seg._plane_b == b_before \
+			and not analysis._player.is_open() and root.get_camera_3d() == menu_camera
+		analysis._show_tab("library")
+		analysis._show_tab("segment")
+		segment_ok = segment_ok and seg._plane_a == a_before and seg._plane_b == b_before
+	print("UISMOKE segment replay, Esc and tab roundtrip=%s" % str(segment_ok))
+	var player_layer_hidden := not analysis._player._layer.visible and analysis._player._camera == null
 	var lap_id := str(lap0["lap_id"])
 	var rec_id := str(lap0["recording_id"])
 	analysis._open_player({"mode": "lap", "recording_id": rec_id, "lap_id": lap_id,
@@ -195,9 +231,19 @@ func _run() -> void:
 		player._input_samples.size(), player._steer_meter.value,
 		player._throttle_meter.value, player._nitro_label.text])
 	player._apply_clock(true)
-	var ok := layout_ok and reset_ok and topn_ok and player_layer_hidden and player_layer_shown and input_ok
-	analysis._player._close()
+	var cancel := InputEventJoypadButton.new()
+	cancel.button_index = JOY_BUTTON_B
+	cancel.pressed = true
+	root.push_input(cancel)
 	await process_frame
+	var joypad_ok := not player.is_open() and not player._layer.visible
+	print("UISMOKE joypad back=%s" % str(joypad_ok))
+	var track_ok := await _test_track_change(analysis, store, ctx)
+	var delete_ok := _test_favorite_delete(analysis, store, lap_id)
+	var ok := layout_ok and reset_ok and topn_ok and all_ok and quick_ok \
+		and player_layer_hidden and player_layer_shown and input_ok and joypad_ok \
+		and query_ok and passages == 3 and segment_top_ok and reopened_segment and segment_ok \
+		and track_ok and delete_ok
 	analysis._show_tab("library")
 	await process_frame
 	print("UISMOKE %s" % ("OK" if ok else "FAIL"))
@@ -205,6 +251,83 @@ func _run() -> void:
 	analysis.queue_free()
 	await process_frame
 	quit(0 if ok else 1)
+
+func _send_escape() -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_ESCAPE
+	event.pressed = true
+	root.push_input(event)
+
+func _button(parent: Node, caption: String) -> Button:
+	for node in parent.find_children("*", "Button", true, false):
+		if node.text == caption:
+			return node
+	return null
+
+func _wait_for_query(seg: SegmentPage) -> bool:
+	var timeout := Time.get_ticks_msec() + 5000
+	while not seg._pending_tasks.is_empty() and Time.get_ticks_msec() < timeout:
+		await process_frame
+	return seg._pending_tasks.is_empty()
+
+func _has_passage_from(seg: SegmentPage, lap_id: String) -> bool:
+	for passage: Dictionary in seg._all_passages:
+		if lap_id in passage.get("lap_ids", []):
+			return true
+	return false
+
+func _test_track_change(analysis: DrivingAnalysis, store: ReplayStore, ctx: Dictionary) -> bool:
+	var seg := analysis._segment_page
+	var old_a := seg._plane_a.duplicate()
+	var other_course := TrackCatalog.find_track("harbor_city")
+	var other := ctx.duplicate()
+	other.merge({"track_id": other_course.id, "layout_revision": other_course.layout_revision,
+		"practice_id": "smoke_harbor"}, true)
+	var session := RecordingSession.new(store, other, 10.0)
+	session.begin()
+	session.on_physics_sample(_frame(0, 1000.0))
+	session.on_lap_boundary({"tick": 1.0, "t_us": ReplayChunkCodec.tick_to_us(1),
+		"pos": Vector3(1000, 0, 0)}, {"completed_laps": 0})
+	for i in range(1, 301):
+		session.on_physics_sample(_frame(i, 1000.0 + i * 0.3))
+	session.on_lap_boundary({"tick": 301.0, "t_us": ReplayChunkCodec.tick_to_us(301),
+		"pos": Vector3(1090, 0, 0)}, {"completed_laps": 1, "last_lap_s": 5.0})
+	session.finish()
+	_select_option(seg._track_picker, TrackCatalog.TRACKS.find(other_course))
+	var ok := await _wait_for_query(seg)
+	ok = ok and not seg._plane_a.is_empty() and seg._plane_a != old_a \
+		and (seg._plane_a.get("center", Vector3.ZERO) as Vector3).x >= 1000.0 \
+		and seg._saved_segment_id.is_empty()
+	# Opening a saved definition with no remaining lap should show the empty state.
+	var saved: Dictionary = store.segments()[0].duplicate(true)
+	var empty_course := TrackCatalog.find_track("moonlit_pass")
+	saved.merge({"track_id": empty_course.id, "layout_revision": empty_course.layout_revision,
+		"segment_id": "smoke_empty_segment"}, true)
+	store.upsert_segment(saved)
+	seg._refresh_saved_picker()
+	seg._on_saved_opened(seg._saved_ids.find("smoke_empty_segment"))
+	ok = ok and seg._no_preview and not seg._timeline.has_a and seg._all_passages.is_empty()
+	print("UISMOKE track and empty saved segment=%s" % str(ok))
+	return ok
+
+func _select_option(picker: OptionButton, id: int) -> void:
+	var index := picker.get_item_index(id)
+	picker.select(index)
+	picker.item_selected.emit(index)
+
+func _test_favorite_delete(analysis: DrivingAnalysis, store: ReplayStore, lap_id: String) -> bool:
+	analysis._show_tab("library")
+	store.set_lap_favorite(lap_id, true)
+	analysis._confirm_delete([lap_id], [])
+	_button(analysis._modal, "确认删除").pressed.emit()
+	var kept := not store.lap(lap_id).is_empty()
+	analysis._confirm_delete([lap_id], [])
+	var include_favorites := analysis._modal.find_children("*", "CheckButton", true, false)[0] as CheckButton
+	include_favorites.button_pressed = true
+	_button(analysis._modal, "确认删除").pressed.emit()
+	var deleted := store.lap(lap_id).is_empty()
+	print("UISMOKE favorite deletion opt-in=%s" % str(kept and deleted))
+	return kept and deleted
 
 func _frame(tick: int, x: float) -> Dictionary:
 	return {"tick": tick, "pos": Vector3(x, 0, 0), "quat": Quaternion.IDENTITY,
