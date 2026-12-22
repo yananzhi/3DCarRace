@@ -686,8 +686,6 @@ func _refresh_lap_rows() -> void:
 		if _sort_mode in [1, 2] and str(lap.get("status", "")) != "complete":
 			continue
 		rows.append({"lap": lap, "rec": rec})
-		_visible_lap_ids[str(lap["lap_id"])] = true
-		_visible_rec_ids[str(rec["recording_id"])] = true
 	match _sort_mode:
 		1:
 			rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -706,8 +704,6 @@ func _refresh_lap_rows() -> void:
 		_:
 			rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 				return int(a["rec"].get("recorded_at_ms", 0)) > int(b["rec"].get("recorded_at_ms", 0)))
-	if _sort_mode in [1, 2] and _topn > 0 and rows.size() > _topn:
-		rows.resize(_topn)
 	var flights: Array = []
 	if _kind_filter == 0:
 		for rec in _store.recordings():
@@ -715,23 +711,39 @@ func _refresh_lap_rows() -> void:
 				flights.append(rec)
 		flights.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return int(a.get("recorded_at_ms", 0)) > int(b.get("recorded_at_ms", 0)))
-	var visible_ids := {}
+	var entries: Array = []
 	for row in rows:
-		visible_ids[str((row["lap"] as Dictionary).get("lap_id", ""))] = true
+		entries.append({"kind": "lap", "lap": row["lap"], "rec": row["rec"]})
+	if _sort_mode == 0:
+		for rec in flights:
+			entries.append({"kind": "flight", "rec": rec})
+		entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a["rec"].get("recorded_at_ms", 0)) > int(b["rec"].get("recorded_at_ms", 0)))
+	if _topn > 0 and entries.size() > _topn:
+		entries.resize(_topn)
+	var visible_ids := {}
+	for entry in entries:
+		_visible_rec_ids[str((entry["rec"] as Dictionary).get("recording_id", ""))] = true
+		if str(entry["kind"]) == "lap":
+			var visible_lap_id := str((entry["lap"] as Dictionary).get("lap_id", ""))
+			_visible_lap_ids[visible_lap_id] = true
+			visible_ids[visible_lap_id] = true
 	for lap_id in _selected_laps.keys():
 		if not visible_ids.has(str(lap_id)):
 			_selected_laps.erase(lap_id)
-	if rows.is_empty() and flights.is_empty():
+	if entries.is_empty():
 		var empty_text := "暂无记录——去单人计时开启「记录本次驾驶」跑一圈。"
-		if not _store.laps().is_empty() or not _store.recordings().is_empty():
+		if _sort_mode in [1, 2] and not flights.is_empty():
+			empty_text = "最快/最慢榜只统计完整圈；自由飞行记录请切换到「最近录制」查看。"
+		elif not _store.laps().is_empty() or not _store.recordings().is_empty():
 			empty_text = "没有符合当前筛选的记录——清除筛选或搜索条件后再试。"
 		_list_box.add_child(_empty_label(empty_text))
 		return
-	for row in rows:
-		_list_box.add_child(_lap_row(row["lap"], row["rec"]))
-	for rec in flights:
-		_visible_rec_ids[str(rec["recording_id"])] = true
-		_list_box.add_child(_flight_row(rec))
+	for entry in entries:
+		if str(entry["kind"]) == "lap":
+			_list_box.add_child(_lap_row(entry["lap"], entry["rec"]))
+		else:
+			_list_box.add_child(_flight_row(entry["rec"]))
 
 func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	var line := RaceUI.box_horizontal(6)
@@ -901,7 +913,6 @@ func _refresh_race_rows() -> void:
 		if not groups.has(key):
 			groups[key] = []
 		groups[key].append(rec)
-		_visible_rec_ids[str(rec["recording_id"])] = true
 	var keys := groups.keys()
 	if _sort_mode == 1:
 		var finished_keys: Array = []
@@ -924,8 +935,11 @@ func _refresh_race_rows() -> void:
 			if fa > 0 and fb > 0 and fa != fb:
 				return fa < fb
 		return ta > tb)
-	if _sort_mode == 1 and _topn > 0 and keys.size() > _topn:
+	if _topn > 0 and keys.size() > _topn:
 		keys.resize(_topn)
+	for key in keys:
+		for rec in groups[key]:
+			_visible_rec_ids[str((rec as Dictionary)["recording_id"])] = true
 	var visible_recs := {}
 	for key in keys:
 		for rec in groups[key]:

@@ -110,6 +110,16 @@ func _run() -> void:
 	print("UISMOKE reset view_laps=%s mode=[%s] kind=%d date=%d rows=%d" % [
 		str(analysis._view_laps), analysis._mode_filter, analysis._kind_filter,
 		analysis._date_filter, analysis._list_box.get_child_count()])
+	# Top N must also limit the default "最近录制" order, not only fastest/slowest.
+	analysis._topn = 2
+	analysis._sort_mode = 0
+	analysis._refresh_library()
+	await process_frame
+	var topn_ok := analysis._list_box.get_child_count() == 2
+	print("UISMOKE topn recent rows=%d" % analysis._list_box.get_child_count())
+	analysis._topn = 5
+	analysis._refresh_library()
+	await process_frame
 	var seg := analysis._segment_page
 	seg._saved_segment_id = "seg_smoke"
 	seg._trend_source = seg._all_passages
@@ -185,7 +195,7 @@ func _run() -> void:
 		player._input_samples.size(), player._steer_meter.value,
 		player._throttle_meter.value, player._nitro_label.text])
 	player._apply_clock(true)
-	var ok := layout_ok and reset_ok and player_layer_hidden and player_layer_shown and input_ok
+	var ok := layout_ok and reset_ok and topn_ok and player_layer_hidden and player_layer_shown and input_ok
 	analysis._player._close()
 	await process_frame
 	analysis._show_tab("library")

@@ -451,6 +451,9 @@ static func _make_passage(store: ReplayStore, stream: Array, lap_lookup: Array,
 		"recording_ids": rec_ids,
 		"lap_ids": lap_ids,
 		"lap_numbers": lap_numbers,
+		# Whole-lap official time for the lap that contains A. Cross-lap passages
+		# keep this A-lap reference so the ranking can be read against a full lap.
+		"lap_official_us": int(lap_a.get("official_us", 0)) if not lap_a.is_empty() else 0,
 		"is_start_lap": is_start,
 		"has_reset": has_reset,
 		"car_id": str(first_rec.get("car_id", "")),

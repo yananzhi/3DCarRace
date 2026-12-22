@@ -857,17 +857,32 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 			var diff := float(int(p["duration_us"]) - best_us) / 1000000.0
 			gap_txt = "（+%0.3f s）" % diff if diff >= 0.010 else "（接近）"
 		var dt := Time.get_datetime_dict_from_unix_time(int(p.get("recorded_at_ms", 0)) / 1000)
-		var text := "%.3f s%s · %s · %s · %02d-%02d 入 %.0f / 出 %.0f km/h" % [
-			float(p["duration_us"]) / 1000000.0, gap_txt, lap_txt,
+		var lap_time_us := int(p.get("lap_official_us", 0))
+		var lap_time_txt := RaceUI.clock_label(float(lap_time_us) / 1000000.0) \
+			if lap_time_us > 0 else "—"
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 1)
+		line.add_child(info)
+		var main_text := "%s · %.3f s%s · %s" % [
+			lap_time_txt, float(p["duration_us"]) / 1000000.0, gap_txt, lap_txt]
+		if bool(p.get("is_start_lap", false)):
+			main_text += " · 起步圈"
+		var sub_text := "%s · %02d-%02d 入 %.0f / 出 %.0f km/h" % [
 			_car_label(str(p.get("car_id", ""))), int(dt["month"]), int(dt["day"]),
 			float(p.get("speed_in_kph", 0.0)), float(p.get("speed_out_kph", 0.0))]
-		if bool(p.get("is_start_lap", false)):
-			text += " · 起步圈"
 		if not bool(p.get("driver_is_local", true)):
-			text += " · " + str(p.get("driver_name", ""))
-		var lbl := RaceUI.label(text, 16)
-		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		line.add_child(lbl)
+			sub_text += " · " + str(p.get("driver_name", ""))
+		var main_lbl := RaceUI.label(main_text, 15)
+		main_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		main_lbl.clip_text = true
+		main_lbl.tooltip_text = main_text
+		info.add_child(main_lbl)
+		var sub_lbl := RaceUI.label(sub_text, 13, RaceUI.SUBTLE)
+		sub_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sub_lbl.clip_text = true
+		sub_lbl.tooltip_text = sub_text
+		info.add_child(sub_lbl)
 		var play := _btn(line, "回放")
 		var passage: Dictionary = p
 		play.pressed.connect(func() -> void: play_passages.emit([passage], -2000000.0))

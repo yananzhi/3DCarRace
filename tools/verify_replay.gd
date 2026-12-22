@@ -806,6 +806,8 @@ func _segment_checks() -> void:
 		_expect(absi(int(passages[1]["duration_us"]) - 5000000) < 30000,
 			"slowest passage 5.000s, got %d" % int(passages[1]["duration_us"]))
 		_expect(absf(float(passages[0]["speed_in_kph"]) - 36.0) < 2.0, "entry speed 36 km/h")
+		_expect(int(passages[0].get("lap_official_us", 0)) == 15000000,
+			"passage carries the whole-lap official time")
 	var fast := SegmentQuery.rank(passages, true, 1)
 	_expect(fast.size() == 1 and int(fast[0]["duration_us"]) < 4500000, "rank fastest Top1")
 	var slow := SegmentQuery.rank(passages, false, 1)
