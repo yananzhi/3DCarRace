@@ -27,6 +27,7 @@ var _set_mode := "a"
 var _query_counter := 0
 var _all_passages: Array = []
 var _selected := {}  # passage_id -> passage
+var _passage_checks := {}
 var _saved_segment_id := ""
 var _saved_revision := 0
 var _ab_too_close := false
@@ -37,7 +38,6 @@ var _preview_picker: OptionButton
 var _preview_options: Array = []  # lap_ids
 var _topn_picker: OptionButton
 var _car_checks: Dictionary = {}
-var _inc_incomplete: CheckButton
 var _inc_resets: CheckButton
 var _inc_others: CheckButton
 var _flying_only := false
@@ -48,6 +48,7 @@ var _fast_box: VBoxContainer
 var _slow_box: VBoxContainer
 var _trend_box: VBoxContainer
 var _sel_label: Label
+var _selection_bar: VBoxContainer
 var _ab_label: Label
 var _play_btn: Button
 var _name_edit: LineEdit
@@ -75,60 +76,54 @@ func setup_page(store: ReplayStore, profile: DriverProfile) -> void:
 		_on_track_changed()
 
 func _btn(parent: Container, text: String, primary := false) -> Button:
-	var b := RaceUI.button(text, primary, 44)
+	var b := RaceUI.button(text, primary, 40)
+	b.add_theme_font_size_override("font_size", 16)
 	parent.add_child(b)
 	return b
 
 func _build() -> void:
 	add_theme_constant_override("separation", 8)
-	var row1 := RaceUI.box_horizontal(7)
+	var row1 := RaceUI.flow()
 	add_child(row1)
-	_track_picker = _picker("选择赛道")
+	_track_picker = RaceUI.picker("选择赛道", 145)
 	_track_picker.item_selected.connect(func(_i: int) -> void: _on_track_changed())
 	row1.add_child(_track_picker)
-	_preview_picker = _picker("更换预览圈")
+	_preview_picker = RaceUI.picker("更换预览圈", 348)
 	_preview_picker.item_selected.connect(func(i: int) -> void:
 		if i >= 0 and i < _preview_options.size():
 			_set_preview_lap(_preview_options[i]))
 	row1.add_child(_preview_picker)
-	_topn_picker = _picker("Top N")
+	_topn_picker = RaceUI.picker("Top N", 96)
 	for n in TOPN_VALUES:
 		_topn_picker.add_item("Top %s" % ("全部" if n == 0 else str(n)), n)
 	_topn_picker.select(1)
-	_topn_picker.item_selected.connect(func(_i: int) -> void:
-		var used_incomplete := _inc_incomplete.button_pressed
-		_sync_incomplete_filter()
-		if used_incomplete and not _inc_incomplete.button_pressed:
-			_run_query()
-		else:
-			_publish_results())
-	row1.add_child(_topn_picker)
-	var save_btn := _btn(row1, "保存赛段")
-	_save_btn = save_btn
-	save_btn.pressed.connect(_toggle_name_row)
-	_saved_picker = _picker("我的赛段")
+	_topn_picker.item_selected.connect(func(_i: int) -> void: _publish_results())
+	_saved_picker = RaceUI.picker("我的赛段", 144)
 	_saved_picker.item_selected.connect(_on_saved_opened)
 	row1.add_child(_saved_picker)
+	_save_btn = _btn(row1, "保存赛段")
+	_save_btn.pressed.connect(_toggle_name_row)
+	var filter := RaceUI.tab("筛选")
+	filter.toggle_mode = true
+	row1.add_child(filter)
 	var name_row := RaceUI.box_horizontal(7)
 	add_child(name_row)
 	name_row.name = "NameRow"
 	_name_edit = LineEdit.new()
 	_name_edit.placeholder_text = "赛段名，如：港区发卡弯"
 	_name_edit.custom_minimum_size = Vector2(240, 44)
-	_name_edit.add_theme_font_override("font", RaceUI.body_font())
+	RaceUI.input_field(_name_edit)
 	name_row.add_child(_name_edit)
 	var do_save := _btn(name_row, "确认保存", true)
 	do_save.pressed.connect(_save_segment)
 	var cancel := _btn(name_row, "取消")
 	cancel.pressed.connect(func() -> void: name_row.hide())
 	name_row.hide()
-	var row2 := RaceUI.box_horizontal(7)
+	var row2 := RaceUI.flow(10)
 	add_child(row2)
 	row2.name = "CarRow"
-	var inc := _check(row2, "含未完成")
-	inc.toggled.connect(func(_on: bool) -> void: _run_query())
-	_inc_incomplete = inc
-	_sync_incomplete_filter()
+	row2.hide()
+	filter.toggled.connect(func(on: bool) -> void: row2.visible = on)
 	var inc2 := _check(row2, "含复位")
 	inc2.toggled.connect(func(_on: bool) -> void: _run_query())
 	_inc_resets = inc2
@@ -143,12 +138,19 @@ func _build() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 10)
 	add_child(body)
-	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.add_theme_constant_override("separation", 6)
-	body.add_child(left)
+	var map_panel := RaceUI.surface()
+	map_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(map_panel)
+	var left := RaceUI.box_vertical(6)
+	map_panel.add_child(left)
+	var map_header := RaceUI.box_horizontal()
+	left.add_child(map_header)
+	map_header.add_child(RaceUI.label("赛道预览", 18))
+	RaceUI.space(map_header, 0, true, true)
+	_ab_label = RaceUI.label("", 15, RaceUI.SUBTLE)
+	map_header.add_child(_ab_label)
 	_map = RoutePlot.new()
-	_map.custom_minimum_size = Vector2(320, 240)
+	_map.custom_minimum_size = Vector2(320, 188)
 	_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_map.point_clicked.connect(_on_map_clicked)
 	left.add_child(_map)
@@ -160,7 +162,7 @@ func _build() -> void:
 		_rebuild_planes_from_timeline()
 		_run_query())
 	left.add_child(_timeline)
-	var transport := RaceUI.box_horizontal(6)
+	var transport := RaceUI.flow(6)
 	left.add_child(transport)
 	_play_btn = _btn(transport, "▶ 预览播放")
 	_play_btn.toggle_mode = true
@@ -185,13 +187,14 @@ func _build() -> void:
 		_timeline.queue_redraw()
 		_refresh_ab()
 		_run_query())
-	_ab_label = RaceUI.label("", 16, RaceUI.AMBER)
-	transport.add_child(_ab_label)
-	var right := VBoxContainer.new()
-	right.custom_minimum_size.x = 400
-	right.add_theme_constant_override("separation", 6)
-	body.add_child(right)
-	_status = RaceUI.label("", 16, RaceUI.AMBER)
+	var ranks := RaceUI.surface()
+	ranks.custom_minimum_size.x = 440
+	body.add_child(ranks)
+	var right := RaceUI.box_vertical(8)
+	ranks.add_child(right)
+	var rank_tabs := RaceUI.box_horizontal(3)
+	right.add_child(rank_tabs)
+	_status = RaceUI.label("", 15, RaceUI.SUBTLE)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_status)
 	var scroll := ScrollContainer.new()
@@ -203,20 +206,37 @@ func _build() -> void:
 	results.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	results.add_theme_constant_override("separation", 8)
 	scroll.add_child(results)
-	results.add_child(RaceUI.label("最快", 20, RaceUI.AMBER))
 	_fast_box = VBoxContainer.new()
 	results.add_child(_fast_box)
-	results.add_child(RaceUI.label("最慢", 20, RaceUI.AMBER))
 	_slow_box = VBoxContainer.new()
 	results.add_child(_slow_box)
-	results.add_child(RaceUI.label("我的趋势（已保存赛段）", 18, RaceUI.ICE))
 	_trend_box = VBoxContainer.new()
 	results.add_child(_trend_box)
-	var bottom := RaceUI.box_horizontal(7)
-	add_child(bottom)
-	_sel_label = RaceUI.label("已选 0 条", 18)
+	var rank_group := ButtonGroup.new()
+	var rank_views := {"最快": _fast_box, "最慢": _slow_box, "趋势": _trend_box}
+	for caption in rank_views:
+		var view := rank_views[caption] as VBoxContainer
+		var tab := RaceUI.tab(str(caption))
+		tab.toggle_mode = true
+		tab.button_group = rank_group
+		tab.set_pressed_no_signal(caption == "最快")
+		view.visible = caption == "最快"
+		rank_tabs.add_child(tab)
+		tab.pressed.connect(func() -> void:
+			for list: VBoxContainer in rank_views.values():
+				list.visible = list == view
+			scroll.scroll_vertical = 0)
+	RaceUI.space(rank_tabs, 0, true, true)
+	rank_tabs.add_child(_topn_picker)
+	_selection_bar = RaceUI.box_vertical(6)
+	right.add_child(_selection_bar)
+	RaceUI.line(_selection_bar)
+	var bottom := RaceUI.flow(6)
+	_selection_bar.add_child(bottom)
+	_selection_bar.hide()
+	_sel_label = RaceUI.label("已选 0 条", 15, RaceUI.SUBTLE)
 	bottom.add_child(_sel_label)
-	var clear_btn := _btn(bottom, "清除选择")
+	var clear_btn := _btn(bottom, "清除")
 	_clear_btn = clear_btn
 	clear_btn.pressed.connect(func() -> void:
 		_selected.clear()
@@ -228,33 +248,11 @@ func _build() -> void:
 		var chosen := _selected_values()
 		chosen.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return int(a["duration_us"]) < int(b["duration_us"]))
-		if chosen.size() > 4:
-			chosen.resize(4)
 		if not chosen.is_empty():
 			play_passages.emit(chosen, -2000000.0))
 	var curve_btn := _btn(bottom, "曲线对比")
 	_curve_btn = curve_btn
 	curve_btn.pressed.connect(_open_curve_compare)
-
-func _picker(accessibility: String) -> OptionButton:
-	var p := OptionButton.new()
-	p.custom_minimum_size = Vector2(170, 44)
-	p.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	p.add_theme_font_override("font", RaceUI.body_font())
-	p.add_theme_font_size_override("font_size", 17)
-	p.add_theme_color_override("font_color", RaceUI.TEXT)
-	p.accessibility_name = accessibility
-	var normal := RaceUI.flat(Color("#e01c1a22"), Color("#735260"))
-	var hover := RaceUI.flat(Color("#553d44"), RaceUI.AMBER)
-	for box: StyleBoxFlat in [normal, hover]:
-		box.content_margin_top = 8.0
-		box.content_margin_bottom = 8.0
-	p.add_theme_stylebox_override("normal", normal)
-	p.add_theme_stylebox_override("hover", hover)
-	var popup := p.get_popup()
-	popup.add_theme_font_override("font", RaceUI.body_font())
-	popup.add_theme_font_size_override("font_size", 17)
-	return p
 
 func _check(parent: Container, text: String) -> CheckButton:
 	var c := CheckButton.new()
@@ -320,7 +318,7 @@ func _on_track_changed(saved: Dictionary = {}, preferred_lap := "") -> void:
 	_refresh_preview_options(preferred_lap)
 
 func _rebuild_car_checks() -> void:
-	var row := get_node_or_null("CarRow") as HBoxContainer
+	var row := get_node_or_null("CarRow") as HFlowContainer
 	if row == null:
 		return
 	for child in row.get_children():
@@ -628,11 +626,14 @@ func _on_map_clicked(world_xz: Vector2) -> void:
 	var best := -1
 	var best_d := INF
 	for f in _preview_frames:
+		var t_us := ReplayChunkCodec.tick_to_us(int(f["tick"]))
+		if t_us < _range_min or t_us > _range_max:
+			continue
 		var p: Vector3 = f["pos"]
 		var d := Vector2(p.x, p.z).distance_squared_to(world_xz)
 		if d < best_d:
 			best_d = d
-			best = ReplayChunkCodec.tick_to_us(int(f["tick"]))
+			best = t_us
 	if best < 0:
 		_status.text = "暂无可预览的圈，可到记录库选一圈预览。"
 		return
@@ -677,12 +678,6 @@ func _exit_tree() -> void:
 func _topn() -> int:
 	return int(_topn_picker.get_item_id(_topn_picker.selected)) if _topn_picker else 5
 
-func _sync_incomplete_filter() -> void:
-	_inc_incomplete.disabled = _topn() > 0
-	_inc_incomplete.tooltip_text = "选择 Top 全部后可查看未完成圈的通过记录。"
-	if _inc_incomplete.disabled:
-		_inc_incomplete.set_pressed_no_signal(false)
-
 var _pending_tasks: Array = []
 var _retired_tasks: Array = []
 var _pending_counter := 0
@@ -697,7 +692,6 @@ func _current_opts() -> Dictionary:
 		"car_ids": checked_cars,
 		"track_id": _selected_track_id(),
 		"layout_revision": spec.layout_revision if spec else -1,
-		"include_incomplete": _topn() == 0 and _inc_incomplete.button_pressed,
 		"include_resets": _inc_resets.button_pressed,
 		"include_others": _inc_others.button_pressed,
 	}
@@ -730,30 +724,26 @@ func _run_query() -> void:
 	_pending_counter = _query_counter
 	_status.text = "正在查询…"
 	var opts := _current_opts()
+	if (opts["car_ids"] as Array).is_empty():
+		_status.text = "请勾选至少一种车型。"
+		return
 	var groups := SegmentQuery.stream_groups(_store, opts)
-	var ordered_ids: Array = []
-	for group in groups:
-		for rec in group:
-			ordered_ids.append(str(rec["recording_id"]))
-	if ordered_ids.is_empty():
+	if groups.is_empty():
 		_all_passages = []
 		_publish_results({"passages": [], "total": 0, "excluded": {}, "scanned_streams": 0})
 		return
 	var root := _store.root_path()
 	var plane_a := _plane_a.duplicate(true)
 	var plane_b := _plane_b.duplicate(true)
-	var shard_count := mini(8, ordered_ids.size())
-	var per := int(ceil(float(ordered_ids.size()) / float(shard_count)))
-	for s in shard_count:
-		var from := s * per
-		var to := mini(from + per, ordered_ids.size())
-		if from >= to:
-			continue
-		var ids: Array = ordered_ids.slice(from, to)
-		# One lookahead recording lets cross-lap passages that start in this
-		# shard's last lap complete; duplicates merge by passage_id.
-		if to < ordered_ids.size() and not ids.has(ordered_ids[to]):
-			ids.append(ordered_ids[to])
+	var shard_count := mini(8, groups.size())
+	var shards: Array[Array] = []
+	for i in shard_count:
+		shards.append([])
+	for i in groups.size():
+		# Keep adjacent practice laps in one worker and scan each lap once.
+		for rec: Dictionary in groups[i]:
+			shards[i % shard_count].append(str(rec["recording_id"]))
+	for ids in shards:
 		# WorkerThreadPool tasks have no return channel in Godot 4.6; the
 		# callable writes its result into a shared holder object.
 		var holder := ShardResult.new()
@@ -852,6 +842,7 @@ func _publish_results(result: Dictionary = {}) -> void:
 	for child in _slow_box.get_children():
 		_slow_box.remove_child(child)
 		child.queue_free()
+	_passage_checks.clear()
 	var best_us := 0
 	if not shown.is_empty():
 		best_us = int(SegmentQuery.rank(shown, true, 1)[0]["duration_us"])
@@ -887,12 +878,17 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 		check.custom_minimum_size = Vector2(40, 40)
 		check.button_pressed = _selected.has(pid)
 		check.accessibility_name = "选择通过 " + pid
+		if not _passage_checks.has(pid):
+			_passage_checks[pid] = []
+		(_passage_checks[pid] as Array).append(check)
 		var captured := pid
 		check.toggled.connect(func(on: bool) -> void:
 			if on:
 				_selected[captured] = p
 			else:
 				_selected.erase(captured)
+			for other: CheckButton in _passage_checks.get(captured, []):
+				other.set_pressed_no_signal(on)
 			_refresh_selection_bar())
 		line.add_child(check)
 		var laps: Array = p.get("lap_numbers", [])
@@ -911,16 +907,15 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_theme_constant_override("separation", 1)
 		line.add_child(info)
-		var main_text := "%s · %.3f s%s · %s" % [
-			lap_time_txt, float(p["duration_us"]) / 1000000.0, gap_txt, lap_txt]
+		var main_text := "%.3f s%s  ·  %s" % [float(p["duration_us"]) / 1000000.0, gap_txt, lap_txt]
 		if bool(p.get("is_start_lap", false)):
 			main_text += " · 起步圈"
-		var sub_text := "%s · %02d-%02d 入 %.0f / 出 %.0f km/h" % [
-			_car_label(str(p.get("car_id", ""))), int(dt["month"]), int(dt["day"]),
-			float(p.get("speed_in_kph", 0.0)), float(p.get("speed_out_kph", 0.0))]
+		var sub_text := "整圈 %s · %.0f → %.0f km/h\n%s · %02d-%02d" % [
+			lap_time_txt, float(p.get("speed_in_kph", 0.0)), float(p.get("speed_out_kph", 0.0)),
+			_car_label(str(p.get("car_id", ""))), int(dt["month"]), int(dt["day"])]
 		if not bool(p.get("driver_is_local", true)):
 			sub_text += " · " + str(p.get("driver_name", ""))
-		var main_lbl := RaceUI.label(main_text, 15)
+		var main_lbl := RaceUI.label(main_text, 16)
 		main_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		main_lbl.clip_text = true
 		main_lbl.tooltip_text = main_text
@@ -930,7 +925,8 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 		sub_lbl.clip_text = true
 		sub_lbl.tooltip_text = sub_text
 		info.add_child(sub_lbl)
-		var play := _btn(line, "回放")
+		var play := RaceUI.tab("回放")
+		line.add_child(play)
 		var passage: Dictionary = p
 		play.pressed.connect(func() -> void: play_passages.emit([passage], -2000000.0))
 		box.add_child(line)
@@ -950,6 +946,7 @@ func _selected_values() -> Array:
 func _refresh_selection_bar() -> void:
 	_sel_label.text = "已选 %d 条" % _selected.size()
 	var none := _selected.is_empty()
+	_selection_bar.visible = not none
 	if _clear_btn:
 		_clear_btn.disabled = none
 	if _together_btn:
@@ -1135,8 +1132,7 @@ func _open_curve_compare() -> void:
 		return
 	chosen.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a["duration_us"]) < int(b["duration_us"]))
-	if chosen.size() > 4:
-		chosen.resize(4)
+	var plotted := chosen.slice(0, ReplayPlayer.COLORS.size())
 	close_curve_compare()
 	var dim := ColorRect.new()
 	dim.color = Color(0.05, 0.04, 0.08, 0.82)
@@ -1150,23 +1146,24 @@ func _open_curve_compare() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dim.add_child(center)
-	var panel := PanelContainer.new()
+	var panel := RaceUI.surface(RaceUI.SURFACE, 22)
 	panel.custom_minimum_size = Vector2(760, 0)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.add_theme_stylebox_override("panel", RaceUI.flat(Color("#221e29"), Color("#584956"), 8))
 	center.add_child(panel)
 	var box := RaceUI.box_vertical(8)
 	panel.add_child(box)
-	box.add_child(RaceUI.label("曲线对比 · 同一赛道位置的时间差", 22))
+	var title := "曲线对比 · 同一赛道位置的时间差"
+	if plotted.size() < chosen.size():
+		title += " · 最快 %d 条" % plotted.size()
+	box.add_child(RaceUI.label(title, 22))
 	var all_samples: Array = []
-	for p in chosen:
+	for p in plotted:
 		all_samples.append(_passage_samples(p))
-	var colors := [RaceUI.HOT, RaceUI.ICE, RaceUI.AMBER, Color("#8fceb0")]
 	# Time gap vs reference (fastest = series 0).
 	var gap_plot := CurvePlot.new()
 	gap_plot.y_label = "落后参考车 (s)"
 	var gap_series: Array = []
-	for i in chosen.size():
+	for i in plotted.size():
 		var pts := PackedVector2Array()
 		if i == 0:
 			for s in all_samples[0]:
@@ -1176,12 +1173,13 @@ func _open_curve_compare() -> void:
 				var other := _time_at_prog(all_samples[i], float(s["prog_m"]))
 				if other >= 0.0:
 					pts.append(Vector2(float(s["prog_m"]), other - float(s["t_rel_s"])))
-		var lap_numbers: Array = chosen[i].get("lap_numbers", [])
-		gap_series.append({"points": pts, "color": colors[i % colors.size()],
+		var lap_numbers: Array = plotted[i].get("lap_numbers", [])
+		gap_series.append({"points": pts, "color": ReplayPlayer.COLORS[i],
 			"label": "通过" if lap_numbers.is_empty() else "第%d圈" % (int(lap_numbers[0]) + 1)})
 	gap_plot.series = gap_series
 	box.add_child(gap_plot)
 	var picked_label := RaceUI.label("点曲线选择弯心位置，然后在回放中定位。", 16, RaceUI.SUBTLE)
+	picked_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(picked_label)
 	var picked_elapsed := {"seconds": 0.0}
 	gap_plot.picked.connect(func(frac: float) -> void:
@@ -1192,7 +1190,7 @@ func _open_curve_compare() -> void:
 		var ref_t := _time_at_prog(all_samples[0], picked_prog)
 		picked_elapsed["seconds"] = maxf(ref_t, 0.0)
 		var others_txt := ""
-		for i in range(1, chosen.size()):
+		for i in range(1, plotted.size()):
 			var other := _time_at_prog(all_samples[i], picked_prog)
 			if other >= 0.0:
 				others_txt += " · 对比车 %.3f s" % (other - ref_t)

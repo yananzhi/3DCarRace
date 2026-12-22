@@ -10,6 +10,7 @@ const SELF_DESTRUCT_TAP_MS := 400
 const KEYBOARD_STEER_RETURN_TIME := 0.12
 const KEYBOARD_DRIFT_STEER_RETURN_MULTIPLIER := 1.5
 const SNAPSHOT_TICKS := 2
+const REPLAY_CLIENT_LEAD_TICKS := 120
 const REMOTE_CONTACT_HORIZON := 0.05
 const REMOTE_VISUAL_HORIZON := 0.12
 const VISUAL_SNAP_DISTANCE := 12.0
@@ -128,6 +129,11 @@ var _rec_race_id := ""
 var _rec_notice := ""
 var _rec_notice_until := 0
 var _last_rec_tick := -1
+var _rec_client_frames := {}
+var _rec_client_started := false
+var _rec_client_laps := 0
+var _rec_client_lap_start := 0.0
+var _rec_client_command: Array = []
 var _prev_frame: Dictionary = {}
 var _prev_laps := 0
 var _prev_started := false
@@ -550,7 +556,7 @@ func _record_ai_reference_laps() -> void:
 
 # ---- driving-analysis recording ----------------------------------------------
 # Local car only, one sample per physics step after pickups settle (spec §2).
-# Client prediction revises recent ticks inside the session's pending window.
+# Client prediction revises pending frames until the host confirms their time and lap.
 
 func _init_recording(has_graphics: bool) -> void:
 	_rec_store = _rec_store_override if _rec_store_override != null else ReplayStore.new()
@@ -618,10 +624,13 @@ func _recording_context() -> Dictionary:
 	}
 
 func _update_replay_scope() -> void:
-	if _rec_session == null or _rec_session.current_recording_id().is_empty():
+	if _rec_session == null:
+		return
+	var recording_id := _rec_session.playable_recording_id()
+	if recording_id.is_empty():
 		return
 	last_replay_scope = {"practice_id": _rec_practice_id, "race_id": _rec_race_id,
-		"recording_id": _rec_session.current_recording_id()}
+		"recording_id": recording_id}
 
 func _maybe_begin_recording() -> void:
 	if _record_enabled and not _rec_begun and stage == Stage.RUNNING and _rec_session:
@@ -635,6 +644,9 @@ func _record_local_sample(command: Array) -> void:
 	_maybe_begin_recording()
 	var car: RacerSim.Car = cars[id]
 	var frame := RecordingSession.make_frame(car, command, track, elapsed)
+	if not authority_game:
+		_queue_client_recording_frame(frame)
+		return
 	var crossed := car.laps != _prev_laps or (car.started_lap and not _prev_started)
 	if crossed:
 		var anchor := _boundary_anchor(frame)
@@ -653,28 +665,69 @@ func _record_local_sample(command: Array) -> void:
 		_rec_session.on_physics_sample(frame)
 		_last_rec_tick = maxi(_last_rec_tick, int(frame["tick"]))
 	elif _rec_session.is_recording():
-		var ftick := int(frame["tick"])
-		var host_tick := int(round(server_time / RacerSim.STEP))
-		if not authority_game and ftick > host_tick + 120:
-			# Client predictions are recorded at most 120 host steps ahead. A
-			# later sample past the last recorded tick seals a gap.
-			pass
-		elif not authority_game and ftick <= _last_rec_tick:
-			if not _rec_session.replace_sample(frame):
-				# Committed blocks cannot be revised. Keep the old sample; the
-				# next sample past the last recorded tick seals a gap event.
-				pass
-			else:
-				_last_rec_tick = maxi(_last_rec_tick, ftick)
-		else:
-			_rec_session.on_physics_sample(frame)
-			_last_rec_tick = maxi(_last_rec_tick, ftick)
+		_rec_session.on_physics_sample(frame)
+		_last_rec_tick = maxi(_last_rec_tick, int(frame["tick"]))
 	_update_replay_scope()
 	_prev_frame = frame
 	_prev_laps = car.laps
 	_prev_started = car.started_lap
 	_prev_track_s = car.track_s
 	_prev_penalty = car.penalty
+
+func _queue_client_recording_frame(frame: Dictionary) -> void:
+	if not _rec_session.is_recording():
+		return
+	var frame_tick := int(frame["tick"])
+	var host_tick := roundi(server_time / RacerSim.STEP)
+	if frame_tick > _last_rec_tick and frame_tick <= host_tick + REPLAY_CLIENT_LEAD_TICKS:
+		_rec_client_frames[frame_tick] = frame
+
+func _flush_client_recording(max_tick: int) -> void:
+	var ticks := _rec_client_frames.keys()
+	ticks.sort()
+	for sample_tick: int in ticks:
+		if sample_tick > max_tick:
+			break
+		if sample_tick > _last_rec_tick and _rec_session.is_recording():
+			_rec_session.on_physics_sample(_rec_client_frames[sample_tick])
+			_last_rec_tick = sample_tick
+		_rec_client_frames.erase(sample_tick)
+
+func _record_client_snapshot(car: RacerSim.Car) -> void:
+	if not _rec_session:
+		return
+	_maybe_begin_recording()
+	if not _rec_session.is_recording():
+		_rec_client_frames.clear()
+		return
+	var frame := RecordingSession.make_frame(car, _rec_client_command, track, server_time)
+	var host_tick := int(frame["tick"])
+	_queue_client_recording_frame(frame)
+	if car.started_lap and (not _rec_client_started or car.laps > _rec_client_laps):
+		var crossing := clampf(car.lap_started_at, 0.0, server_time)
+		var crossing_us := roundi(crossing * 1000000.0)
+		var boundary_tick := roundi(crossing / RacerSim.STEP)
+		var anchor_frame: Dictionary = _rec_client_frames.get(boundary_tick, frame)
+		# Flush pre-line samples into the old lap before processing the host's line.
+		var last_before := boundary_tick - int(ReplayChunkCodec.tick_to_us(boundary_tick) >= crossing_us)
+		_flush_client_recording(last_before)
+		var official_s := car.last_lap if _rec_client_started and car.laps == _rec_client_laps + 1 else 0.0
+		_rec_session.on_lap_boundary({
+			"t_us": crossing_us, "tick": crossing / RacerSim.STEP,
+			"pos": anchor_frame["pos"], "quat": anchor_frame["quat"], "vel": anchor_frame["vel"],
+			"prog_cm": anchor_frame["prog_cm"], "speed_kph": (anchor_frame["vel"] as Vector3).length() * 3.6,
+		}, {
+			"completed_laps": car.laps, "last_lap_s": official_s,
+			"penalty_s": maxf(0.0, official_s - (crossing - _rec_client_lap_start)),
+			"finished_at_s": car.finished_at,
+		})
+		_rec_client_started = true
+		_rec_client_laps = car.laps
+		_rec_client_lap_start = crossing
+	_flush_client_recording(host_tick)
+	# Rollback rebuilds everything still ahead of the host from input_history.
+	_rec_client_frames.clear()
+	_update_replay_scope()
 
 func _boundary_anchor(frame: Dictionary) -> Dictionary:
 	var speed_kph := (frame["vel"] as Vector3).length() * 3.6
@@ -963,7 +1016,8 @@ func accept_snapshot(state: Dictionary) -> void:
 	pickups.apply_snapshot(state["pickups"])
 	var ack: int = state["ack"].get(id, 0)
 	while not input_history.is_empty() and int(input_history.front()[0]) <= ack:
-		input_history.pop_front()
+		var confirmed: Array = input_history.pop_front()
+		_rec_client_command = confirmed[1]
 	for peer: int in state["cars"]:
 		if not cars.has(peer):
 			continue
@@ -978,6 +1032,8 @@ func accept_snapshot(state: Dictionary) -> void:
 			_server_impact_strength = car.impact_strength
 			_server_impact_kick = car.impact_kick
 			prediction_offset += before - car.position
+			if not authority_game and stage in [Stage.RUNNING, Stage.RESULTS]:
+				_record_client_snapshot(car)
 	if cars.has(id) and stage == Stage.RUNNING:
 		elapsed = server_time
 		var me: RacerSim.Car = cars[id]
@@ -985,6 +1041,8 @@ func accept_snapshot(state: Dictionary) -> void:
 		for frame: Array in input_history:
 			elapsed += RacerSim.STEP
 			_simulate_local(frame[1], elapsed)
+			if _rec_session and _rec_session.is_recording():
+				_queue_client_recording_frame(RecordingSession.make_frame(me, frame[1], track, elapsed))
 		# Match the client's replay time while leaving room for the next draw frames.
 		var max_lead := REMOTE_VISUAL_HORIZON - SNAPSHOT_TICKS * RacerSim.STEP
 		_remote_visual_ahead = minf(elapsed - server_time, max_lead)
@@ -993,15 +1051,6 @@ func accept_snapshot(state: Dictionary) -> void:
 			prediction_offset = prediction_offset.limit_length(0.16)
 		else:
 			prediction_offset = prediction_offset.limit_length(1.25) if prediction_offset.length() < 4.0 else Vector3.ZERO
-	# After an authoritative correction the next predicted step starts from the
-	# corrected state; reset recorder boundary tracking to match.
-	if cars.has(id):
-		_prev_laps = cars[id].laps
-		_prev_started = cars[id].started_lap
-		_prev_track_s = cars[id].track_s
-		_prev_penalty = cars[id].penalty
-		_prev_frame = {}
-
 func _advance_finish() -> void:
 	var all_done := true
 	for car: RacerSim.Car in cars.values():
@@ -1014,6 +1063,7 @@ func _advance_finish() -> void:
 		for peer: int in _ranking():
 			var car: RacerSim.Car = cars[peer]
 			result.append({"id": peer, "name": roster[peer]["name"], "time": car.finished_at})
+		_push_state()
 		connection.finish_race(result)
 
 func _ranking() -> Array:
@@ -1039,7 +1089,16 @@ func show_results(order: Array) -> void:
 	stage = Stage.RESULTS
 	result_remaining = 14.0
 	if _rec_session and _rec_session.is_recording():
-		_rec_session.finish({"finished_at_s": cars[id].finished_at})
+		var finish_time: float = cars[id].finished_at
+		if not authority_game:
+			for row: Dictionary in order:
+				if int(row["id"]) == id:
+					finish_time = float(row["time"])
+					break
+			if finish_time > 0.0:
+				_flush_client_recording(ceili(finish_time / RacerSim.STEP) - 1)
+			_rec_client_frames.clear()
+		_rec_session.finish({"finished_at_s": finish_time, "completed_laps": sim.target_laps})
 	_update_replay_scope()
 	hud.show_results(order, id, authority_game, not last_replay_scope.is_empty(), is_practice)
 
@@ -1476,7 +1535,7 @@ func _show_pause() -> void:
 			elif _rec_session.is_recording():
 				if not _rec_session.stop_at_lap_end:
 					extras.append({"text": "本圈结束后停止记录", "event": "rec_stop_end"})
-				extras.append({"text": "立即停止并保存", "event": "rec_stop_now"})
+				extras.append({"text": "立即停止（丢弃本圈）", "event": "rec_stop_now"})
 			else:
 				extras.append({"text": "从下一圈开始录制", "event": "rec_reserve"})
 	if _rec_session and not is_practice and _rec_session.is_recording():
@@ -1582,7 +1641,7 @@ func _hud_action(event: String) -> void:
 
 func _exit_tree() -> void:
 	# Leaving the race tail-commits any pending recording (spec §2).
-	if _rec_session and _rec_session.is_recording():
+	if _rec_session:
 		_rec_session.finish()
 	if is_instance_valid(hud):
 		hud.queue_free()

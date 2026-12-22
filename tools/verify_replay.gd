@@ -164,6 +164,7 @@ func _input_frame_checks() -> void:
 	car.velocity = Vector3(0, 0, -20)
 	car.boost = true
 	car.drifting = true
+	car.reset_until = 2.2
 	var command := [0.5, true, false, true, true, true, 1, true]
 	var frame := RecordingSession.make_frame(car, command, course, 1.0)
 	_expect(absf(float(frame["steer"]) - 0.5) < 0.01, "input frame steering angle")
@@ -174,6 +175,9 @@ func _input_frame_checks() -> void:
 	_expect(int(frame["status"]) & RecordingSession.STATUS_SERVICE_BRAKE != 0,
 		"input service brake bit")
 	_expect(int(frame["status"]) & RecordingSession.STATUS_RESET != 0, "input reset bit")
+	var next_frame := RecordingSession.make_frame(car, command, course, 1.0 + RacerSim.STEP)
+	_expect(int(next_frame["status"]) & RecordingSession.STATUS_RESET == 0,
+		"one reset does not light up subsequent frames carrying the same command token")
 	_expect(int(frame["status"]) & RecordingSession.STATUS_LAMPS != 0, "input lamps bit")
 	_expect(int(frame["status"]) & RecordingSession.STATUS_DRIFT != 0, "input drift state bit")
 	_expect(int(frame["appear"]) & 1 != 0, "input lamps appearance bit")
@@ -272,13 +276,19 @@ func _feed_race(session: RecordingSession, lap_count: int, finish_at_end := true
 
 func _session_checks() -> void:
 	var store := _new_store()
-	# Immediate stop inside lap 1 leaves it incomplete but keeps run-up frames.
+	# A practice draft stays out of the recording database even after several
+	# blocks are sealed. Stopping it drops the run-up and the unfinished lap.
 	var s1 := _make_session(store, "practice")
 	s1.begin()
-	for i in 300:
+	s1.on_lap_boundary({"t_us": 0, "tick": 0.0}, {"completed_laps": 0})
+	var draft_id := s1.current_recording_id()
+	for i in 720:
 		s1.on_physics_sample(_frame(i, Vector3(float(i) * 0.4, 0, 0)))
+	_expect(_new_store().recording(draft_id).is_empty(), "ongoing practice lap never reaches SQLite")
 	s1.request_immediate_stop()
-	_expect(not s1.is_recording(), "immediate stop ends recording")
+	_expect(not s1.is_recording() and s1.pending_bytes() == 0
+		and store.recording(draft_id).is_empty() and store.laps_of_recording(draft_id).is_empty(),
+		"immediate stop discards the unfinished lap")
 	# Stop-at-lap-end keeps the full lap.
 	var s2 := _make_session(store, "practice")
 	s2.begin()
@@ -432,7 +442,7 @@ func _session_extra_checks() -> void:
 	_wipe()
 	store = _new_store()
 	store.set_read_only(true)
-	var flaky := RecordingSession.new(store, _ctx("practice"), 2.0, 1024 * 1024)
+	var flaky := RecordingSession.new(store, _ctx("race", "write_retry"), 2.0, 1024 * 1024)
 	flaky.begin()
 	var ftick := 0
 	for i in 300:
@@ -454,7 +464,7 @@ func _session_extra_checks() -> void:
 	_wipe()
 	store = _new_store()
 	store.set_read_only(true)
-	var capped := RecordingSession.new(store, _ctx("practice"), 2.0, 1024)
+	var capped := RecordingSession.new(store, _ctx("race", "write_cap"), 2.0, 1024)
 	capped.begin()
 	var notices: Array = []
 	capped.saved_notice.connect(func(text: String) -> void: notices.append(text))
@@ -470,7 +480,7 @@ func _session_extra_checks() -> void:
 	# sealed-but-uncommitted chunk, and reject a revision once it is committed.
 	_wipe()
 	store = _new_store()
-	var current_rev := RecordingSession.new(store, _ctx("practice"), 10.0)
+	var current_rev := RecordingSession.new(store, _ctx("race", "current_revision"), 10.0)
 	current_rev.begin()
 	for i in 30:
 		current_rev.on_physics_sample(_frame(i, Vector3(float(i), 0, 0)))
@@ -493,32 +503,56 @@ func _session_extra_checks() -> void:
 			_expect(found_rev, "current-chunk replacement reaches the encoded block")
 	_wipe()
 	store = _new_store()
-	var pending_rev := RecordingSession.new(store, _ctx("practice"), 10.0)
+	var pending_rev := RecordingSession.new(store, _ctx("race", "buffered_revision"), 10.0)
 	pending_rev.begin()
-	for i in 120:
+	for i in 240:
 		pending_rev.on_physics_sample(_frame(i, Vector3(float(i), 0, 0)))
 	_expect(pending_rev.replace_sample(_frame(50, Vector3(555, 0, 0))),
 		"pending-chunk revision accepted")
+	for i in range(240, 360):
+		pending_rev.on_physics_sample(_frame(i, Vector3(float(i), 0, 0)))
 	pending_rev.finish()
-	rev_recs = store.recordings()
-	if rev_recs.size() == 1:
-		var rev_chunks2 := store.chunks_of_recording(str(rev_recs[0]["recording_id"]))
-		if not rev_chunks2.is_empty():
-			var decoded2 := ReplayChunkCodec.decode(store.chunk_bytes_by_meta(rev_chunks2[0]))
-			var found_pending := false
-			for f in decoded2.get("frames", []):
-				if int((f as Dictionary)["tick"]) == 50:
-					found_pending = absf(((f as Dictionary)["pos"] as Vector3).x - 555.0) < 0.02
-			_expect(found_pending, "sealed-chunk replacement reaches the encoded block")
+	var rid := pending_rev.current_recording_id()
+	var rev_chunks2 := store.chunks_of_recording(rid)
+	var chunk_starts: Array = rev_chunks2.map(func(meta: Dictionary) -> int: return int(meta["first_tick"]))
+	_expect(chunk_starts == [0, 120, 240], "pending revision preserves all three blocks in order")
+	var decoded2 := ReplayChunkCodec.decode(store.chunk_bytes(rid, 0))
+	var found_pending := false
+	for f in decoded2.get("frames", []):
+		if int((f as Dictionary)["tick"]) == 50:
+			found_pending = absf(((f as Dictionary)["pos"] as Vector3).x - 555.0) < 0.02
+	_expect(found_pending, "sealed-chunk replacement reaches its original encoded block")
+	_expect(pending_rev.pending_bytes() == 0, "pending revision accounts for recompressed bytes")
 	_wipe()
 	store = _new_store()
-	var committed_rev := RecordingSession.new(store, _ctx("practice"), 2.0)
+	var committed_rev := RecordingSession.new(store, _ctx("race", "committed_revision"), 2.0)
 	committed_rev.begin()
 	for i in 130:
 		committed_rev.on_physics_sample(_frame(i, Vector3(float(i), 0, 0)))
 	_expect(not committed_rev.replace_sample(_frame(50, Vector3(777, 0, 0))),
 		"committed-chunk revision rejected")
 	committed_rev.finish()
+
+	# A failed tail transaction must keep this lap's pending chunks under its original recording.
+	_wipe()
+	store = _new_store()
+	var interrupted := RecordingSession.new(store, _ctx("practice"), 10.0)
+	interrupted.begin()
+	var first_rid := interrupted.current_recording_id()
+	interrupted.on_physics_sample(_frame(0, Vector3.ZERO))
+	interrupted.on_lap_boundary({"t_us": 16667, "tick": 1.0}, {"completed_laps": 0})
+	for i in range(1, 151):
+		interrupted.on_physics_sample(_frame(i, Vector3(float(i) * 0.25, 0, 0)))
+	store.set_read_only(true)
+	interrupted.on_lap_boundary({"t_us": ReplayChunkCodec.tick_to_us(151), "tick": 151.0},
+		{"completed_laps": 1, "last_lap_s": 2.5})
+	_expect(not interrupted.is_awaiting_next_lap(), "failed tail write stops automatic rollover")
+	store.set_read_only(false)
+	interrupted.on_physics_sample(_frame(151, Vector3(38, 0, 0)))
+	interrupted.finish()
+	var old := PlaybackTrack.new(store, first_rid)
+	_expect(store.recordings().size() == 1 and old.end_us() == ReplayChunkCodec.tick_to_us(150),
+		"after write recovery, the tail remains attached to its original lap")
 
 func _delete_and_annotation_checks() -> void:
 	_wipe()
@@ -701,6 +735,8 @@ func _drive_steps(race: RoadRace, max_steps: int, until_laps: int) -> int:
 	return steps
 
 func _race_integration() -> void:
+	_client_lap_snapshot_checks(false)
+	_client_lap_snapshot_checks(true)
 	_wipe()
 	var profile := DriverProfile.new()
 	var main_store := _new_store()
@@ -736,7 +772,7 @@ func _race_integration() -> void:
 	race.queue_free()
 	await process_frame
 	var before := main_store.recordings().size()
-	_expect(before >= 3, "shared store sees the practice recordings (got %d)" % before)
+	_expect(before == 3, "shared store sees only the three completed practice laps after leaving (got %d)" % before)
 	print("INTEG before=%d ids=%s" % [before, str(main_store.recordings().map(func(r: Dictionary) -> String: return str(r["recording_id"])))])
 	# Default off: a second race without recording adds nothing.
 	var race2 := RoadRace.new()
@@ -755,6 +791,80 @@ func _race_integration() -> void:
 	print("INTEG after=%d ids=%s" % [fresh.recordings().size(), str(fresh.recordings().map(func(r: Dictionary) -> String: return str(r["recording_id"])))])
 	_expect(fresh.recordings().size() == before, "recording default off adds nothing")
 	_finish()
+
+func _client_lap_snapshot_checks(results_first: bool) -> void:
+	_wipe()
+	var store := _new_store()
+	var race := RoadRace.new()
+	race.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(race)
+	race.authority_game = false
+	race.ready_to_render = true
+	race.stage = RoadRace.Stage.RUNNING
+	race.id = 2
+	race.sim = RacerSim.new()
+	race.sim.target_laps = 1
+	race.pickups = NitroPickups.new()
+	race.add_child(race.pickups)
+	race.track = TrackCatalog.TRACKS[0].course.instantiate() as RaceTrack
+	race.add_child(race.track)
+	var local := RacerSim.Car.new()
+	local.spec = CarCatalog.CARS[0]
+	race.cars = {race.id: local}
+	race._rec_session = _make_session(store, "race", "client_lap_test")
+	race._record_enabled = true
+	var authority := RacerSim.Car.new()
+	authority.spec = local.spec
+	authority.started_lap = true
+	authority.lap_started_at = 4.5 * RacerSim.STEP
+	var command := RacerSim.neutral()
+	for sample_tick in range(1, 8):
+		race.elapsed = sample_tick * RacerSim.STEP
+		race._record_local_sample(command)
+	_client_test_snapshot(race, authority, 6)
+	for sample_tick in range(7, 22):
+		race.elapsed = sample_tick * RacerSim.STEP
+		race._record_local_sample(command)
+	var start := authority.lap_started_at
+	authority.laps = 1
+	authority.lap_started_at = 18.25 * RacerSim.STEP
+	authority.last_lap = authority.lap_started_at - start + 0.1
+	authority.finished_at = authority.lap_started_at
+	if results_first:
+		race.hud = RaceHUD.new()
+		race.add_child(race.hud)
+		race.show_results([{"id": race.id, "name": "客机", "time": authority.finished_at}])
+	_client_test_snapshot(race, authority, 20)
+	_client_test_snapshot(race, authority, 22)
+	race._rec_session.finish()
+	var rec_id := race._rec_session.current_recording_id()
+	var laps := store.laps_of_recording(rec_id)
+	_expect(laps.size() == 1, "client records exactly one lap from two distinct confirmed crossings")
+	if laps.size() == 1:
+		var lap: Dictionary = laps[0]
+		var official_us := 0 if results_first else roundi(authority.last_lap * 1000000.0)
+		_expect(lap["status"] == "complete" and int(lap["official_us"]) == official_us,
+			"client only publishes a lap time when the host provides it")
+		_expect(int(lap["lap_start_us"]) == roundi(start * 1000000.0)
+			and int(lap["lap_end_us"]) == roundi(authority.finished_at * 1000000.0),
+			"client keeps the host's fractional start and finish times")
+		var chunks := store.chunks_of_recording(rec_id)
+		var timed_ticks: Array = []
+		for meta: Dictionary in chunks:
+			if meta.get("lap_id") == lap["lap_id"]:
+				timed_ticks.append_array(range(int(meta["first_tick"]),
+					int(meta["first_tick"]) + int(meta["frame_count"])))
+		_expect(timed_ticks == range(5, 19), "client samples split at the host's lines and stop at the finish")
+	var boundaries := store.events_of_recording(rec_id).filter(func(e: Dictionary) -> bool:
+		return e["type"] == "lap_boundary")
+	_expect(boundaries.size() == (1 if results_first else 2), "only observed host snapshots emit lap boundary events")
+	root.remove_child(race)
+	race.queue_free()
+
+func _client_test_snapshot(race: RoadRace, car: RacerSim.Car, frame_tick: int) -> void:
+	race.accept_snapshot({"tick": frame_tick, "phase": RoadRace.Stage.RUNNING,
+		"countdown": 0.0, "time": frame_tick * RacerSim.STEP, "deadline": 0.0,
+		"cars": {race.id: car.serialize()}, "ack": {}, "pickups": PackedFloat32Array()})
 
 # ---- segment query ----------------------------------------------------------
 
@@ -1076,6 +1186,28 @@ func _package_extra_checks() -> void:
 			"local lap note survives re-import")
 		_expect(bool(target.lap(merge_lap2_id).get("favorite", false)),
 			"local lap favorite survives re-import")
+
+		var deleted_blocks := target.chunks_of_recording(rec_id).filter(func(meta: Dictionary) -> bool:
+			return meta["lap_id"] == merge_lap2_id)
+		_expect(not deleted_blocks.is_empty(), "re-import deletion fixture has original lap data")
+		_expect(target.execute_delete(target.delete_plan([merge_lap2_id], [], true)),
+			"delete the lap trace while retaining its official result")
+		var preview := ReplayPackage.preview(whole_path, target)
+		var summary: Dictionary = preview.get("summary", {})
+		_expect(bool(preview.get("ok", false)) and summary.get("locally_deleted_blocks", 0) == deleted_blocks.size()
+			and summary.get("new_blocks", -1) == 0, "backup preview acknowledges the locally deleted trace")
+		var reimport := ReplayPackage.import_package(whole_path, target)
+		_expect(bool(reimport.get("ok", false)) and reimport.get("added_blocks", -1) == 0,
+			"re-import does not recreate locally deleted blocks")
+		for meta: Dictionary in deleted_blocks:
+			_expect(target.chunk_bytes(rec_id, int(meta["chunk_no"])).is_empty(),
+				"the original deleted block remains absent on disk")
+		var deleted_lap: Dictionary = target.lap(merge_lap2_id)
+		var middle := (int(deleted_lap["lap_start_us"]) + int(deleted_lap["lap_end_us"])) / 2
+		_expect(bool(deleted_lap["trace_deleted"]) and int(deleted_lap["official_us"]) > 0,
+			"re-import preserves the local deletion and official time")
+		_expect(not PlaybackTrack.new(target, rec_id).pose_at(middle).get("ok", false),
+			"whole race still has a gap at the deleted lap")
 
 	# Conflict preflight must be all-or-nothing; "keep as copy" keeps both sides.
 	_wipe()

@@ -23,6 +23,7 @@ const DRIFT_SWITCH_TIME := 0.16
 const DRIFT_COAST_STEER := 0.04
 const DRIFT_TURN_SCALE := 0.78
 const RESPAWN_PENALTY := 1.0
+const RESPAWN_COOLDOWN := 1.2
 const WRECK_RECOVERY_SECONDS := 3.0
 const DAMAGE_SPEED_THRESHOLD := 3.5
 
@@ -407,7 +408,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 				car.nitro = 0.0 if car.spec.uses_overdrive() or car.aero else 0.32
 				if car.aero:
 					car.aero.pressure = 50.0
-				car.reset_until = elapsed + 1.2
+				car.reset_until = elapsed + RESPAWN_COOLDOWN
 		return false
 	if car.finished_at > 0.0:
 		car.velocity = car.velocity.move_toward(Vector3.ZERO, 8.0 * STEP)
@@ -430,7 +431,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		car.reset_seen = reset_token
 		if elapsed >= car.reset_until:
 			_place(car, car.safe_s, car.safe_lane)
-			car.reset_until = elapsed + 1.2
+			car.reset_until = elapsed + RESPAWN_COOLDOWN
 			car.penalty += RESPAWN_PENALTY
 			return false
 

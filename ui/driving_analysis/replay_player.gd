@@ -27,6 +27,7 @@ static func pose_in_chain(chains: Array, t_us: int) -> Dictionary:
 
 var _store: ReplayStore
 var _profile: DriverProfile
+var _settings: ReplaySettings
 var _spec: Dictionary = {}
 var _tracks: Array = []  # {label, color, chains:[PlaybackTrack], rig, dummy, origin_us, end_us, finished, visible_on}
 var _track_node: Node3D
@@ -34,7 +35,10 @@ var _camera: Camera3D
 var _clock_us := 0.0
 var _clock_min := 0.0
 var _clock_max := 1.0
-var _playing := false
+var _playing := false:
+	set(value):
+		_playing = value
+		_sync_music()
 var _speed_idx := 2
 var _cam_top := false
 var _follow_idx := 0
@@ -53,6 +57,12 @@ var _play_btn: Button
 var _legend: VBoxContainer
 var _legend_scroll: ScrollContainer
 var _follow_picker: OptionButton
+var _speed_picker: OptionButton
+var _music_button: Button
+var _music: AudioStreamPlayer
+var _data_toggle: Button
+var _data_panel: Control
+var _plot_panel: Control
 var _jump_row: HBoxContainer
 var _next_gap_btn: Button
 var _syncing_slider := false
@@ -71,6 +81,8 @@ func _ready() -> void:
 	_layer = CanvasLayer.new()
 	_layer.layer = 5
 	add_child(_layer)
+	_music = AudioStreamPlayer.new()
+	add_child(_music)
 	_build_ui()
 	_layer.visible = false
 	hide()
@@ -81,37 +93,58 @@ func _build_ui() -> void:
 		return
 	var ui := Control.new()
 	ui.name = "UI"
-	ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_layer.add_child(ui)
-	var top := HBoxContainer.new()
-	top.mouse_filter = Control.MOUSE_FILTER_STOP
-	ui.add_child(top)
-	RaceUI.anchors(top, Rect2(0, 0, 1, 0), Vector4(10, 8, -10, 56))
-	_back_button = RaceUI.button("← 返回分析", false, 44)
+	RaceUI.fit_android_safe_area(ui)
+	if OS.has_feature("android"):
+		get_viewport().size_changed.connect(RaceUI.fit_android_safe_area.bind(ui))
+	var chrome := Color(0.09, 0.085, 0.12, 0.92)
+	var header := RaceUI.surface(chrome, 6)
+	ui.add_child(header)
+	RaceUI.anchors(header, Rect2(0, 0, 1, 0), Vector4(14, 14, -14, 66))
+	var top := RaceUI.box_horizontal(8)
+	header.add_child(top)
+	_back_button = RaceUI.tab("← 返回分析")
 	_back_button.pressed.connect(close)
 	top.add_child(_back_button)
-	_title = RaceUI.label("", 22)
+	_title = RaceUI.label("", 20)
 	_title.clip_text = true
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_title)
-	_status = RaceUI.label("", 17, RaceUI.AMBER)
+	_status = RaceUI.label("", 15, RaceUI.AMBER)
 	top.add_child(_status)
-	var card := RaceUI.card(ui, Rect2(0, 0, 0, 0), Vector4(10, 64, 330, 484), 0.90, 12)
-	card.add_theme_constant_override("separation", 5)
-	var card_panel := card.get_parent().get_parent() as Control
-	if card_panel:
-		card_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.add_child(RaceUI.label("驾驶操作", 19, RaceUI.AMBER))
-	_follow_picker = OptionButton.new()
-	_follow_picker.custom_minimum_size = Vector2(280, 40)
-	_follow_picker.add_theme_font_override("font", RaceUI.body_font())
-	_follow_picker.add_theme_font_size_override("font_size", 16)
+	_follow_picker = RaceUI.picker("跟随车手", 190)
 	_follow_picker.item_selected.connect(func(i: int) -> void:
 		_follow_idx = i
 		_rebuild_input_plot()
 		_apply_clock(true))
-	card.add_child(_follow_picker)
+	_follow_picker.hide()
+	top.add_child(_follow_picker)
+	_cam_btn = RaceUI.tab("俯视")
+	_cam_btn.toggle_mode = true
+	_cam_btn.toggled.connect(_set_cam_top)
+	top.add_child(_cam_btn)
+	_music_button = RaceUI.tab("背景音乐")
+	_music_button.toggle_mode = true
+	_music_button.tooltip_text = "播放当前赛道的背景音乐"
+	_music_button.toggled.connect(func(on: bool) -> void:
+		if _settings:
+			_settings.replay_music_enabled = on
+			_settings.save_local()
+		_sync_music())
+	_music_button.hide()
+	top.add_child(_music_button)
+	_data_toggle = RaceUI.tab("驾驶操作")
+	_data_toggle.toggle_mode = true
+	_data_toggle.tooltip_text = "显示转向、油门、刹车和操作曲线"
+	_data_toggle.toggled.connect(_show_driving_data)
+	top.add_child(_data_toggle)
+	_data_panel = RaceUI.surface(chrome, 12)
+	ui.add_child(_data_panel)
+	RaceUI.anchors(_data_panel, Rect2(), Vector4(14, 76, 284, 76))
+	var card := RaceUI.box_vertical(5)
+	_data_panel.add_child(card)
+	card.add_child(RaceUI.label("驾驶操作", 18))
 	_steer_meter = InputMeter.new()
 	_steer_meter.caption = "转向"
 	_steer_meter.centered = true
@@ -140,49 +173,38 @@ func _build_ui() -> void:
 		chips.add_child(chip)
 		_chip_labels[str(item[0])] = chip
 	_legend_scroll = ScrollContainer.new()
-	_legend_scroll.custom_minimum_size.y = 100
+	_legend_scroll.custom_minimum_size.y = 96
 	_legend_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_legend_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	card.add_child(_legend_scroll)
 	_legend = RaceUI.box_vertical(2)
 	_legend.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_legend_scroll.add_child(_legend)
-	var bottom := VBoxContainer.new()
-	bottom.mouse_filter = Control.MOUSE_FILTER_STOP
-	bottom.add_theme_constant_override("separation", 6)
-	ui.add_child(bottom)
-	RaceUI.anchors(bottom, Rect2(0, 1, 1, 1), Vector4(10, -230, -10, -8))
-	var row := RaceUI.box_horizontal(7)
-	bottom.add_child(row)
-	_play_btn = RaceUI.button("⏸ 暂停", true, 44)
-	_play_btn.pressed.connect(_toggle_play)
-	row.add_child(_play_btn)
-	_jump_row = RaceUI.box_horizontal(7)
-	row.add_child(_jump_row)
-	_next_gap_btn = RaceUI.button("跳到下一段", false, 44)
-	_next_gap_btn.pressed.connect(_jump_next_gap)
-	_next_gap_btn.hide()
-	row.add_child(_next_gap_btn)
-	_time_label = RaceUI.label("0.000 s", 19, RaceUI.TEXT, true)
-	row.add_child(_time_label)
-	RaceUI.space(row, 1, true, true)
-	var speed_row := RaceUI.box_horizontal(4)
-	row.add_child(speed_row)
-	for i in SPEEDS.size():
-		var b := RaceUI.button(str(SPEEDS[i]) + "×", i == 2, 44)
-		b.custom_minimum_size.x = 58
-		var idx := i
-		b.pressed.connect(func() -> void: _set_speed(idx))
-		speed_row.add_child(b)
+	_plot_panel = RaceUI.surface(chrome, 6)
+	ui.add_child(_plot_panel)
+	RaceUI.anchors(_plot_panel, Rect2(0, 1, 1, 0), Vector4(14, -191, -14, -112))
 	_input_plot = InputPlot.new()
 	_input_plot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom.add_child(_input_plot)
+	_plot_panel.add_child(_input_plot)
+	var dock := RaceUI.surface(chrome, 8)
+	ui.add_child(dock)
+	RaceUI.anchors(dock, Rect2(0, 1, 1, 0), Vector4(14, -104, -14, -14))
+	var bottom := RaceUI.box_vertical(3)
+	dock.add_child(bottom)
 	_slider = HSlider.new()
 	_slider.min_value = 0.0
 	_slider.max_value = 1000000.0
 	_slider.step = 1000.0
-	_slider.custom_minimum_size.y = 44
+	_slider.custom_minimum_size.y = 24
 	_slider.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var rail := RaceUI.flat(RaceUI.EDGE, Color.TRANSPARENT, 4)
+	rail.content_margin_top = 3
+	rail.content_margin_bottom = 3
+	var played := rail.duplicate() as StyleBoxFlat
+	played.bg_color = RaceUI.AMBER
+	_slider.add_theme_stylebox_override("slider", rail)
+	_slider.add_theme_stylebox_override("grabber_area", played)
+	_slider.add_theme_stylebox_override("grabber_area_highlight", played)
 	_slider.value_changed.connect(func(v: float) -> void:
 		if _syncing_slider:
 			return
@@ -191,34 +213,57 @@ func _build_ui() -> void:
 		_play_btn.text = "▶ 播放"
 		_apply_clock())
 	bottom.add_child(_slider)
-	var row2 := RaceUI.box_horizontal(7)
-	bottom.add_child(row2)
-	var step_back := RaceUI.button("逐帧 −", false, 44)
+	var row := RaceUI.box_horizontal(6)
+	bottom.add_child(row)
+	_play_btn = RaceUI.button("⏸ 暂停", true, 40)
+	_play_btn.add_theme_font_size_override("font_size", 16)
+	_play_btn.custom_minimum_size.x = 88
+	_play_btn.pressed.connect(_toggle_play)
+	row.add_child(_play_btn)
+	var step_back := RaceUI.tab("−1 帧")
 	step_back.pressed.connect(func() -> void: _step(-1))
-	row2.add_child(step_back)
-	var step_fwd := RaceUI.button("逐帧 +", false, 44)
+	row.add_child(step_back)
+	var step_fwd := RaceUI.tab("+1 帧")
 	step_fwd.pressed.connect(func() -> void: _step(1))
-	row2.add_child(step_fwd)
-	var cam_btn := RaceUI.button("俯视镜头", false, 44)
-	cam_btn.toggle_mode = true
-	cam_btn.toggled.connect(func(on: bool) -> void: _set_cam_top(on))
-	_cam_btn = cam_btn
-	row2.add_child(cam_btn)
-	RaceUI.space(row2, 1, true, true)
+	row.add_child(step_fwd)
+	_jump_row = RaceUI.box_horizontal(4)
+	row.add_child(_jump_row)
+	_next_gap_btn = RaceUI.tab("跳到下一段")
+	_next_gap_btn.pressed.connect(_jump_next_gap)
+	_next_gap_btn.hide()
+	row.add_child(_next_gap_btn)
+	RaceUI.space(row, 0, true, true)
+	_time_label = RaceUI.label("0.000 s", 26, RaceUI.TEXT, true)
+	row.add_child(_time_label)
+	_speed_picker = RaceUI.picker("播放速度", 94)
+	for speed: float in SPEEDS:
+		_speed_picker.add_item(str(speed).trim_suffix(".0") + "×")
+	_speed_picker.item_selected.connect(_set_speed)
+	row.add_child(_speed_picker)
+	_show_driving_data(false)
 
-func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary) -> void:
+func _show_driving_data(visible_data: bool) -> void:
+	_data_panel.visible = visible_data
+	_plot_panel.visible = visible_data
+
+func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary, settings: ReplaySettings = null) -> void:
 	if not _open:
 		_previous_camera = get_viewport().get_camera_3d()
 	_clear_scene()
 	_store = store
 	_profile = profile
+	_settings = settings
 	_spec = spec
 	_open = true
 	show()
 	_layer.visible = true
 	_back_button.grab_focus()
 	_cam_top = false
-	_speed_idx = 2
+	_set_speed(2)
+	_follow_picker.hide()
+	_music_button.set_pressed_no_signal(settings.replay_music_enabled if settings else profile == null or profile.music_enabled)
+	_data_toggle.set_pressed_no_signal(false)
+	_show_driving_data(false)
 	if _cam_btn:
 		_cam_btn.set_pressed_no_signal(false)
 	_title.text = "正在准备回放…"
@@ -248,6 +293,7 @@ func close() -> void:
 	_previous_camera = null
 	_store = null
 	_profile = null
+	_settings = null
 	_spec = {}
 	closed.emit()
 
@@ -289,6 +335,13 @@ func _build() -> void:
 		_title.text = str(_spec.get("title", "回放"))
 		_status.text = "没有可回放的轨迹"
 		return
+	if course and course.music:
+		var soundtrack := course.music.duplicate() as AudioStreamOggVorbis
+		soundtrack.loop = true
+		soundtrack.loop_offset = 0.0
+		_music.stream = soundtrack
+		_music.volume_linear = db_to_linear(RaceSound.MUSIC_MAX_DB) * (_profile.music_volume if _profile else DriverProfile.MUSIC_VOLUME_DEFAULT)
+		_music_button.show()
 	if use_3d:
 		_track_node = course.course.instantiate() as Node3D
 		add_child(_track_node)
@@ -324,6 +377,8 @@ func _build() -> void:
 	for entry in _tracks:
 		_follow_picker.add_item(str(entry["label"]))
 	_follow_picker.select(_follow_idx)
+	_follow_picker.visible = _tracks.size() > 1
+	_legend_scroll.visible = _tracks.size() > 1
 	_rebuild_jump_row()
 	_rebuild_legend()
 	_clock_us = clampf(float(_spec.get("initial_clock_us", _clock_min)), _clock_min, _clock_max)
@@ -341,8 +396,11 @@ func _build() -> void:
 	_apply_clock(true)
 
 func _clear_scene() -> void:
+	_music.stop()
+	_music.stream = null
+	_music_button.hide()
 	for child in get_children():
-		if child != _layer:
+		if child != _layer and child != _music:
 			remove_child(child)
 			child.queue_free()
 	_tracks.clear()
@@ -351,6 +409,17 @@ func _clear_scene() -> void:
 	_rolls.clear()
 	_track_node = null
 	_camera = null
+
+func _sync_music() -> void:
+	if _music == null or _music.stream == null:
+		return
+	if not _open or not _music_button.button_pressed:
+		_music.stop()
+	elif _music.has_stream_playback():
+		_music.stream_paused = not _playing
+	elif _playing:
+		_music.stream_paused = false
+		_music.play()
 
 func _build_fallback_ground() -> void:
 	_track_node = Node3D.new()
@@ -493,14 +562,22 @@ func _build_race_multi() -> void:
 	var want_layout := int(_spec.get("layout_revision", -1))
 	var want_base := str(_spec.get("time_base", ""))
 	var filtered: Array = []
+	var seats := {}
 	for rec in recs:
+		if ReplayPackage.is_conflict_copy(rec):
+			continue
 		if not want_track.is_empty() and str(rec.get("track_id", "")) != want_track:
 			continue
 		if want_layout >= 0 and int(rec.get("layout_revision", 1)) != want_layout:
 			continue
 		if not want_base.is_empty() and str(rec.get("time_base", "")) != want_base:
 			continue
-		filtered.append(rec)
+		var slot := int(rec.get("participant_slot", 0))
+		var current: Dictionary = seats.get(slot, {})
+		if current.is_empty() or (bool(rec.get("driver_is_local", false)) \
+				and not bool(current.get("driver_is_local", false))):
+			seats[slot] = rec
+	filtered = seats.values()
 	recs = filtered
 	recs.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a.get("participant_slot", 0)) < int(b.get("participant_slot", 0)))
@@ -571,14 +648,14 @@ func _rebuild_jump_row() -> void:
 		child.queue_free()
 	var mode := str(_spec.get("mode", "lap"))
 	if mode == "segment":
-		var ja := RaceUI.button("跳 A", false, 44)
+		var ja := RaceUI.tab("跳 A")
 		ja.pressed.connect(func() -> void: _seek(0.0))
 		_jump_row.add_child(ja)
-		var jb := RaceUI.button("跳 B", false, 44)
+		var jb := RaceUI.tab("跳 B")
 		jb.pressed.connect(func() -> void: _seek(_clock_max))
 		_jump_row.add_child(jb)
 	elif not _boundaries.is_empty():
-		var jb2 := RaceUI.button("下一圈界", false, 44)
+		var jb2 := RaceUI.tab("下一圈界")
 		jb2.pressed.connect(_jump_next_boundary)
 		_jump_row.add_child(jb2)
 
@@ -708,6 +785,7 @@ func _toggle_play() -> void:
 
 func _set_speed(idx: int) -> void:
 	_speed_idx = idx
+	_speed_picker.select(idx)
 
 func _step(dir: int) -> void:
 	_playing = false
@@ -727,20 +805,27 @@ func _jump_next_boundary() -> void:
 	_seek(_clock_max)
 
 func _jump_next_gap() -> void:
-	var best := -1.0
+	var next := _next_playable_clock()
+	if next < INF:
+		_seek(next)
+
+func _next_playable_clock() -> float:
+	var best := INF
 	for entry in _tracks:
 		if not bool(entry.get("visible_on", true)):
 			continue
 		var chain: Array = entry["chains"]
-		var target := int(entry["origin_us"]) + int(_clock_us)
+		var origin := int(entry["origin_us"])
+		var target := origin + floori(_clock_us) + 1
+		var hold := int(entry.get("hold_us", -1))
 		for reader in chain:
-			var nxt := (reader as PlaybackTrack).next_covered_us(target + 1)
-			if nxt >= 0:
-				var cand := float(nxt - int(entry["origin_us"]))
-				if best < 0.0 or cand < best:
-					best = cand
-	if best >= 0.0:
-		_seek(best)
+			var nxt := (reader as PlaybackTrack).next_covered_us(target)
+			if nxt < 0 or (hold >= 0 and nxt > hold):
+				continue
+			var clock := float(nxt - origin)
+			if clock <= _clock_max:
+				best = minf(best, clock)
+	return best
 
 func _process(delta: float) -> void:
 	if not _open or _tracks.is_empty():
@@ -808,6 +893,7 @@ func _apply_clock(snap_camera := false) -> void:
 			_playing = false
 			_play_btn.text = "▶ 播放"
 		_status.text = "当前段无画面"
+		_next_gap_btn.disabled = _next_playable_clock() == INF
 		_next_gap_btn.show()
 	elif _clock_us <= _clock_min + 1.0 and str(_spec.get("mode", "")) == "segment":
 		_status.text = "预卷中"

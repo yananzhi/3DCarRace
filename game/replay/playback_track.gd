@@ -6,7 +6,6 @@ extends RefCounted
 ## {"ok":false, "gap":true} so callers can hide the car instead of smearing.
 ## Times are integer microseconds on the recording's race/elapsed timeline.
 
-const SEEK_TOLERANCE_US := 200000
 const FRAME_TOLERANCE_US := 20000
 
 var store: ReplayStore
@@ -20,6 +19,13 @@ func _init(p_store: ReplayStore, recording_id: String) -> void:
 	# Read-only views: query/playback may construct thousands of readers.
 	recording = p_store.recording_view(recording_id)
 	_metas = p_store.chunks_of_recording_view(recording_id)
+	for i in range(1, _metas.size()):
+		if int(_metas[i]["first_tick"]) < int(_metas[i - 1]["first_tick"]):
+			# Older client revisions sometimes left out-of-order chunk numbers.
+			_metas = _metas.duplicate()
+			_metas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return int(a["first_tick"]) < int(b["first_tick"]))
+			break
 
 func recording_id() -> String:
 	return str(recording.get("recording_id", ""))
@@ -37,13 +43,17 @@ func end_us() -> int:
 func coverage() -> Array:
 	# [[t0,t1], ...] continuous covered intervals in us.
 	var out: Array = []
+	var last_tick := -2
 	for meta in _metas:
 		var t0 := int(meta["t0_us"])
 		var t1 := int(meta["t1_us"])
-		if not out.is_empty() and t0 <= int(out.back()[1]) + SEEK_TOLERANCE_US:
+		var first_tick := int(meta["first_tick"])
+		var end_tick := first_tick + int(meta["frame_count"]) - 1
+		if not out.is_empty() and first_tick <= last_tick + 1:
 			out.back()[1] = maxi(int(out.back()[1]), t1)
 		else:
 			out.append([t0, t1])
+		last_tick = maxi(last_tick, end_tick)
 	return out
 
 func has_gap_between(a_us: int, b_us: int) -> bool:
@@ -56,7 +66,7 @@ func has_gap_between(a_us: int, b_us: int) -> bool:
 
 func next_covered_us(after_us: int) -> int:
 	for span in coverage():
-		if int(span[1]) > after_us:
+		if int(span[1]) >= after_us:
 			return maxi(after_us, int(span[0]))
 	return -1
 
@@ -154,6 +164,9 @@ func pose_at(t_us: int) -> Dictionary:
 	if t_us < first_us - FRAME_TOLERANCE_US or t_us > last_us + FRAME_TOLERANCE_US:
 		return gap
 	var tickf := ReplayChunkCodec.us_to_tick(t_us)
+	var nearest_tick := roundi(tickf)
+	if ReplayChunkCodec.tick_to_us(nearest_tick) == t_us:
+		tickf = float(nearest_tick)
 	var base_tick := int(floor(tickf))
 	var meta := _meta_at_tick(base_tick)
 	if meta.is_empty():
@@ -179,12 +192,11 @@ func pose_at(t_us: int) -> Dictionary:
 		b = frames[idx + 1]
 	elif tickf > float(int(a["tick"])):
 		# Seam: look into the next chunk for the interpolation partner.
-		var no := int(meta["chunk_no"])
-		var next := chunk_frames(no + 1)
-		if not next.is_empty() and int(next[0]["tick"]) == int(a["tick"]) + 1:
-			b = next[0]
-		else:
-			alpha = 0.0
+		var next_meta := _meta_at_tick(base_tick + 1)
+		if not next_meta.is_empty():
+			var next := chunk_frames(int(next_meta["chunk_no"]))
+			if not next.is_empty() and int(next[0]["tick"]) == base_tick + 1:
+				b = next[0]
 	var discontinuous := false
 	if a != b:
 		var pa: Vector3 = a["pos"]

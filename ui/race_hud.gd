@@ -460,23 +460,24 @@ func _update_health(car: RacerSim.Car) -> void:
 func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = []) -> void:
 	if overlay:
 		clear_overlay()
-	_overlay_base("比赛菜单")
-	var content: VBoxContainer = overlay.get_child(1)
+	var content := _overlay_base("比赛菜单")
 	content.add_theme_constant_override("separation", 8)
 	if online:
 		content.add_child(RaceUI.label("联机比赛仍在进行。", 16, RaceUI.SUBTLE))
+	_overlay_button(content, "继续比赛", "continue", true)
 	if touch:
 		content.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
-	var extra_grid := GridContainer.new()
-	extra_grid.columns = 2
-	extra_grid.add_theme_constant_override("h_separation", 8)
-	extra_grid.add_theme_constant_override("v_separation", 8)
-	content.add_child(extra_grid)
-	for entry in extra_actions:
-		var row: Dictionary = entry
-		var btn := _overlay_button(extra_grid, str(row.get("text", "")), str(row.get("event", "")))
-		btn.disabled = bool(row.get("disabled", false))
-	_overlay_button(content, "继续比赛", "continue", true)
+	if not extra_actions.is_empty():
+		RaceUI.line(content)
+		var extra_grid := GridContainer.new()
+		extra_grid.columns = 2
+		extra_grid.add_theme_constant_override("h_separation", 8)
+		extra_grid.add_theme_constant_override("v_separation", 8)
+		content.add_child(extra_grid)
+		for row: Dictionary in extra_actions:
+			var btn := _overlay_button(extra_grid, str(row.get("text", "")), str(row.get("event", "")))
+			btn.disabled = bool(row.get("disabled", false))
+	RaceUI.line(content)
 	var normal_grid := GridContainer.new()
 	normal_grid.columns = 2
 	normal_grid.add_theme_constant_override("h_separation", 8)
@@ -498,9 +499,8 @@ func set_body_damage(enabled: bool) -> void:
 func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable,
 		damage_enabled: bool, on_damage_changed: Callable) -> void:
 	clear_overlay()
-	_overlay_base("设置")
+	var content := _overlay_base("设置")
 	settings_open = true
-	var content: VBoxContainer = overlay.get_child(1)
 	var music := CheckButton.new()
 	music.text = "背景音乐"
 	music.button_pressed = profile.music_enabled
@@ -541,27 +541,35 @@ func show_keyboard_steering(profile: DriverProfile) -> void:
 func show_results(order: Array, id: int, host: bool, analyze := false, practice := false) -> void:
 	if overlay:
 		clear_overlay()
-	_overlay_base("比赛结果")
-	var content: VBoxContainer = overlay.get_child(1)
+	var content := _overlay_base("比赛结果")
 	for i in range(order.size()):
 		var row: Dictionary = order[i]
 		var line := RaceUI.box_horizontal(10)
-		content.add_child(line)
+		var card := RaceUI.surface(RaceUI.ACTIVE if row["id"] == id else RaceUI.FIELD, 6)
+		content.add_child(card)
+		card.add_child(line)
 		var id_label := "%02d" % (i + 1) if row["time"] > 0.0 else "—"
 		line.add_child(RaceUI.label(id_label, 22, RaceUI.AMBER, true))
-		line.add_child(RaceUI.label(row["name"], 18, RaceUI.AMBER if row["id"] == id else RaceUI.TEXT))
-		RaceUI.space(line, 0, true, true)
+		var name_label := RaceUI.label(row["name"], 17)
+		name_label.clip_text = true
+		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(name_label)
 		line.add_child(RaceUI.label(RaceUI.clock_label(row["time"]) if row["time"] > 0.0 else "未完赛", 18))
+	if not order.is_empty():
+		RaceUI.line(content)
 	if analyze:
 		_overlay_button(content, "分析本次", "analyze_last", true)
-		_overlay_button(content, "导出我的记录", "export_last")
+	var actions := RaceUI.flow(6)
+	content.add_child(actions)
+	if analyze:
+		_overlay_button(actions, "导出我的记录", "export_last")
 	if practice:
-		_overlay_button(content, "返回首页", "leave")
+		_overlay_button(actions, "返回首页", "leave", not analyze)
 	else:
-		_overlay_button(content, "返回房间" if host else "等待房主返回房间…", "room", host).disabled = not host
-		_overlay_button(content, "退出房间", "leave")
+		_overlay_button(actions, "返回房间" if host else "等待房主返回房间…", "room", host and not analyze).disabled = not host
+		_overlay_button(actions, "退出房间", "leave")
 
-func _overlay_base(title: String) -> void:
+func _overlay_base(title: String) -> VBoxContainer:
 	if touch:
 		touch.hide()
 	if _drift_help_button:
@@ -571,18 +579,28 @@ func _overlay_base(title: String) -> void:
 	add_child(layer)
 	layer.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	var curtain := ColorRect.new()
-	curtain.color = Color("#be151019")
+	curtain.color = Color(0.05, 0.045, 0.075, 0.72)
 	layer.add_child(curtain)
 	curtain.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	var content := RaceUI.box_vertical(13)
-	layer.add_child(content)
-	RaceUI.anchors(content, Rect2(0.335, 0.19, 0.33, 0.0))
-	content.add_child(RaceUI.label(title, 37, RaceUI.TEXT))
+	var center := CenterContainer.new()
+	layer.add_child(center)
+	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel := RaceUI.surface(Color(0.10, 0.095, 0.13, 0.96), 18)
+	panel.custom_minimum_size.x = 490
+	center.add_child(panel)
+	var content := RaceUI.box_vertical(8)
+	panel.add_child(content)
+	content.add_child(RaceUI.label(title, 28))
 	RaceUI.line(content)
 	overlay = layer
+	return content
 
 func _overlay_button(content: Container, text: String, event: String, primary := false) -> Button:
-	var item := RaceUI.button(text, primary)
+	var item := RaceUI.button(text, primary, 41)
+	item.add_theme_font_size_override("font_size", 16)
+	if content is GridContainer:
+		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_child(item)
 	item.pressed.connect(func() -> void: action.emit(event))
 	return item

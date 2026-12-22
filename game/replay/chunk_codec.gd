@@ -12,6 +12,7 @@ const MAGIC := "DRB1"
 const VERSION := 1
 const STRIDE := 40
 const HEADER_BYTES := 30
+const HEADER_CRC_OFFSET := 26
 const MAX_FRAMES := 120
 const MAX_PAYLOAD := 4800
 const MAX_DELTA_STREAM := 8192
@@ -349,7 +350,7 @@ static func encode(frames: Array) -> PackedByteArray:
 	out.encode_u16(16, count)
 	out.encode_u32(18, count * STRIDE)
 	out.encode_u32(22, best_payload.size())
-	out.encode_u32(26, crc32(decoded))
+	out.encode_u32(HEADER_CRC_OFFSET, crc32(decoded))
 	out.append_array(best_payload)
 	return out
 
@@ -366,7 +367,7 @@ static func decode(block: PackedByteArray) -> Dictionary:
 	var frame_count := block.decode_u16(16)
 	var decoded_bytes := block.decode_u32(18)
 	var payload_bytes := block.decode_u32(22)
-	var expected_crc := block.decode_u32(26)
+	var expected_crc := block.decode_u32(HEADER_CRC_OFFSET)
 	if frame_count < 1 or frame_count > MAX_FRAMES or decoded_bytes != frame_count * STRIDE:
 		return bad
 	if payload_bytes > MAX_PAYLOAD or HEADER_BYTES + payload_bytes > block.size():

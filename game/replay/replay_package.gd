@@ -11,6 +11,8 @@ const MINOR := 1
 const HEADER_BYTES := 16
 
 static func can_merge(a: Dictionary, b: Dictionary) -> bool:
+	if is_conflict_copy(a) or is_conflict_copy(b):
+		return false
 	var race_id := str(a.get("race_id", ""))
 	if race_id.is_empty() or race_id != str(b.get("race_id", "")):
 		return false
@@ -30,10 +32,13 @@ static func can_merge(a: Dictionary, b: Dictionary) -> bool:
 
 static func race_session_key(rec: Dictionary) -> String:
 	var race_id := str(rec.get("race_id", ""))
-	if race_id.is_empty():
+	if race_id.is_empty() or is_conflict_copy(rec):
 		return ""
 	return "%s|%s@%d|%s" % [race_id, str(rec.get("track_id", "")),
 		int(rec.get("layout_revision", 1)), str(rec.get("time_base", ""))]
+
+static func is_conflict_copy(rec: Dictionary) -> bool:
+	return not str(rec.get("source_recording_id", "")).is_empty()
 
 static func shadow_eligibility(store: ReplayStore, lap_id: String) -> Dictionary:
 	var lap := store.lap(lap_id)
@@ -113,7 +118,7 @@ static func export_package(store: ReplayStore, recording_ids: Array, path: Strin
 				prefix_lap_starts[str(row.get("lap_id", ""))] = int(row.get("lap_start_us", 0))
 		for ev in store.events_of_recording(str(rec_id)):
 			manifest["events"].append((ev as Dictionary).duplicate(true))
-		for meta in store.chunks_of_recording(str(rec_id)):
+		for meta in store.chunks_of_recording_view(rec_id):
 			if not lap_ids.is_empty():
 				var meta_lap := str(meta.get("lap_id", ""))
 				var include := selected_lap_ids.has(meta_lap)
@@ -290,6 +295,7 @@ static func preview(path: String, store: ReplayStore) -> Dictionary:
 	var manifest: Dictionary = read["manifest"]
 	var summary := {"recordings": [], "blocks": int((manifest["blocks"] as Array).size()),
 		"new_recordings": 0, "duplicate_blocks": 0, "new_blocks": 0, "conflicts": [],
+		"locally_deleted_blocks": 0,
 		"new_laps": 0, "laps": (manifest.get("laps", []) as Array).size()}
 	var blobs: Array = read["blobs"]
 	var existing_by_rec := {}
@@ -305,7 +311,9 @@ static func preview(path: String, store: ReplayStore) -> Dictionary:
 		var chunk_no := int(entry["chunk_no"])
 		var key := "%s|%d" % [rid, chunk_no]
 		var known: Dictionary = existing_by_rec.get(rid, {})
-		if not known.has(chunk_no):
+		if _is_locally_deleted_block(store, entry):
+			summary["locally_deleted_blocks"] += 1
+		elif not known.has(chunk_no):
 			summary["new_blocks"] += 1
 		else:
 			var have := store.chunk_bytes_by_meta(known[chunk_no])
@@ -372,6 +380,8 @@ static func import_package(path: String, store: ReplayStore,
 			return int(a["chunk_no"]) < int(b["chunk_no"]))
 		var conflict_keys: Array = []
 		for e in my_entries:
+			if _is_locally_deleted_block(store, e):
+				continue
 			var key := "%s|%d" % [rec_id, int(e["chunk_no"])]
 			var have := store.chunk_bytes(rec_id, int(e["chunk_no"]))
 			var blob: PackedByteArray = blob_by_key[key]
@@ -416,6 +426,9 @@ static func import_package(path: String, store: ReplayStore,
 		var target_rec_id := str(target_rec.get("recording_id", ""))
 		var fresh: Array = []
 		for e in my_entries:
+			if not copying and _is_locally_deleted_block(store, e):
+				done["skipped_blocks"] += 1
+				continue
 			var key := "%s|%d" % [rec_id, int(e["chunk_no"])]
 			var have := store.chunk_bytes(rec_id, int(e["chunk_no"]))
 			if copying or have.is_empty():
@@ -460,6 +473,10 @@ static func import_package(path: String, store: ReplayStore,
 		done["added_blocks"] = 0
 		return done
 	return done
+
+static func _is_locally_deleted_block(store: ReplayStore, entry: Dictionary) -> bool:
+	var lap := store.lap_view(str(entry.get("lap_id", "")))
+	return bool(lap.get("trace_deleted", false)) and lap.get("recording_id") == entry["recording_id"]
 
 static func _merge_import_recording(existing: Dictionary, imported: Dictionary) -> Dictionary:
 	var target := existing.duplicate(true)

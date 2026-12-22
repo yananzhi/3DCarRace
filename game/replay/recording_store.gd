@@ -949,7 +949,14 @@ func laps_of_recording_view(recording_id: String) -> Array:
 
 func chunks_of_recording_view(recording_id: String) -> Array:
 	_ensure()
-	return _chunks_by_rec.get(recording_id, []) as Array
+	var chunks: Array = _chunks_by_rec.get(recording_id, [])
+	for lap_row: Dictionary in _laps_by_rec.get(recording_id, []):
+		if bool(lap_row.get("trace_deleted", false)):
+			# Older imports could reinsert chunks for a locally deleted lap.
+			return chunks.filter(func(meta: Dictionary) -> bool:
+				var lap: Dictionary = _laps.get(str(meta.get("lap_id", "")), {})
+				return not bool(lap.get("trace_deleted", false)))
+	return chunks
 
 func events_of_recording_view(recording_id: String) -> Array:
 	_ensure()

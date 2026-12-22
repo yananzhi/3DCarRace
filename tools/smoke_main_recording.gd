@@ -53,7 +53,11 @@ func _run() -> void:
 	await process_frame
 	print("MAINSMOKE practice_page=%s record_default=%s" % [
 		game.page, str(game.pending_record_practice)])
-	game.choose("practice_record_toggle", true)
+	var record_toggles := game.menu.find_children("*", "CheckButton", true, false).filter(
+		func(node: CheckButton) -> bool: return node.text == "记录本次驾驶")
+	var record_control_ok := record_toggles.size() == 1 and not game.pending_record_practice
+	if record_control_ok:
+		(record_toggles[0] as CheckButton).button_pressed = true
 	print("MAINSMOKE record_toggle=%s" % str(game.pending_record_practice))
 	game.choose("practice_shadow", lap_id)
 	await process_frame
@@ -66,7 +70,7 @@ func _run() -> void:
 		await process_frame
 	var ghost_ok := game.race != null and not game.race._shadow_lap.is_empty() \
 		and not (game.race._shadow_frames as Array).is_empty()
-	var ok := game.race != null and game.race._record_enabled \
+	var ok := record_control_ok and game.race != null and game.race._record_enabled \
 		and game.race._shadow_wanted_lap_id == lap_id \
 		and game.race._rec_store_override == game.replay_store and ghost_ok
 	print("MAINSMOKE race=%s record=%s shadow=%s shared=%s" % [
@@ -81,6 +85,7 @@ func _run() -> void:
 	print("MAINSMOKE %s" % ("OK" if ok else "FAIL"))
 	root.remove_child(game)
 	game.queue_free()
+	await process_frame
 	await process_frame
 	_restore(SETTINGS_PATH, settings_backup)
 	_restore(PROFILE_PATH, profile_backup)
@@ -98,7 +103,7 @@ func _analysis_roundtrip(game: DuskGame, lap: Dictionary) -> bool:
 			break
 	await process_frame
 	var analysis := game.analysis_ui
-	if game.page != "analysis" or not analysis or game.race or game.menu.visible:
+	if game.page != "analysis" or not analysis or game.race or game.showroom or (game.menu and game.menu.visible):
 		return false
 	var scoped := analysis._detail_lap_id == str(lap["lap_id"])
 	analysis._show_tab("storage")
@@ -110,25 +115,40 @@ func _analysis_roundtrip(game: DuskGame, lap: Dictionary) -> bool:
 	var home_returned := game.page == "home" and game.menu.visible and game.analysis_ui == null
 	await process_frame
 	home_returned = home_returned and not is_instance_valid(analysis)
+	var old_showroom := game.showroom
+	game.replay_settings.replay_music_enabled = true
 	game.choose("analysis")
 	await process_frame
 	analysis = game.analysis_ui
 	var reopened := analysis._lib_box.is_visible_in_tree() and analysis._detail_lap_id.is_empty() \
-		and analysis._topn == 5 and not analysis._player._layer.visible
+		and analysis._topn == 5 and not analysis._player._layer.visible \
+		and game.showroom == null and not is_instance_valid(old_showroom)
 	for node in analysis._list_box.find_children("*", "Button", true, false):
 		if node.text == "回放":
 			node.pressed.emit()
 			break
 	await process_frame
-	var replay_opened := analysis._player.is_open()
+	var player := analysis._player
+	var replay_opened := player.is_open() and root.get_camera_3d() == player._camera and game.showroom == null
+	var track_music := TrackCatalog.get_track("twilight_ridge").music
+	var music_ok := player._music_button.visible and player._music.playing \
+		and is_equal_approx(player._music.stream.get_length(), track_music.get_length())
+	player._toggle_play()
+	music_ok = music_ok and player._music.stream_paused
+	player._music_button.button_pressed = false
+	await process_frame
+	var reloaded := ReplaySettings.new()
+	reloaded.load_local()
+	music_ok = music_ok and not player._music.playing and not reloaded.replay_music_enabled
 	game._back()
-	var replay_closed := game.page == "analysis" and not analysis._player.is_open() \
-		and root.get_camera_3d() == game.showroom.camera
+	var replay_closed := game.page == "analysis" and not player.is_open() \
+		and player._music.stream == null and root.get_camera_3d() == null
 	game._back()
-	home_returned = home_returned and game.page == "home" and game.menu.is_visible_in_tree()
+	home_returned = home_returned and game.page == "home" and game.menu.is_visible_in_tree() and game.showroom != null
+	print("MAINSMOKE track music toggles and saves outside the recording=%s" % str(music_ok))
 	print("MAINSMOKE scoped=%s modal_closed=%s home_returned=%s reopened=%s replay_opened=%s replay_closed=%s"
 		% [scoped, modal_closed, home_returned, reopened, replay_opened, replay_closed])
-	return scoped and modal_closed and home_returned and reopened and replay_opened and replay_closed
+	return scoped and modal_closed and home_returned and reopened and replay_opened and replay_closed and music_ok
 
 func _frame(tick: int, x: float) -> Dictionary:
 	return {"tick": tick, "pos": Vector3(x, 0, 0), "quat": Quaternion.IDENTITY,

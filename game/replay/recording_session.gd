@@ -4,6 +4,7 @@ extends RefCounted
 ## step through on_physics_sample and lap boundaries through on_lap_boundary.
 ## Frames seal into independent <=2s blocks; sealed blocks commit in batches
 ## (default every 10s, configurable 2-30s, effective for the next recording).
+## Practice keeps encoded blocks in memory and commits only after a timed lap finishes.
 ## Pending data is capped (default 1 MiB): when a commit keeps failing and the
 ## buffer stays over the cap, recording stops and keeps committed coverage.
 
@@ -11,6 +12,7 @@ signal state_changed(text: String)
 signal saved_notice(text: String)
 
 const CHUNK_FRAMES := 120
+const MAX_PRACTICE_LAP_BYTES := 16 * 1024 * 1024
 const TELEPORT_METERS := 12.0
 
 ## Frame status bits. Inputs are kept apart from vehicle state so the replay
@@ -39,6 +41,7 @@ var _buffer_cap := 1024 * 1024
 var _started_at_tick := 0
 
 var _recording: Dictionary = {}
+var _last_saved_practice_id := ""
 var _current_lap: Dictionary = {}
 var _phase := ""  # runup | lap | trip
 var _timed_lap_number := 0
@@ -109,8 +112,9 @@ static func _clock(us: int) -> String:
 func begin() -> void:
 	# Start now. Practice begins with the run-up (start lap), race/free-flight
 	# begin at the green light. Call once when RUNNING starts.
-	if state == State.RECORDING:
+	if state == State.RECORDING or not _retry_pending_tail():
 		return
+	_awaiting_next_lap = {}
 	stop_at_lap_end = false
 	_seconds_since_commit = 0.0
 	_pending_bytes = 0
@@ -139,7 +143,7 @@ func begin() -> void:
 
 func reserve_next_lap() -> void:
 	# Practice only: start recording at the next formal start/finish crossing.
-	if mode() != "practice" or state == State.RECORDING:
+	if mode() != "practice" or state == State.RECORDING or not _retry_pending_tail():
 		return
 	state = State.WAITING_START
 	state_changed.emit(status_text())
@@ -198,8 +202,8 @@ func _new_recording(kind: String) -> void:
 		"note_local": "",
 		"content_rev": 0,
 	}
-	# Register immediately so created chunks/laps always belong to a known recording.
-	store.commit_batch({"recording": _recording, "laps": [], "chunks": [], "events": []})
+	if kind != "practice_lap":
+		store.commit_batch({"recording": _recording, "laps": [], "chunks": [], "events": []})
 
 func _new_lap(lap_number: int, has_prefix: bool, start_anchor: Dictionary) -> Dictionary:
 	var lap_id := ReplayStore.new_id("lap")
@@ -253,7 +257,9 @@ static func make_frame(car: RacerSim.Car, command: Array, track: RaceTrack, elap
 		status |= STATUS_SERVICE_BRAKE
 	if command.size() > 5 and bool(command[5]):
 		status |= STATUS_LAMPS
-	if command.size() > 6 and int(command[6]) != 0:
+	# A reset token stays in later commands. The simulation stamps the frame that actually resets.
+	if command.size() > 6 and int(command[6]) > 0 \
+			and is_equal_approx(car.reset_until - elapsed, RacerSim.RESPAWN_COOLDOWN):
 		status |= STATUS_RESET
 	if car.drifting:
 		status |= STATUS_DRIFT
@@ -347,9 +353,13 @@ func on_physics_sample(frame: Dictionary) -> void:
 	_last_tick = tick
 	_last_pos = pos
 	_has_last_pos = true
-	_seconds_since_commit += RacerSim.STEP
 	if _current_frames.size() >= CHUNK_FRAMES:
 		_seal_chunk(false, "")
+	if mode() == "practice":
+		if _pending_bytes > MAX_PRACTICE_LAP_BYTES:
+			_finish_current("interrupted", "录制过长，未保存本圈。")
+		return
+	_seconds_since_commit += RacerSim.STEP
 	if _seconds_since_commit >= _commit_interval_s:
 		_commit_pending()
 	if _pending_bytes > _buffer_cap:
@@ -372,14 +382,22 @@ func replace_sample(frame: Dictionary) -> bool:
 			return true
 	for entry in _pending_chunks:
 		var frames: Array = entry["frames"]
+		var old_meta: Dictionary = entry["meta"]
+		if frames.is_empty():
+			var first := int(old_meta["first_tick"])
+			if tick < first or tick >= first + int(old_meta["frame_count"]):
+				continue
+			frames = ReplayChunkCodec.decode(entry["bytes"]).get("frames", [])
 		for i in frames.size():
 			if int(frames[i]["tick"]) == tick:
 				frames[i] = frame
 				# Chunk is uncommitted: refresh its encoded bytes/bbox.
 				var encoded := ReplayChunkCodec.encode(frames)
+				_pending_bytes += encoded.size() - (entry["bytes"] as PackedByteArray).size()
 				entry["bytes"] = encoded
-				entry["meta"] = _chunk_meta(frames, str(entry["meta"].get("gap_reason", "")),
-					str(entry["meta"].get("lap_id", "")))
+				entry["meta"] = _chunk_meta(frames, str(old_meta.get("gap_reason", "")),
+					str(old_meta.get("lap_id", "")), int(old_meta["chunk_no"]),
+					encoded.decode_u32(ReplayChunkCodec.HEADER_CRC_OFFSET))
 				if tick == _last_tick:
 					_last_pos = frame["pos"]
 					_has_last_pos = true
@@ -448,8 +466,8 @@ func _practice_boundary(anchor: Dictionary, info: Dictionary) -> void:
 	_seal_chunk(true, "")
 	_complete_lap(anchor, info, "complete")
 	var stop := stop_at_lap_end
-	_finish_current("complete", "")
-	if stop:
+	var saved := _finish_current("complete", "")
+	if stop or not saved:
 		return
 	_timed_lap_number += 1
 	_phase = "lap"
@@ -457,17 +475,23 @@ func _practice_boundary(anchor: Dictionary, info: Dictionary) -> void:
 
 func _race_boundary(anchor: Dictionary, info: Dictionary) -> void:
 	_seal_chunk(true, "")
+	var completed := int(info.get("completed_laps", 0))
+	var finished := float(info.get("finished_at_s", 0.0)) > 0.0
 	if _phase == "trip" and _current_lap_id.is_empty():
-		# First formal crossing starts timed lap 1; run-up stays in the race record.
-		_new_lap(0, true, anchor)
+		if finished:
+			_finish_current("complete", "")
+			return
+		# A late client may first see a later official crossing.
+		_timed_lap_number = completed
+		_new_lap(completed, completed == 0, anchor)
 		_phase = "lap"
 		return
-	_complete_lap(anchor, info, "complete")
-	var finished := float(info.get("finished_at_s", 0.0)) > 0.0
+	var status := "complete" if completed == _timed_lap_number + 1 else "incomplete"
+	_complete_lap(anchor, info, status)
 	if finished:
 		_finish_current("complete", "")
 		return
-	_timed_lap_number += 1
+	_timed_lap_number = completed
 	_new_lap(_timed_lap_number, false, anchor)
 
 func _complete_lap(anchor: Dictionary, info: Dictionary, status: String) -> void:
@@ -501,19 +525,20 @@ func finish(info: Dictionary = {}) -> void:
 	# Race over / player finished or retired: tail-commit everything pending.
 	_awaiting_next_lap = {}
 	if state != State.RECORDING:
+		_retry_pending_tail()
 		return
 	if mode() == "race":
+		var finish_time := float(info.get("finished_at_s", 0.0))
 		_seal_chunk(true, "")
 		if not _current_lap.is_empty():
-			if int(_current_lap.get("lap_start_us", 0)) > 0 or not _current_frames.is_empty():
-				var anchor := _frames_tail_anchor()
-				_complete_lap(anchor, info, "incomplete" if float(info.get("finished_at_s", 0.0)) <= 0.0 else "complete")
-		_finish_current("complete" if float(info.get("finished_at_s", 0.0)) > 0.0 or str(info.get("status", "")) == "complete" else "stopped_early", "")
-	elif mode() == "practice" and _phase == "lap":
-		_seal_chunk(true, "")
-		if not _current_lap.is_empty():
-			_complete_lap(_frames_tail_anchor(), info, "incomplete")
-		_finish_current("incomplete", "")
+			var anchor := _frames_tail_anchor()
+			var complete := finish_time > 0.0 and int(info.get("completed_laps", _timed_lap_number + 1)) == _timed_lap_number + 1
+			if finish_time > 0.0:
+				anchor["t_us"] = roundi(finish_time * 1000000.0)
+				anchor["tick"] = finish_time / RacerSim.STEP
+			_complete_lap(anchor, info, "complete" if complete else "incomplete")
+		var finished := finish_time > 0.0 or str(info.get("status", "")) == "complete"
+		_finish_current("complete" if finished else "stopped_early", "")
 	else:
 		_finish_current("incomplete", "")
 
@@ -530,10 +555,23 @@ func _frames_tail_anchor() -> Dictionary:
 		"prog_cm": int(last.get("prog_cm", ReplayChunkCodec.PROGRESS_UNKNOWN)),
 		"speed_kph": 0.0}
 
-func _finish_current(status: String, notice: String) -> void:
+func _finish_current(status: String, notice: String) -> bool:
+	if mode() == "practice" and status != "complete":
+		_recording.clear()
+		_current_lap.clear()
+		_current_lap_id = ""
+		_current_frames.clear()
+		_pending_chunks.clear()
+		_pending_lap_upserts.clear()
+		_pending_events.clear()
+		_pending_bytes = 0
+		state = State.OFF
+		stop_at_lap_end = false
+		saved_notice.emit(notice if not notice.is_empty() else "本圈未完成，未保存。")
+		state_changed.emit("")
+		return true
 	_seal_chunk(true, "")
-	# A stopped lap still has playable coverage up to its last sample. Race
-	# recordings keep the whole timeline; practice closes the current lap.
+	# Keep the whole timeline when a race recording is stopped mid-lap.
 	if not _current_lap.is_empty():
 		_complete_lap(_frames_tail_anchor(), {}, "incomplete")
 	_recording["status"] = status
@@ -552,6 +590,10 @@ func _finish_current(status: String, notice: String) -> void:
 	else:
 		saved_notice.emit("仅保存到 " + _clock(last_commit_us))
 	state_changed.emit("")
+	return ok
+
+func _retry_pending_tail() -> bool:
+	return last_error.is_empty() or _commit_pending(true)
 
 func _saved_text(status: String) -> String:
 	if mode() == "free_flight":
@@ -586,7 +628,7 @@ func _add_event(tick: int, kind: String, data: Dictionary) -> void:
 		"recording_id": str(_recording.get("recording_id", "")),
 		"tick": tick, "t_us": ReplayChunkCodec.tick_to_us(tick), "type": kind, "data": data})
 
-func _chunk_meta(frames: Array, gap_reason: String, lap_id: String) -> Dictionary:
+func _chunk_meta(frames: Array, gap_reason: String, lap_id: String, chunk_no: int, crc: int) -> Dictionary:
 	var lo := Vector3(INF, INF, INF)
 	var hi := Vector3(-INF, -INF, -INF)
 	var prog_lo := 0
@@ -607,7 +649,7 @@ func _chunk_meta(frames: Array, gap_reason: String, lap_id: String) -> Dictionar
 				prog_hi = maxi(prog_hi, pc)
 	return {
 		"recording_id": str(_recording.get("recording_id", "")),
-		"chunk_no": _next_chunk_no,
+		"chunk_no": chunk_no,
 		"first_tick": int(frames[0]["tick"]),
 		"frame_count": frames.size(),
 		"t0_us": ReplayChunkCodec.tick_to_us(int(frames[0]["tick"])),
@@ -619,7 +661,7 @@ func _chunk_meta(frames: Array, gap_reason: String, lap_id: String) -> Dictionar
 		"lap_id": lap_id,
 		"gap_reason": gap_reason,
 		"gap_before": gap_reason != "",
-		"crc": 0,
+		"crc": crc,
 	}
 
 func _seal_chunk(force: bool, gap_reason: String) -> void:
@@ -630,15 +672,11 @@ func _seal_chunk(force: bool, gap_reason: String) -> void:
 	var encoded := ReplayChunkCodec.encode(frames)
 	if encoded.size() < ReplayChunkCodec.HEADER_BYTES + 2:
 		return
-	var meta := _chunk_meta(frames, gap_reason, _current_lap_id)
-	# Store CRC of the decoded raw frames (matching the block header field).
-	var decoded := PackedByteArray()
-	for f in frames:
-		decoded.append_array(ReplayChunkCodec.frame_to_raw(f))
-	meta["crc"] = ReplayChunkCodec.crc32(decoded)
+	var meta := _chunk_meta(frames, gap_reason, _current_lap_id, _next_chunk_no,
+		encoded.decode_u32(ReplayChunkCodec.HEADER_CRC_OFFSET))
 	_pending_bytes -= frames.size() * ReplayChunkCodec.STRIDE
 	_pending_bytes += encoded.size()
-	_pending_chunks.append({"meta": meta, "bytes": encoded, "frames": frames})
+	_pending_chunks.append({"meta": meta, "bytes": encoded, "frames": [] if mode() == "practice" else frames})
 	_next_chunk_no += 1
 
 func _commit_pending(force := false) -> bool:
@@ -668,7 +706,10 @@ func _commit_pending(force := false) -> bool:
 	_pending_lap_upserts.clear()
 	_pending_events.clear()
 	_seconds_since_commit = 0.0
+	last_error = ""
 	_recording["content_rev"] = int(_recording.get("content_rev", 0)) + 1
+	if mode() == "practice":
+		_last_saved_practice_id = current_recording_id()
 	return true
 
 func pending_bytes() -> int:
@@ -676,3 +717,6 @@ func pending_bytes() -> int:
 
 func current_recording_id() -> String:
 	return str(_recording.get("recording_id", ""))
+
+func playable_recording_id() -> String:
+	return _last_saved_practice_id if mode() == "practice" else current_recording_id()

@@ -86,7 +86,8 @@ static func _crossing_between(plane: Dictionary, a: Dictionary, b: Dictionary,
 		"t_us": ReplayChunkCodec.tick_to_us(int(round(tickf))) if f == 0.0 or f == 1.0 else int(round(tickf * 1000000.0 / 60.0)),
 		"tick": tickf, "speed_kph": speed * 3.6, "pos": point}
 
-## Runs a query. opts: {car_ids:Array, layout_revision:int, include_incomplete:bool,
+## Omitting car_ids allows all cars. An explicit empty list selects none.
+## Runs a query. opts: {car_ids:Array, layout_revision:int,
 ## include_resets:bool, include_hidden:bool, include_others:bool, flying_only:bool}
 static func query(store: ReplayStore, plane_a: Dictionary, plane_b: Dictionary,
 		opts: Dictionary = {}) -> Dictionary:
@@ -141,10 +142,11 @@ static func sort_passages(passages: Array) -> void:
 		return int(a["t_a_us"]) < int(b["t_a_us"]))
 
 ## Worker-thread entry: opens its own read-only store snapshot from disk.
-## rec_ids restricts the stream set (groups are kept whole by the caller;
-## one lookahead recording is included by the caller for cross-boundary laps).
+## rec_ids restricts the stream set. The caller assigns whole streams to shards.
 static func query_shard(root: String, rec_ids: Array, plane_a: Dictionary,
 		plane_b: Dictionary, opts: Dictionary, cancel_token: Variant = null) -> Dictionary:
+	if _is_cancelled(cancel_token):
+		return {"passages": [], "cancelled": true}
 	var store := ReplayStore.new()
 	store.set_root(root)
 	store.set_read_only(true)
@@ -157,6 +159,7 @@ static func query_shard(root: String, rec_ids: Array, plane_a: Dictionary,
 static func _streams(store: ReplayStore, opts: Dictionary) -> Array:
 	var out: Array = []
 	var by_practice := {}
+	var filter_cars := opts.has("car_ids")
 	var car_filter: Array = opts.get("car_ids", [])
 	var layout_req := int(opts.get("layout_revision", -1))
 	var track_req := str(opts.get("track_id", ""))
@@ -165,7 +168,7 @@ static func _streams(store: ReplayStore, opts: Dictionary) -> Array:
 	for rec in store.recordings_view():
 		if not only.is_empty() and not only.has(str(rec.get("recording_id", ""))):
 			continue
-		if not car_filter.is_empty() and not car_filter.has(str(rec.get("car_id", ""))):
+		if filter_cars and not car_filter.has(str(rec.get("car_id", ""))):
 			continue
 		if not track_req.is_empty() and str(rec.get("track_id", "")) != track_req:
 			continue
@@ -176,7 +179,7 @@ static func _streams(store: ReplayStore, opts: Dictionary) -> Array:
 		var mode := str(rec.get("mode", ""))
 		if mode == "practice_lap":
 			var key := str(rec.get("practice_id", ""))
-			if key.is_empty():
+			if key.is_empty() or ReplayPackage.is_conflict_copy(rec):
 				out.append([rec])
 			else:
 				if not by_practice.has(key):
@@ -229,6 +232,8 @@ static func _query_stream(store: ReplayStore, stream: Array, plane_a: Dictionary
 	var needs_sort := false
 	var last_stream_tick := -1
 	for rec in stream:
+		if _is_cancelled(cancel_token):
+			return []
 		var track := PlaybackTrack.new(store, str(rec["recording_id"]))
 		var got := track.frames_in_boxes([a_box, b_box])
 		if not got.is_empty() and int((got[0] as Dictionary)["tick"]) < last_stream_tick:
@@ -328,10 +333,11 @@ static func _query_stream(store: ReplayStore, stream: Array, plane_a: Dictionary
 					pending = {}
 					pending_has_reset = false
 				if int(cb["dir"]) == 1 and not pending.is_empty():
-					var passage := _make_passage(store, stream, lap_lookup, lap_cache,
-						pending, cb, pending_has_reset, opts, excluded)
-					if not passage.is_empty():
-						out.append(passage)
+					if not _crosses_multiple_lap_boundaries(boundary_ticks, pending["tick"], cb["tick"]):
+						var passage := _make_passage(store, stream, lap_lookup, lap_cache,
+							pending, cb, pending_has_reset, opts, excluded)
+						if not passage.is_empty():
+							out.append(passage)
 					pending = {}
 					pending_has_reset = false
 		prev = frame
@@ -374,13 +380,27 @@ static func _boundary_ticks(store: ReplayStore, stream: Array) -> Dictionary:
 	for rec in stream:
 		for lap in store.laps_of_recording_view(str(rec["recording_id"])):
 			for key in ["start_anchor", "end_anchor"]:
+				if key == "end_anchor" and str(lap.get("status", "")) != "complete":
+					continue
 				var anchor: Dictionary = lap.get(key, {})
 				if not anchor.is_empty():
-					out[int(round(float(anchor.get("tick", 0.0))))] = true
+					var crossing := float(anchor.get("tick", 0.0))
+					out[roundi(crossing)] = crossing
 		for ev in store.events_of_recording_view(str(rec["recording_id"])):
 			if str(ev.get("type", "")) == "lap_boundary":
-				out[int(ev.get("tick", 0))] = true
+				var tick := int(ev.get("tick", 0))
+				if not out.has(tick):
+					out[tick] = float(tick)
 	return out
+
+static func _crosses_multiple_lap_boundaries(boundaries: Dictionary, start: float, end: float) -> bool:
+	var crossings := 0
+	for boundary in boundaries.values():
+		if float(boundary) > start and float(boundary) <= end:
+			crossings += 1
+			if crossings > 1:
+				return true
+	return false
 
 static func _reset_ticks(store: ReplayStore, stream: Array) -> Array:
 	var out: Array = []
@@ -406,7 +426,10 @@ static func _make_passage(store: ReplayStore, stream: Array, lap_lookup: Array,
 	var tick_b := int(round(float(cb["tick"])))
 	var lap_a := _lap_of(lap_cache, store, lap_lookup, tick_a)
 	var lap_b := _lap_of(lap_cache, store, lap_lookup, tick_b)
-	var include_incomplete := bool(opts.get("include_incomplete", false))
+	var first_rec: Dictionary = stream[0]
+	if str(first_rec.get("mode", "")) in ["practice_lap", "race"] and (lap_a.is_empty() or lap_b.is_empty()):
+		excluded["incomplete"] = int(excluded.get("incomplete", 0)) + 1
+		return {}
 	var include_hidden := bool(opts.get("include_hidden", false))
 	var laps_involved: Array = []
 	for row in [lap_a, lap_b]:
@@ -417,7 +440,7 @@ static func _make_passage(store: ReplayStore, stream: Array, lap_lookup: Array,
 			excluded["hidden"] = int(excluded.get("hidden", 0)) + 1
 			return {}
 	for row in laps_involved:
-		if str(row.get("status", "")) != "complete" and not include_incomplete:
+		if str(row.get("status", "")) != "complete":
 			excluded["incomplete"] = int(excluded.get("incomplete", 0)) + 1
 			return {}
 	var rec_ids: Array = []
@@ -434,7 +457,6 @@ static func _make_passage(store: ReplayStore, stream: Array, lap_lookup: Array,
 	if bool(opts.get("flying_only", false)) and is_start:
 		excluded["filter"] = int(excluded.get("filter", 0)) + 1
 		return {}
-	var first_rec: Dictionary = stream[0]
 	var t_a := int(ca["t_us"])
 	var t_b := int(cb["t_us"])
 	# Passage identity must be shard-independent so lookahead duplicates dedupe:

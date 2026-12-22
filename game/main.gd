@@ -30,9 +30,10 @@ func _ready() -> void:
 		# GDExtension and can open a schema. Uses a scratch store, then exits.
 		ReplayStore.root_override = "user://replay_selftest"
 		var selftest_store := ReplayStore.new()
-		print("REPLAY_SELFTEST sqlite=%s schema=%s" % [
-			str(ClassDB.class_exists("SQLite")), str(selftest_store.schema_supported())])
-		get_tree().quit(0)
+		var sqlite_ok := ClassDB.class_exists("SQLite")
+		var schema_ok := sqlite_ok and selftest_store.schema_supported() and selftest_store.last_error.is_empty()
+		print("REPLAY_SELFTEST sqlite=%s schema=%s" % [sqlite_ok, schema_ok])
+		get_tree().quit(0 if schema_ok else 1)
 		return
 	replay_settings.load_local()
 	shadow_lap_id = replay_settings.shadow_lap_id
@@ -86,10 +87,7 @@ func _show_page(where: String) -> void:
 	page = where
 	_apply_quality()
 	get_viewport().msaa_3d = Viewport.MSAA_2X if profile.quality > 0 else Viewport.MSAA_DISABLED
-	if race:
-		remove_child(race)
-		race.queue_free()
-		race = null
+	_discard_race()
 	if not showroom:
 		showroom = CarShowroom.new()
 		add_child(showroom)
@@ -288,9 +286,10 @@ func _validate_shadow() -> void:
 func _open_analysis(scope: Dictionary) -> void:
 	if analysis_ui:
 		return
-	if race:
-		_show_page("home")
+	_discard_race()
+	_discard_showroom()
 	page = "analysis"
+	_apply_quality()
 	analysis_ui = DrivingAnalysis.new()
 	canvas.add_child(analysis_ui)
 	analysis_ui.closed.connect(_close_analysis)
@@ -299,7 +298,6 @@ func _open_analysis(scope: Dictionary) -> void:
 	_fit_menu()
 	if menu:
 		menu.hide()
-	showroom.set_garage(false)
 	analysis_ui.open_with(profile, replay_store, replay_settings, scope)
 
 func _open_analysis_from_race(export_first := false) -> void:
@@ -320,6 +318,18 @@ func _discard_analysis() -> void:
 	analysis_ui = null
 	canvas.remove_child(old)
 	old.queue_free()
+
+func _discard_race() -> void:
+	if race:
+		remove_child(race)
+		race.queue_free()
+		race = null
+
+func _discard_showroom() -> void:
+	if showroom:
+		remove_child(showroom)
+		showroom.queue_free()
+		showroom = null
 
 func _back() -> void:
 	match page:
@@ -371,10 +381,7 @@ func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false
 		canvas.remove_child(menu)
 		menu.queue_free()
 		menu = null
-	if showroom:
-		remove_child(showroom)
-		showroom.queue_free()
-		showroom = null
+	_discard_showroom()
 	race = RoadRace.new()
 	add_child(race)
 	race.action.connect(choose)

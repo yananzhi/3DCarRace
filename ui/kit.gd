@@ -8,6 +8,11 @@ const MUTED := Color("#9d929d")
 const HOT := Color("#ef634a")
 const AMBER := Color("#ffc680")
 const ICE := Color("#80e2fc")
+const PAGE := Color("#131219")
+const SURFACE := Color("#1c1b24")
+const FIELD := Color("#22212b")
+const EDGE := Color("#393642")
+const ACTIVE := Color("#393039")
 const DISPLAY_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
 static var _body: Font
 
@@ -59,14 +64,87 @@ static func button(content: String, main := false, height := 49) -> Button:
 	item.add_theme_color_override("font_pressed_color", INK)
 	item.add_theme_color_override("font_focus_color", INK if main else TEXT)
 	item.add_theme_color_override("font_disabled_color", MUTED)
-	item.add_theme_stylebox_override("normal", flat(HOT if main else Color("#e01c1a22"), Color("#735260") if not main else Color.TRANSPARENT))
-	item.add_theme_stylebox_override("hover", flat(Color("#ff8968") if main else Color("#553d44"), AMBER))
-	item.add_theme_stylebox_override("pressed", flat(AMBER))
-	item.add_theme_stylebox_override("disabled", flat(Color("#353039"), Color("#534453")))
-	var focus := flat(Color.TRANSPARENT, AMBER)
+	item.add_theme_stylebox_override("normal", flat(HOT if main else FIELD, Color.TRANSPARENT if main else EDGE, 8))
+	item.add_theme_stylebox_override("hover", flat(Color("#ff8968") if main else ACTIVE,
+		Color.TRANSPARENT if main else Color("#645060"), 8))
+	item.add_theme_stylebox_override("pressed", flat(AMBER, Color.TRANSPARENT, 8))
+	item.add_theme_stylebox_override("disabled", flat(SURFACE, EDGE, 8))
+	var focus := flat(Color.TRANSPARENT, AMBER, 8)
 	focus.set_border_width_all(2)
 	item.add_theme_stylebox_override("focus", focus)
 	return item
+
+static func tab(content: String, height := 40) -> Button:
+	var item := button(content, false, height)
+	item.add_theme_font_size_override("font_size", 16)
+	item.add_theme_color_override("font_pressed_color", AMBER)
+	item.add_theme_stylebox_override("normal", flat(Color.TRANSPARENT, Color.TRANSPARENT, 8))
+	item.add_theme_stylebox_override("pressed", flat(ACTIVE, Color("#6d5157"), 8))
+	return item
+
+static func surface(fill := SURFACE, inset := 14, edge := EDGE) -> PanelContainer:
+	var panel := PanelContainer.new()
+	var style := flat(fill, edge, 10)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, inset)
+	panel.add_theme_stylebox_override("panel", style)
+	return panel
+
+static func picker(caption: String, width := 120, height := 40, font_size := 16) -> OptionButton:
+	var item := OptionButton.new()
+	item.accessibility_name = caption
+	item.custom_minimum_size = Vector2(width, height)
+	item.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	item.fit_to_longest_item = false
+	item.clip_text = true
+	item.add_theme_font_override("font", body_font())
+	item.add_theme_font_size_override("font_size", font_size)
+	item.add_theme_color_override("font_color", TEXT)
+	item.add_theme_color_override("font_hover_color", TEXT)
+	for key in ["normal", "hover", "pressed", "disabled"]:
+		var style := flat(ACTIVE if key in ["hover", "pressed"] else FIELD, EDGE, 8)
+		style.content_margin_top = 5
+		style.content_margin_bottom = 5
+		item.add_theme_stylebox_override(key, style)
+	var focus := flat(Color.TRANSPARENT, AMBER, 8)
+	focus.set_border_width_all(2)
+	item.add_theme_stylebox_override("focus", focus)
+	var popup := item.get_popup()
+	popup.add_theme_font_override("font", body_font())
+	popup.add_theme_font_size_override("font_size", font_size)
+	popup.add_theme_stylebox_override("panel", flat(SURFACE, EDGE, 8))
+	popup.add_theme_stylebox_override("hover", flat(ACTIVE, Color.TRANSPARENT, 6))
+	return item
+
+static func input_field(field: Control) -> void:
+	field.add_theme_font_override("font", body_font())
+	field.add_theme_font_size_override("font_size", 16)
+	field.add_theme_color_override("font_color", TEXT)
+	field.add_theme_color_override("font_placeholder_color", MUTED)
+	field.add_theme_stylebox_override("normal", flat(FIELD, EDGE, 8))
+	var focus := flat(Color.TRANSPARENT, AMBER, 8)
+	focus.set_border_width_all(2)
+	field.add_theme_stylebox_override("focus", focus)
+
+static func flow(gap := 8) -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", gap)
+	row.add_theme_constant_override("v_separation", gap)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return row
+
+static func disclosure(parent: Container, title: String) -> VBoxContainer:
+	var toggle := tab("▸  " + title)
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	toggle.toggle_mode = true
+	parent.add_child(toggle)
+	var content := box_vertical(8)
+	parent.add_child(content)
+	content.hide()
+	toggle.toggled.connect(func(open: bool) -> void:
+		content.visible = open
+		toggle.text = ("▾  " if open else "▸  ") + title)
+	return content
 
 static func box_vertical(gap := 9) -> VBoxContainer:
 	var v := VBoxContainer.new()
@@ -133,7 +211,7 @@ static func percent_slider(title: String, value: float, on_change: Callable,
 	box.add_child(slider)
 	return box
 
-static func line(parent: Container, color := Color("#684752")) -> void:
+static func line(parent: Container, color := EDGE) -> void:
 	var stripe := ColorRect.new()
 	stripe.color = color
 	stripe.custom_minimum_size = Vector2(1, 1)
@@ -178,7 +256,12 @@ static func shade(parent: Control, direction := 0) -> void:
 
 static func card(parent: Control, rect: Rect2, offsets: Vector4, alpha := 0.87, margin := 15) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", flat(Color(0.075, 0.06, 0.09, alpha), Color("#75545d"), 5))
+	var tint := SURFACE
+	tint.a = alpha
+	var style := flat(tint, EDGE, 12)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, 0)
+	panel.add_theme_stylebox_override("panel", style)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var padding := MarginContainer.new()
 	for side in ["top", "bottom", "left", "right"]:

@@ -35,7 +35,7 @@ func show_page(page: String, data: Dictionary) -> void:
 		_:
 			_home()
 	_build_toast(str(data.get("notice", "")))
-	var help_button := RaceUI.button(DriftTutorial.HELP, false, 44)
+	var help_button := RaceUI.tab(DriftTutorial.HELP, 44)
 	add_child(help_button)
 	RaceUI.anchors(help_button, Rect2(1.0, 0.0, 0.0, 0.0), Vector4(-184.0, 14.0, -28.0, 58.0))
 	help_button.pressed.connect(func() -> void: action.emit("drift_help", null))
@@ -73,8 +73,10 @@ func _home() -> void:
 	actions.custom_minimum_size.x = 303
 	hero.add_child(actions)
 	_small_button(actions, "快速匹配   →", "match", null, true, 55)
-	_small_button(actions, "开房", "host")
-	_small_button(actions, "单人计时", "practice")
+	var modes := RaceUI.box_horizontal(9)
+	actions.add_child(modes)
+	_small_button(modes, "单人计时", "practice").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_small_button(modes, "开房", "host").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(actions, "驾驶分析", "analysis")
 	var utility := RaceUI.box_horizontal(9)
 	actions.add_child(utility)
@@ -98,6 +100,16 @@ func _practice_tracks() -> void:
 	content.add_child(header)
 	_small_button(header, "←   返回", "back", null, false, 44)
 	header.add_child(RaceUI.label("选择计时赛道", 30))
+	RaceUI.space(header, 0, true, true)
+	var record_toggle := CheckButton.new()
+	record_toggle.text = "记录本次驾驶"
+	record_toggle.button_pressed = bool(options.get("record_practice", false))
+	record_toggle.custom_minimum_size.y = 40
+	record_toggle.add_theme_font_override("font", RaceUI.body_font())
+	record_toggle.add_theme_font_size_override("font_size", 16)
+	record_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	record_toggle.toggled.connect(func(on: bool) -> void: action.emit("practice_record_toggle", on))
+	header.add_child(record_toggle)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -114,13 +126,12 @@ func _practice_tracks() -> void:
 		grid.add_child(_practice_course(course, driver))
 
 func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContainer:
-	var panel := PanelContainer.new()
+	var panel := RaceUI.surface()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", RaceUI.flat(Color("#221e29"), Color("#584956")))
 	var content := RaceUI.box_vertical(8)
 	panel.add_child(content)
 	var visual := Control.new()
-	visual.custom_minimum_size.y = 200
+	visual.custom_minimum_size.y = 180
 	visual.clip_contents = true
 	visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(visual)
@@ -158,26 +169,16 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 		var flight := _small_button(actions, "自由飞行练习" if can_fly else "请先选飞翼版", "free_flight", course.id)
 		flight.disabled = not can_fly
 		flight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# Recording + shadow (spec §1/§4): default off, independent toggles.
-	var record_row := RaceUI.box_horizontal(6)
-	content.add_child(record_row)
-	var record_toggle := CheckButton.new()
-	record_toggle.text = "记录本次驾驶"
-	record_toggle.button_pressed = bool(options.get("record_practice", false))
-	record_toggle.custom_minimum_size.y = 40
-	record_toggle.add_theme_font_override("font", RaceUI.body_font())
-	record_toggle.add_theme_font_size_override("font_size", 17)
-	record_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	record_toggle.accessibility_name = "记录本次驾驶"
-	record_toggle.toggled.connect(func(on: bool) -> void: action.emit("practice_record_toggle", on))
-	record_row.add_child(record_toggle)
-	var shadow_picker := _option_picker(true, 210)
-	shadow_picker.accessibility_name = "影子对手"
-	var shadow_ids: Array = [""]
-	shadow_picker.add_item("影子：关闭", 0)
 	var store: ReplayStore = options.get("replay_store")
 	var wanted := str(options.get("shadow_lap_id", ""))
 	var shadow_laps := _shadow_candidates(store, course, driver.car_id, wanted)
+	if shadow_laps.is_empty():
+		return panel
+	var shadow_picker := _option_picker(true, 210)
+	shadow_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shadow_picker.accessibility_name = "影子对手"
+	var shadow_ids: Array = [""]
+	shadow_picker.add_item("影子：关闭", 0)
 	for lap in shadow_laps:
 		var idx := shadow_ids.size()
 		shadow_ids.append(str(lap["lap_id"]))
@@ -194,7 +195,7 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 		shadow_picker.select(0)
 	shadow_picker.item_selected.connect(func(index: int) -> void:
 		action.emit("practice_shadow", shadow_ids[index]))
-	record_row.add_child(shadow_picker)
+	content.add_child(shadow_picker)
 	return panel
 
 func _car_label(car_id: String) -> String:
@@ -415,13 +416,22 @@ func _room(finding: bool) -> void:
 		status.add_child(RaceUI.label("%s   ·   %d 圈" % [course.display_name, lap_count], 17, RaceUI.SUBTLE))
 	var change_damage := func(enabled: bool) -> void: action.emit("room_damage", enabled)
 	pane.add_child(RaceUI.damage_toggle(options["room_damage"], change_damage if host else Callable()))
+	var roster_scroll := ScrollContainer.new()
+	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	roster_scroll.follow_focus = true
+	roster_scroll.custom_minimum_size.y = 84
+	pane.add_child(roster_scroll)
+	var roster_rows := RaceUI.box_vertical(5)
+	roster_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_scroll.add_child(roster_rows)
 	var paints := CarCatalog.race_paints(roster)
 	var drivers := roster.keys()
 	drivers.sort_custom(func(a: int, b: int) -> bool: return roster[a]["slot"] < roster[b]["slot"])
 	for peer: int in drivers:
 		var row: Dictionary = roster[peer]
 		var kind := RaceUI.label("房主" if row["slot"] == 0 else "玩家", 14, RaceUI.MUTED)
-		_room_driver(pane, row["name"], kind, "已准备" if row["ready"] else "未准备", paints[peer])
+		_room_driver(roster_rows, row["name"], kind, "已准备" if row["ready"] else "未准备", paints[peer])
 	for i in bot_levels.size():
 		var detail: Control
 		if host:
@@ -430,8 +440,7 @@ func _room(finding: bool) -> void:
 			detail = pace
 		else:
 			detail = RaceUI.label(difficulty_name(bot_levels[i]), 14, RaceUI.MUTED)
-		_room_driver(pane, "AI 车手 %02d" % (i + 1), detail, "已准备", RaceUI.MUTED)
-	RaceUI.space(pane, 1, false, true)
+		_room_driver(roster_rows, "AI 车手 %02d" % (i + 1), detail, "已准备", RaceUI.MUTED)
 	RaceUI.line(pane)
 	if host:
 		var ai_options := RaceUI.box_horizontal(7)
@@ -480,23 +489,7 @@ static func difficulty_name(index: int) -> String:
 	return RaceAI.LEVEL_NAMES[RaceAI.clamp_level(index)]
 
 func _option_picker(compact: bool, min_width := 165) -> OptionButton:
-	var pace := OptionButton.new()
-	pace.custom_minimum_size = Vector2(min_width, 30 if compact else 38)
-	pace.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	pace.add_theme_font_override("font", RaceUI.body_font())
-	pace.add_theme_font_size_override("font_size", 16 if compact else 18)
-	pace.add_theme_color_override("font_color", RaceUI.TEXT)
-	var normal := RaceUI.flat(Color("#e01c1a22"), Color("#735260"))
-	var hover := RaceUI.flat(Color("#553d44"), RaceUI.AMBER)
-	for box: StyleBoxFlat in [normal, hover]:
-		box.content_margin_top = 4.0 if compact else 8.0
-		box.content_margin_bottom = box.content_margin_top
-	pace.add_theme_stylebox_override("normal", normal)
-	pace.add_theme_stylebox_override("hover", hover)
-	var popup := pace.get_popup()
-	popup.add_theme_font_override("font", RaceUI.body_font())
-	popup.add_theme_font_size_override("font_size", 18)
-	return pace
+	return RaceUI.picker("", min_width, 32 if compact else 40, 16 if compact else 17)
 
 func _difficulty_picker(selection: int, compact: bool) -> OptionButton:
 	var pace := _option_picker(compact)
@@ -508,16 +501,20 @@ func _difficulty_picker(selection: int, compact: bool) -> OptionButton:
 	return pace
 
 func _room_driver(pane: VBoxContainer, title: String, detail: Control, ready: String, paint: Color) -> void:
-	var line := RaceUI.box_horizontal(11)
-	pane.add_child(line)
+	var panel := RaceUI.surface(RaceUI.FIELD, 8)
+	pane.add_child(panel)
+	var line := RaceUI.box_horizontal(8)
+	panel.add_child(line)
 	var dot := ColorRect.new()
 	dot.color = paint
 	dot.custom_minimum_size = Vector2(7, 13)
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	line.add_child(dot)
-	line.add_child(RaceUI.label(title, 18))
+	var driver := RaceUI.label(title, 17)
+	driver.clip_text = true
+	driver.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(driver)
 	line.add_child(detail)
-	RaceUI.space(line, 1, true, true)
 	line.add_child(RaceUI.label(ready, 15, RaceUI.AMBER if ready == "已准备" else RaceUI.MUTED))
 
 func _settings() -> void:
@@ -525,7 +522,9 @@ func _settings() -> void:
 	var pane := RaceUI.card(self, Rect2(0.075, 0.075, 0.42, 0.825), Vector4.ZERO, 0.93, 25)
 	pane.add_child(RaceUI.label("设置", 32))
 	RaceUI.line(pane)
-	pane.add_child(RaceUI.label("音量", 19))
+	var audio_row := RaceUI.box_horizontal()
+	pane.add_child(audio_row)
+	audio_row.add_child(RaceUI.label("音量", 18))
 	var slider := HSlider.new()
 	slider.min_value = 0
 	slider.max_value = 1
@@ -533,16 +532,15 @@ func _settings() -> void:
 	slider.value = float(options["volume"])
 	slider.custom_minimum_size.y = 33
 	slider.value_changed.connect(func(level: float) -> void: action.emit("volume", level))
-	pane.add_child(slider)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	audio_row.add_child(slider)
 	var profile: DriverProfile = options["profile"]
 	if OS.has_feature("android"):
 		pane.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
-	else:
-		_small_button(pane, "键盘转向    →", "keyboard_steering")
 	pane.add_child(RaceUI.damage_toggle(profile.body_damage, func(enabled: bool) -> void: action.emit("body_damage", enabled)))
-	pane.add_child(RaceUI.label("画质", 19))
 	var row := RaceUI.box_horizontal(8)
 	pane.add_child(row)
+	row.add_child(RaceUI.label("画质", 18))
 	_small_button(row, "标准", "quality", 1, options["quality"] == 1).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(row, "流畅", "quality", 0, options["quality"] == 0).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if OS.has_feature("android"):
@@ -551,10 +549,15 @@ func _settings() -> void:
 	else:
 		_small_button(pane, "切换为窗口" if options["fullscreen"] else "切换为全屏", "fullscreen")
 		RaceUI.line(pane)
-		_small_button(pane, "键位设置    →", "key_settings")
+		var controls := RaceUI.box_horizontal(8)
+		pane.add_child(controls)
+		_small_button(controls, "键位设置", "key_settings").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_small_button(controls, "键盘转向", "keyboard_steering").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RaceUI.space(pane, 0, false, true)
-	_small_button(pane, "←   返回首页", "back")
-	_small_button(pane, "退出游戏", "quit")
+	var footer := RaceUI.box_horizontal(8)
+	pane.add_child(footer)
+	_small_button(footer, "← 返回首页", "back").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_small_button(footer, "退出游戏", "quit")
 
 func _key_settings() -> void:
 	RaceUI.shade(self, 2)
