@@ -17,6 +17,7 @@ var _track_id := ""
 var _preview_lap_id := ""
 var _preview_track: PlaybackTrack
 var _preview_frames: Array = []
+var _preview_samples: Array = []  # {t_us:int, xz:Vector2} inside the preview range
 var _range_min := 0
 var _range_max := 1000000
 var _clock_us := 0
@@ -153,14 +154,21 @@ func _build() -> void:
 	_map.custom_minimum_size = Vector2(320, 188)
 	_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_map.point_clicked.connect(_on_map_clicked)
+	_map.gate_drag_started.connect(func(_which: String) -> void:
+		_pause_preview())
+	_map.gate_dragged.connect(_on_map_gate_dragged)
+	_map.gate_drag_ended.connect(func(_which: String) -> void:
+		_commit_ab_edit())
 	left.add_child(_map)
 	_timeline = TimelineScrub.new()
 	_timeline.playhead_changed.connect(func(us: int) -> void:
 		_clock_us = us
 		_refresh_preview_marker())
+	_timeline.drag_started.connect(func(_kind: String) -> void:
+		_pause_preview())
+	_timeline.point_previewed.connect(_on_point_previewed)
 	_timeline.edited.connect(func() -> void:
-		_rebuild_planes_from_timeline()
-		_run_query())
+		_commit_ab_edit())
 	left.add_child(_timeline)
 	var transport := RaceUI.flow(6)
 	left.add_child(transport)
@@ -394,6 +402,7 @@ func _refresh_preview_options(preferred_lap := "") -> void:
 		_preview_lap_id = ""
 		_preview_track = null
 		_preview_frames = []
+		_preview_samples.clear()
 		_plane_a = {}
 		_plane_b = {}
 		_ab_too_close = false
@@ -454,6 +463,7 @@ func _set_preview_lap(lap_id: String) -> void:
 	if lap.is_empty():
 		return
 	_no_preview = false
+	_timeline.cancel_drag()
 	if _play_btn:
 		_play_btn.set_pressed_no_signal(false)
 		_play_btn.text = "▶ 预览播放"
@@ -467,6 +477,13 @@ func _set_preview_lap(lap_id: String) -> void:
 	if _range_max <= _range_min:
 		_range_max = _preview_track.end_us()
 	_clock_us = _range_min
+	_preview_samples.clear()
+	for f in _preview_frames:
+		var t_us := ReplayChunkCodec.tick_to_us(int(f["tick"]))
+		if t_us < _range_min or t_us > _range_max:
+			continue
+		var p: Vector3 = f["pos"]
+		_preview_samples.append({"t_us": t_us, "xz": Vector2(p.x, p.z)})
 	_timeline.range_min_us = _range_min
 	_timeline.range_max_us = _range_max
 	_timeline.playhead_us = _clock_us
@@ -623,17 +640,7 @@ func _set_point_from_playhead(which: String) -> void:
 
 func _on_map_clicked(world_xz: Vector2) -> void:
 	# Nearest preview frame to the tapped map point becomes the set point time.
-	var best := -1
-	var best_d := INF
-	for f in _preview_frames:
-		var t_us := ReplayChunkCodec.tick_to_us(int(f["tick"]))
-		if t_us < _range_min or t_us > _range_max:
-			continue
-		var p: Vector3 = f["pos"]
-		var d := Vector2(p.x, p.z).distance_squared_to(world_xz)
-		if d < best_d:
-			best_d = d
-			best = t_us
+	var best := _nearest_preview_us(world_xz)
 	if best < 0:
 		_status.text = "暂无可预览的圈，可到记录库选一圈预览。"
 		return
@@ -643,6 +650,49 @@ func _on_map_clicked(world_xz: Vector2) -> void:
 	_refresh_preview_marker()
 	_set_point_from_playhead(_set_mode)
 	_set_mode = "b" if _set_mode == "a" else "a"
+
+func _nearest_preview_us(world_xz: Vector2) -> int:
+	var best := -1
+	var best_d := INF
+	for sample in _preview_samples:
+		var d := (sample["xz"] as Vector2).distance_squared_to(world_xz)
+		if d < best_d:
+			best_d = d
+			best = int(sample["t_us"])
+	return best
+
+func _on_map_gate_dragged(which: String, world_xz: Vector2) -> void:
+	var us := _nearest_preview_us(world_xz)
+	if us < 0:
+		return
+	_timeline.preview_set_point(which, us)
+
+func _on_point_previewed(kind: String, us: int) -> void:
+	if _preview_track == null:
+		return
+	var pose := _preview_track.pose_at(us)
+	if not bool(pose.get("ok", false)):
+		return
+	var p: Vector3 = pose["pos"]
+	if kind == "a":
+		_map.a_point = Vector2(p.x, p.z)
+	elif kind == "b":
+		_map.b_point = Vector2(p.x, p.z)
+	else:
+		return
+	_map.queue_redraw()
+
+func _commit_ab_edit() -> void:
+	_rebuild_planes_from_timeline()
+	_run_query()
+
+func _pause_preview() -> void:
+	if not _playing_preview:
+		return
+	_playing_preview = false
+	if _play_btn:
+		_play_btn.set_pressed_no_signal(false)
+		_play_btn.text = "▶ 预览播放"
 
 func _refresh_preview_marker() -> void:
 	if _preview_track == null:

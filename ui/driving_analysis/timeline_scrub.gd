@@ -6,6 +6,8 @@ extends Control
 
 signal playhead_changed(us: int)
 signal edited  # A or B moved (query should rerun)
+signal drag_started(kind: String)
+signal point_previewed(kind: String, us: int)
 
 var range_min_us := 0
 var range_max_us := 1000000
@@ -17,6 +19,7 @@ var has_b := false
 
 var _drag_kind := ""  # playhead | a | b
 var _hover_kind := ""
+var _touch_index := -1  # >= 0 while a touch gesture owns the drag
 
 func _init() -> void:
 	focus_mode = Control.FOCUS_ALL
@@ -56,11 +59,19 @@ func _draw() -> void:
 		var lo := minf(_handle_x(a_us), _handle_x(b_us))
 		var hi := maxf(_handle_x(a_us), _handle_x(b_us))
 		draw_rect(Rect2(lo, r.position.y, hi - lo, r.size.y), RaceUI.AMBER, true)
-	_draw_handle(a_us, RaceUI.AMBER, "A", has_a)
-	_draw_handle(b_us, RaceUI.ICE, "B", has_b)
+	# Playhead first: the A/B handles are drawn on top so their letter stays
+	# readable when a handle and the playhead share the same time.
 	var px := _handle_x(playhead_us)
 	draw_line(Vector2(px, 6), Vector2(px, size.y - 6), RaceUI.TEXT, 2.5, true)
 	draw_circle(Vector2(px, size.y * 0.5), 7.0, RaceUI.TEXT)
+	var order := ["b", "a"]
+	if _drag_kind == "b":
+		order = ["a", "b"]
+	for kind in order:
+		if kind == "a":
+			_draw_handle(a_us, RaceUI.AMBER, "A", has_a)
+		else:
+			_draw_handle(b_us, RaceUI.ICE, "B", has_b)
 
 func _draw_handle(us: int, color: Color, label: String, active: bool) -> void:
 	if not active:
@@ -72,53 +83,85 @@ func _draw_handle(us: int, color: Color, label: String, active: bool) -> void:
 	draw_string(RaceUI.body_font(), Vector2(x - 4, y + 5), label,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 16, RaceUI.INK)
 
+func _is_emulated_mouse(event: InputEvent) -> bool:
+	# Touches also produce emulated mouse events (device -1); screen touches
+	# drive touch drags, so the copies are skipped to avoid double edits.
+	return event is InputEventMouse and (event as InputEventMouse).device < 0
+
+func cancel_drag() -> void:
+	_drag_kind = ""
+	_touch_index = -1
+
+func _begin_drag(pos: Vector2) -> void:
+	_drag_kind = _hit_kind(pos)
+	if _drag_kind.is_empty():
+		_drag_kind = "playhead"
+	drag_started.emit(_drag_kind)
+	_apply_drag(pos)
+
+func _finish_drag() -> void:
+	var kind := _drag_kind
+	_drag_kind = ""
+	_touch_index = -1
+	if kind in ["a", "b"]:
+		edited.emit()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_drag()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		cancel_drag()
+
 func _gui_input(event: InputEvent) -> void:
+	if _is_emulated_mouse(event):
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				_drag_kind = _hit_kind(mb.position)
-				if _drag_kind.is_empty():
-					_drag_kind = "playhead"
-				_apply_drag(mb.position)
+				if _drag_kind != "":
+					return
+				_touch_index = -1
+				_begin_drag(mb.position)
 				accept_event()
-			else:
-				if _drag_kind in ["a", "b"]:
-					edited.emit()
-				_drag_kind = ""
+			elif _drag_kind != "" and _touch_index == -1:
+				_finish_drag()
 				accept_event()
-	elif event is InputEventMouseMotion and _drag_kind != "":
-		_apply_drag((event as InputEventMouseMotion).position)
-		accept_event()
+	elif event is InputEventMouseMotion:
+		if _drag_kind != "" and _touch_index == -1:
+			_apply_drag((event as InputEventMouseMotion).position)
+			accept_event()
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
-			_drag_kind = _hit_kind(st.position)
-			if _drag_kind.is_empty():
-				_drag_kind = "playhead"
-			_apply_drag(st.position)
+			if _drag_kind != "":
+				return  # a second finger must not steal the active drag
+			_touch_index = st.index
+			_begin_drag(st.position)
 			accept_event()
-		else:
-			if _drag_kind in ["a", "b"]:
-				edited.emit()
-			_drag_kind = ""
+		elif _drag_kind != "" and st.index == _touch_index:
+			_finish_drag()
 			accept_event()
-	elif event is InputEventScreenDrag and _drag_kind != "":
-		_apply_drag((event as InputEventScreenDrag).position)
-		accept_event()
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if _drag_kind != "" and sd.index == _touch_index:
+			_apply_drag(sd.position)
+			accept_event()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var code := RaceKeyBindings.event_code(event)
 		var step := 1000000 if (event.shift_pressed) else 16667
 		var handled := true
 		match code:
+			KEY_A:
+				_set_point("a", playhead_us)
+				edited.emit()
+			KEY_B:
+				_set_point("b", playhead_us)
+				edited.emit()
 			KEY_LEFT:
 				_nudge_playhead(-step)
 			KEY_RIGHT:
 				_nudge_playhead(step)
-			KEY_A:
-				_set_point("a", playhead_us)
-			KEY_B:
-				_set_point("b", playhead_us)
 			_:
 				handled = false
 		if handled:
@@ -129,25 +172,34 @@ func _apply_drag(pos: Vector2) -> void:
 	var f := clampf((pos.x - r.position.x) / r.size.x, 0.0, 1.0)
 	var us := _frac_to_us(f)
 	_set_point(_drag_kind, us)
-	queue_redraw()
 
 func _set_point(kind: String, us: int) -> void:
+	us = clampi(us, range_min_us, range_max_us)
 	match kind:
 		"a":
 			a_us = us
 			has_a = true
 			# Dragging an A/B handle also previews that moment on the map.
 			playhead_us = us
+			point_previewed.emit("a", us)
 			playhead_changed.emit(us)
 		"b":
 			b_us = us
 			has_b = true
 			playhead_us = us
+			point_previewed.emit("b", us)
 			playhead_changed.emit(us)
 		"playhead":
 			playhead_us = us
 			playhead_changed.emit(us)
 	queue_redraw()
+
+func preview_set_point(kind: String, us: int) -> void:
+	# Map-side gate drags update the matching handle/playhead without owning
+	# the timeline's pointer gesture.
+	if kind != "a" and kind != "b":
+		return
+	_set_point(kind, us)
 
 func _nudge_playhead(delta: int) -> void:
 	playhead_us = clampi(playhead_us + delta, range_min_us, range_max_us)

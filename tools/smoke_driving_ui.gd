@@ -293,6 +293,10 @@ func _run() -> void:
 	var joypad_ok := not player.is_open() and not player._layer.visible
 	print("UISMOKE joypad back=%s" % str(joypad_ok))
 	var track_ok := await _test_track_change(analysis, store, ctx)
+	analysis._show_tab("segment")
+	await process_frame
+	var no_preview_ok := _check_no_preview_map_press(analysis._segment_page)
+	print("UISMOKE S8 no-preview map press=%s" % str(no_preview_ok))
 	var review_store := ReplayStore.new()
 	_wipe_path(REVIEW_ROOT)
 	review_store.set_root_for_test(REVIEW_ROOT)
@@ -308,8 +312,11 @@ func _run() -> void:
 	var other_car_session := RecordingSession.new(review_store, other_car_ctx, 10.0)
 	_feed_split_passage(other_car_session)
 	var race_ctx := ctx.duplicate(true)
+	var race_route: Array = []
+	for i in 12:
+		race_route.append([float(i), 0.0])
 	race_ctx.merge({"mode": "race", "race_id": "smoke_overlap_race", "practice_id": "",
-		"lap_count_planned": 2}, true)
+		"lap_count_planned": 2, "route_polyline": race_route}, true)
 	var race_session := RecordingSession.new(review_store, race_ctx, 10.0)
 	_feed_overlap_race(race_session)
 	var review_analysis := DrivingAnalysis.new()
@@ -327,6 +334,14 @@ func _run() -> void:
 	print("UISMOKE S2 fast/slow checkbox sync=%s" % str(s2_ok))
 	print("UISMOKE S3 full-vs-async lap-boundary limit=%s" % str(s3_ok))
 	print("UISMOKE S4 race lap map click scoped=%s" % str(s4_ok))
+	var s6_ok := _check_plot_drag()
+	var s7_ok := _check_timeline_drag()
+	print("UISMOKE S6 route plot drag=%s" % str(s6_ok))
+	print("UISMOKE S7 timeline drag=%s" % str(s7_ok))
+	review_analysis._show_tab("segment")
+	await process_frame
+	var s5_ok := await _check_segment_drag(review_seg, review_store)
+	print("UISMOKE S5 segment drag=%s" % str(s5_ok))
 	root.remove_child(review_analysis)
 	review_analysis.queue_free()
 	await process_frame
@@ -343,7 +358,8 @@ func _run() -> void:
 	var ok := draft_ok and cleanup_ok and layout_ok and rank_tabs_ok and replay_controls_ok and reset_ok and topn_ok and all_ok and quick_ok and grid_ok \
 		and player_layer_hidden and player_layer_shown and input_ok and joypad_ok \
 		and query_ok and passages == 3 and segment_top_ok and reopened_segment and segment_ok \
-		and track_ok and delete_ok and s1_ok and s2_ok and s3_ok and s4_ok
+		and track_ok and no_preview_ok and delete_ok and s1_ok and s2_ok and s3_ok and s4_ok \
+		and s5_ok and s6_ok and s7_ok
 	analysis._show_tab("library")
 	await process_frame
 	print("UISMOKE %s" % ("OK" if ok else "FAIL"))
@@ -491,6 +507,463 @@ func _check_lap_scoped_map_click(seg: SegmentPage, store: ReplayStore) -> bool:
 	print("S4PROBE lap=%d repeated_ticks=%s range=[%d,%d] clicked=%d" % [int(target["lap_number"]),
 		str(repeated_ticks), seg._range_min, seg._range_max, seg._clock_us])
 	return ok
+
+func _mouse_button(pos: Vector2, pressed: bool, device: int = 0) -> InputEventMouseButton:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = pressed
+	ev.position = pos
+	ev.global_position = pos
+	ev.device = device
+	return ev
+
+func _mouse_move(pos: Vector2, device: int = 0) -> InputEventMouseMotion:
+	var ev := InputEventMouseMotion.new()
+	ev.position = pos
+	ev.global_position = pos
+	ev.device = device
+	ev.button_mask = MOUSE_BUTTON_MASK_LEFT
+	return ev
+
+func _touch_down(pos: Vector2, index: int = 0) -> InputEventScreenTouch:
+	var ev := InputEventScreenTouch.new()
+	ev.index = index
+	ev.position = pos
+	ev.pressed = true
+	return ev
+
+func _touch_up(pos: Vector2, index: int = 0) -> InputEventScreenTouch:
+	var ev := InputEventScreenTouch.new()
+	ev.index = index
+	ev.position = pos
+	ev.pressed = false
+	return ev
+
+func _touch_drag(pos: Vector2, index: int = 0) -> InputEventScreenDrag:
+	var ev := InputEventScreenDrag.new()
+	ev.index = index
+	ev.position = pos
+	return ev
+
+func _check_plot_drag() -> bool:
+	var plot := RoutePlot.new()
+	root.add_child(plot)
+	plot.size = Vector2(600, 400)
+	plot.set_route_points([[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0], [0.0, 0.0]])
+	plot.a_point = Vector2(4.0, 0.0)
+	plot.b_point = Vector2(16.0, 0.0)
+	var events: Array = []
+	plot.point_clicked.connect(func(_p: Vector2) -> void: events.append("click"))
+	plot.gate_drag_started.connect(func(k: String) -> void: events.append("start:" + k))
+	plot.gate_dragged.connect(func(k: String, _p: Vector2) -> void: events.append("drag:" + k))
+	plot.gate_drag_ended.connect(func(k: String) -> void: events.append("end:" + k))
+	var a_screen := plot.to_screen(plot.a_point)
+	var b_screen := plot.to_screen(plot.b_point)
+	var target_world := Vector2(8.0, 0.0)
+	var target_screen := plot.to_screen(target_world)
+	# Mouse drag A: one start, live moves, one end; no map click.
+	plot._gui_input(_mouse_button(a_screen, true))
+	var press_ok: bool = events == ["start:a"]
+	plot._gui_input(_mouse_move(target_screen))
+	plot._gui_input(_mouse_button(target_screen, false))
+	var release_ok: bool = events == ["start:a", "drag:a", "end:a"]
+	plot._gui_input(_mouse_move(target_screen + Vector2(20.0, 0.0)))
+	var still_ok: bool = events.size() == 3
+	# Pressing away from the gates still reports a map click.
+	events.clear()
+	var empty_screen := plot.to_screen(Vector2(10.0, 5.0))
+	plot._gui_input(_mouse_button(empty_screen, true))
+	plot._gui_input(_mouse_button(empty_screen, false))
+	var click_ok: bool = events == ["click"]
+	# Hit radius: 20px inside, 30px outside.
+	events.clear()
+	plot._gui_input(_mouse_button(a_screen + Vector2(20.0, 0.0), true))
+	plot._gui_input(_mouse_button(a_screen + Vector2(20.0, 0.0), false))
+	var near_ok: bool = events == ["start:a", "end:a"]
+	events.clear()
+	plot._gui_input(_mouse_button(a_screen + Vector2(30.0, 0.0), true))
+	plot._gui_input(_mouse_button(a_screen + Vector2(30.0, 0.0), false))
+	var far_ok: bool = events == ["click"]
+	# Overlap tie picks A; otherwise the nearer gate wins.
+	events.clear()
+	plot.b_point = plot.a_point
+	plot._gui_input(_mouse_button(a_screen, true))
+	plot._gui_input(_mouse_button(a_screen, false))
+	var tie_ok: bool = events == ["start:a", "end:a"]
+	events.clear()
+	plot.b_point = Vector2(4.6, 0.0)
+	var b_near := plot.to_screen(plot.b_point)
+	plot._gui_input(_mouse_button(b_near, true))
+	plot._gui_input(_mouse_button(b_near, false))
+	var nearest_ok: bool = events == ["start:b", "end:b"]
+	plot.b_point = Vector2(16.0, 0.0)
+	# Touch drag with a second finger: the second finger must not steal or end it.
+	events.clear()
+	plot._gui_input(_touch_down(a_screen, 0))
+	plot._gui_input(_touch_down(b_screen, 1))
+	plot._gui_input(_touch_drag(b_screen + Vector2(40.0, 0.0), 1))
+	plot._gui_input(_touch_up(b_screen, 1))
+	plot._gui_input(_touch_drag(target_screen, 0))
+	plot._gui_input(_touch_up(target_screen, 0))
+	var touch_ok: bool = events == ["start:a", "drag:a", "end:a"]
+	# Emulated mouse copies from touch are ignored; one touch = one gesture/click.
+	events.clear()
+	plot._gui_input(_mouse_button(a_screen, true, -1))
+	plot._gui_input(_mouse_move(target_screen, -1))
+	plot._gui_input(_mouse_button(target_screen, false, -1))
+	var emulated_ignored: bool = events.is_empty()
+	plot._gui_input(_touch_down(a_screen, 0))
+	plot._gui_input(_touch_drag(target_screen, 0))
+	plot._gui_input(_touch_up(target_screen, 0))
+	var one_touch_ok: bool = events == ["start:a", "drag:a", "end:a"]
+	events.clear()
+	plot._gui_input(_mouse_button(empty_screen, true, -1))
+	plot._gui_input(_touch_down(empty_screen, 0))
+	plot._gui_input(_touch_up(empty_screen, 0))
+	var single_click_ok: bool = events == ["click"]
+	var ok := press_ok and release_ok and still_ok and click_ok and near_ok and far_ok \
+		and tie_ok and nearest_ok and touch_ok and emulated_ignored and one_touch_ok \
+		and single_click_ok
+	print("UISMOKE S6 plot press=%s release=%s still=%s click=%s radius=%s/%s tie=%s nearest=%s touch=%s emulated=%s one_touch=%s single_click=%s" % [
+		str(press_ok), str(release_ok), str(still_ok), str(click_ok), str(near_ok), str(far_ok),
+		str(tie_ok), str(nearest_ok), str(touch_ok), str(emulated_ignored),
+		str(one_touch_ok), str(single_click_ok)])
+	root.remove_child(plot)
+	plot.queue_free()
+	return ok
+
+func _check_timeline_drag() -> bool:
+	var timeline := TimelineScrub.new()
+	root.add_child(timeline)
+	timeline.size = Vector2(600, 56)
+	timeline.range_min_us = 0
+	timeline.range_max_us = 1000000
+	timeline.has_a = true
+	timeline.has_b = true
+	timeline.a_us = 200000
+	timeline.b_us = 600000
+	timeline.playhead_us = 0
+	var events: Array = []
+	timeline.drag_started.connect(func(k: String) -> void: events.append("start:" + k))
+	timeline.point_previewed.connect(func(k: String, _us: int) -> void: events.append("preview:" + k))
+	timeline.edited.connect(func() -> void: events.append("edited"))
+	var y := timeline.size.y * 0.5
+	# A drag previews live but only commits on release.
+	var a_x := timeline._handle_x(timeline.a_us)
+	var target_us := 400000
+	var target_x := timeline._handle_x(target_us)
+	timeline._gui_input(_mouse_button(Vector2(a_x, y), true))
+	var press_ok: bool = events == ["start:a", "preview:a"]
+	events.clear()
+	timeline._gui_input(_mouse_move(Vector2(target_x, y)))
+	var live_ok: bool = events == ["preview:a"] \
+		and absi(timeline.a_us - target_us) <= 100 \
+		and absi(timeline.playhead_us - target_us) <= 100 and timeline.has_a
+	events.clear()
+	timeline._gui_input(_mouse_button(Vector2(target_x, y), false))
+	var release_ok: bool = events == ["edited"]
+	# With playhead == B, grabbing that x must still pick B, not the playhead.
+	timeline.playhead_us = timeline.b_us
+	events.clear()
+	var b_x := timeline._handle_x(timeline.b_us)
+	var b_target_us := 800000
+	var b_target_x := timeline._handle_x(b_target_us)
+	timeline._gui_input(_mouse_button(Vector2(b_x, y), true))
+	timeline._gui_input(_mouse_move(Vector2(b_target_x, y)))
+	timeline._gui_input(_mouse_button(Vector2(b_target_x, y), false))
+	var b_ok: bool = absi(timeline.b_us - b_target_us) <= 100 \
+		and absi(timeline.a_us - target_us) <= 100 and timeline.playhead_us == timeline.b_us \
+		and events == ["start:b", "preview:b", "preview:b", "edited"]
+	# Blank track still scrubs the playhead without touching A/B.
+	timeline.a_us = 200000
+	timeline.b_us = 600000
+	timeline.playhead_us = 0
+	events.clear()
+	var blank_x := timeline._handle_x(900000)
+	var scrub_target_x := timeline._handle_x(950000)
+	timeline._gui_input(_mouse_button(Vector2(blank_x, y), true))
+	timeline._gui_input(_mouse_move(Vector2(scrub_target_x, y)))
+	timeline._gui_input(_mouse_button(Vector2(scrub_target_x, y), false))
+	var scrub_ok: bool = timeline.a_us == 200000 and timeline.b_us == 600000 \
+		and absi(timeline.playhead_us - 950000) <= 100 \
+		and events == ["start:playhead"]
+	# Touch drag; emulated mouse copies (device -1) must not add events.
+	events.clear()
+	var touch_a_x := timeline._handle_x(timeline.a_us)
+	var touch_target_us := 300000
+	var touch_target_x := timeline._handle_x(touch_target_us)
+	timeline._gui_input(_mouse_button(Vector2(touch_a_x, y), true, -1))
+	timeline._gui_input(_mouse_move(Vector2(touch_target_x, y), -1))
+	timeline._gui_input(_mouse_button(Vector2(touch_target_x, y), false, -1))
+	var emulated_ignored: bool = events.is_empty() and timeline.a_us == 200000
+	timeline._gui_input(_touch_down(Vector2(touch_a_x, y), 0))
+	timeline._gui_input(_touch_drag(Vector2(touch_target_x, y), 0))
+	timeline._gui_input(_touch_up(Vector2(touch_target_x, y), 0))
+	var touch_ok: bool = events == ["start:a", "preview:a", "preview:a", "edited"] \
+		and absi(timeline.a_us - touch_target_us) <= 100
+	# Keyboard A/B still sets the point at the playhead and commits the edit.
+	timeline.a_us = 200000
+	timeline.playhead_us = 500000
+	events.clear()
+	var key := InputEventKey.new()
+	key.keycode = KEY_A
+	key.pressed = true
+	timeline._gui_input(key)
+	var key_ok: bool = events == ["preview:a", "edited"] and timeline.a_us == 500000
+	var ok := press_ok and live_ok and release_ok and b_ok and scrub_ok \
+		and emulated_ignored and touch_ok and key_ok
+	print("UISMOKE S7 timeline press=%s live=%s release=%s b_over_playhead=%s scrub=%s emulated=%s touch=%s key=%s" % [
+		str(press_ok), str(live_ok), str(release_ok), str(b_ok), str(scrub_ok),
+		str(emulated_ignored), str(touch_ok), str(key_ok)])
+	root.remove_child(timeline)
+	timeline.queue_free()
+	return ok
+
+func _overlap_race_lap(store: ReplayStore, lap_number: int) -> Dictionary:
+	for lap in store.laps():
+		var rec := store.recording(str((lap as Dictionary).get("recording_id", "")))
+		if str(rec.get("race_id", "")) == "smoke_overlap_race" \
+				and int(lap.get("lap_number", -1)) == lap_number:
+			return lap
+	return {}
+
+func _frame_us_at_x(seg: SegmentPage, x: float) -> int:
+	for sample in seg._preview_samples:
+		var xz: Vector2 = sample["xz"]
+		if absf(xz.x - x) < 0.01:
+			return int(sample["t_us"])
+	return -1
+
+func _set_ab_at(seg: SegmentPage, a_x: float, b_x: float) -> bool:
+	var ta := _frame_us_at_x(seg, a_x)
+	var tb := _frame_us_at_x(seg, b_x)
+	if ta < 0 or tb < 0:
+		return false
+	seg._timeline.a_us = ta
+	seg._timeline.b_us = tb
+	seg._timeline.has_a = true
+	seg._timeline.has_b = true
+	seg._timeline.playhead_us = ta
+	seg._timeline.queue_redraw()
+	seg._clock_us = ta
+	seg._rebuild_planes_from_timeline()
+	seg._refresh_preview_marker()
+	seg._run_query()
+	var done: bool = await _wait_for_query(seg)
+	return done and not seg._plane_a.is_empty() and not seg._plane_b.is_empty() \
+		and not seg._ab_too_close
+
+func _check_segment_drag(seg: SegmentPage, store: ReplayStore) -> bool:
+	var target := _overlap_race_lap(store, 1)
+	if target.is_empty():
+		print("UISMOKE S5 missing lap fixture")
+		return false
+	seg._set_preview_lap(str(target["lap_id"]))
+	var ok: bool = await _wait_for_query(seg)
+	ok = ok and seg._map.size.x > 100.0 and seg._timeline.size.x > 100.0
+	if not ok:
+		print("UISMOKE S5 setup failed map_size=%s timeline_size=%s" % [
+			str(seg._map.size), str(seg._timeline.size)])
+		return false
+	var step_ok: bool = await _set_ab_at(seg, 2.0, 10.0)
+	if not step_ok:
+		print("UISMOKE S5 ab setup failed a=%d b=%d too_close=%s" % [
+			seg._timeline.a_us, seg._timeline.b_us, str(seg._ab_too_close)])
+		return false
+	# S5a: drag A on the map. Live during motion; one query on release.
+	var q0 := seg._query_counter
+	var mode0 := seg._set_mode
+	var a_start_us := seg._timeline.a_us
+	var b_us0 := seg._timeline.b_us
+	var press_pos := seg._map.to_screen(seg._map.a_point)
+	var a_target_world := Vector2(4.0, 0.0)
+	var a_target_pos := seg._map.to_screen(a_target_world)
+	var a_target_us := _frame_us_at_x(seg, 4.0)
+	seg._map._gui_input(_mouse_button(press_pos, true))
+	var press_ok: bool = seg._set_mode == mode0 and seg._timeline.a_us == a_start_us
+	seg._map._gui_input(_mouse_move(a_target_pos))
+	var marker_pos: Vector2 = Vector2.INF
+	if not seg._map.markers.is_empty():
+		marker_pos = seg._map.markers[0]["pos"]
+	var map_a_live: bool = seg._timeline.a_us == a_target_us \
+		and seg._timeline.playhead_us == a_target_us and seg._clock_us == a_target_us \
+		and seg._map.a_point.distance_to(a_target_world) < 0.01 \
+		and marker_pos.distance_to(a_target_world) < 0.01 \
+		and seg._query_counter == q0 and seg._pending_tasks.is_empty() \
+		and seg._set_mode == mode0 and seg._timeline.has_a
+	seg._map._gui_input(_mouse_button(a_target_pos, false))
+	var map_a_release: bool = seg._query_counter == q0 + 1
+	await _wait_for_query(seg)
+	var a_plane_after: Vector3 = seg._plane_a.get("center", Vector3.ZERO)
+	var b_plane_after: Vector3 = seg._plane_b.get("center", Vector3.ZERO)
+	var map_a_commit: bool = a_plane_after.distance_to(Vector3(4, 0, 0)) < 0.01 \
+		and b_plane_after.distance_to(Vector3(10, 0, 0)) < 0.01 \
+		and seg._timeline.a_us == a_target_us and absi(seg._timeline.b_us - b_us0) <= 1 \
+		and seg._ab_label.text.contains("预览通过")
+	seg._map._gui_input(_mouse_move(seg._map.to_screen(Vector2(8.0, 0.0))))
+	var map_a_stopped: bool = seg._timeline.a_us == a_target_us and seg._query_counter == q0 + 1
+	print("UISMOKE S5a map A press=%s live=%s release=%s commit=%s stopped=%s" % [
+		str(press_ok), str(map_a_live), str(map_a_release), str(map_a_commit), str(map_a_stopped)])
+	ok = ok and press_ok and map_a_live and map_a_release and map_a_commit and map_a_stopped
+	# S5b: drag B with the preview dot sitting exactly on B.
+	step_ok = await _set_ab_at(seg, 2.0, 10.0)
+	ok = ok and step_ok
+	seg._timeline.playhead_us = seg._timeline.b_us
+	seg._clock_us = seg._timeline.b_us
+	seg._refresh_preview_marker()
+	seg._timeline.queue_redraw()
+	var qb := seg._query_counter
+	var a_before_b := seg._timeline.a_us
+	var b_start_pos := seg._map.to_screen(seg._map.b_point)
+	var b_target_world := Vector2(9.0, 0.0)
+	var b_target_pos := seg._map.to_screen(b_target_world)
+	var b_target_us := _frame_us_at_x(seg, 9.0)
+	seg._map._gui_input(_mouse_button(b_start_pos, true))
+	seg._map._gui_input(_mouse_move(b_target_pos))
+	var marker_b_pos: Vector2 = Vector2.INF
+	if not seg._map.markers.is_empty():
+		marker_b_pos = seg._map.markers[0]["pos"]
+	var map_b_live: bool = seg._timeline.b_us == b_target_us \
+		and seg._timeline.a_us == a_before_b and seg._timeline.playhead_us == b_target_us \
+		and seg._clock_us == b_target_us and seg._map.b_point.distance_to(b_target_world) < 0.01 \
+		and marker_b_pos.distance_to(b_target_world) < 0.01 and seg._query_counter == qb
+	seg._map._gui_input(_mouse_button(b_target_pos, false))
+	await _wait_for_query(seg)
+	var map_b_commit: bool = seg._query_counter == qb + 1 \
+		and (seg._plane_b.get("center", Vector3.ZERO) as Vector3).distance_to(Vector3(9, 0, 0)) < 0.01 \
+		and (seg._plane_a.get("center", Vector3.ZERO) as Vector3).distance_to(Vector3(2, 0, 0)) < 0.01 \
+		and not seg._ab_too_close
+	print("UISMOKE S5b map B live=%s commit=%s" % [str(map_b_live), str(map_b_commit)])
+	ok = ok and map_b_live and map_b_commit
+	# S5c: drag A on the timeline; the map gate follows live.
+	step_ok = await _set_ab_at(seg, 2.0, 10.0)
+	ok = ok and step_ok
+	var qt := seg._query_counter
+	var tl_y := seg._timeline.size.y * 0.5
+	var tl_a_x := seg._timeline._handle_x(seg._timeline.a_us)
+	var tl_target_us := _frame_us_at_x(seg, 4.0)
+	var tl_target_x := seg._timeline._handle_x(tl_target_us)
+	seg._timeline._gui_input(_mouse_button(Vector2(tl_a_x, tl_y), true))
+	seg._timeline._gui_input(_mouse_move(Vector2(tl_target_x, tl_y)))
+	var tl_a_live: bool = absi(seg._timeline.a_us - tl_target_us) <= 100 \
+		and seg._map.a_point.distance_to(Vector2(4.0, 0.0)) < 0.01 \
+		and seg._clock_us == seg._timeline.a_us \
+		and absi(seg._timeline.playhead_us - seg._timeline.a_us) <= 1 \
+		and seg._query_counter == qt
+	seg._timeline._gui_input(_mouse_button(Vector2(tl_target_x, tl_y), false))
+	await _wait_for_query(seg)
+	var tl_a_commit: bool = seg._query_counter == qt + 1 \
+		and (seg._plane_a.get("center", Vector3.ZERO) as Vector3).distance_to(Vector3(4, 0, 0)) < 0.01 \
+		and (seg._plane_b.get("center", Vector3.ZERO) as Vector3).distance_to(Vector3(10, 0, 0)) < 0.01
+	print("UISMOKE S5c timeline A live=%s commit=%s" % [str(tl_a_live), str(tl_a_commit)])
+	ok = ok and tl_a_live and tl_a_commit
+	# S5d: drag B on the timeline.
+	step_ok = await _set_ab_at(seg, 2.0, 10.0)
+	ok = ok and step_ok
+	var qb2 := seg._query_counter
+	var a_before_tl_b := seg._timeline.a_us
+	var tl_b_x := seg._timeline._handle_x(seg._timeline.b_us)
+	var tl_b_target_us := _frame_us_at_x(seg, 9.0)
+	var tl_b_target_x := seg._timeline._handle_x(tl_b_target_us)
+	seg._timeline._gui_input(_mouse_button(Vector2(tl_b_x, tl_y), true))
+	seg._timeline._gui_input(_mouse_move(Vector2(tl_b_target_x, tl_y)))
+	var tl_b_live: bool = absi(seg._timeline.b_us - tl_b_target_us) <= 100 \
+		and seg._timeline.a_us == a_before_tl_b \
+		and seg._map.b_point.distance_to(Vector2(9.0, 0.0)) < 0.01 \
+		and seg._clock_us == seg._timeline.b_us and seg._query_counter == qb2
+	seg._timeline._gui_input(_mouse_button(Vector2(tl_b_target_x, tl_y), false))
+	await _wait_for_query(seg)
+	var tl_b_commit: bool = seg._query_counter == qb2 + 1 \
+		and (seg._plane_b.get("center", Vector3.ZERO) as Vector3).distance_to(Vector3(9, 0, 0)) < 0.01 \
+		and (seg._plane_a.get("center", Vector3.ZERO) as Vector3).distance_to(Vector3(2, 0, 0)) < 0.01
+	print("UISMOKE S5d timeline B live=%s commit=%s" % [str(tl_b_live), str(tl_b_commit)])
+	ok = ok and tl_b_live and tl_b_commit
+	# S5e: starting either kind of drag pauses preview playback.
+	step_ok = await _set_ab_at(seg, 2.0, 10.0)
+	ok = ok and step_ok
+	seg._play_btn.button_pressed = true
+	var playing_started: bool = seg._playing_preview and seg._play_btn.text == "⏸ 预览暂停"
+	var pause_press := seg._map.to_screen(seg._map.a_point)
+	seg._map._gui_input(_mouse_button(pause_press, true))
+	var map_paused: bool = not seg._playing_preview and not seg._play_btn.button_pressed \
+		and seg._play_btn.text == "▶ 预览播放"
+	var held_clock := seg._clock_us
+	for i in 3:
+		await process_frame
+	var map_held: bool = seg._clock_us == held_clock
+	seg._map._gui_input(_mouse_button(pause_press, false))
+	await _wait_for_query(seg)
+	seg._play_btn.button_pressed = true
+	var timeline_pressed_playing := seg._playing_preview
+	var tl_pause_x := seg._timeline._handle_x(seg._timeline.a_us)
+	seg._timeline._gui_input(_mouse_button(Vector2(tl_pause_x, tl_y), true))
+	var timeline_paused: bool = not seg._playing_preview and not seg._play_btn.button_pressed \
+		and seg._play_btn.text == "▶ 预览播放"
+	seg._timeline._gui_input(_mouse_button(Vector2(tl_pause_x, tl_y), false))
+	await _wait_for_query(seg)
+	print("UISMOKE S5e pause started=%s map=%s/%s timeline=%s/%s" % [
+		str(playing_started), str(map_paused), str(map_held),
+		str(timeline_pressed_playing), str(timeline_paused)])
+	ok = ok and playing_started and map_paused and map_held \
+		and timeline_pressed_playing and timeline_paused
+	# S5f: A dragged onto B is rejected as too close until pulled apart again.
+	step_ok = await _set_ab_at(seg, 2.0, 8.0)
+	ok = ok and step_ok
+	if seg._preview_track:
+		seg._preview_track.recording["track_length_m"] = 12.0
+	var qc := seg._query_counter
+	var close_start := seg._map.to_screen(seg._map.a_point)
+	var close_target := seg._map.to_screen(Vector2(8.0, 0.0))
+	seg._map._gui_input(_mouse_button(close_start, true))
+	seg._map._gui_input(_mouse_move(close_target))
+	seg._map._gui_input(_mouse_button(close_target, false))
+	var too_close_ok: bool = seg._ab_too_close and seg._save_btn.disabled \
+		and seg._status.text.contains("相距不足 5 m") and seg._query_counter == qc
+	var apart_start := seg._map.to_screen(Vector2(8.0, 0.0))
+	var apart_pos := seg._map.to_screen(Vector2(2.0, 0.0))
+	seg._map._gui_input(_mouse_button(apart_start, true))
+	seg._map._gui_input(_mouse_move(apart_pos))
+	seg._map._gui_input(_mouse_button(apart_pos, false))
+	await _wait_for_query(seg)
+	var apart_ok: bool = not seg._ab_too_close and not seg._save_btn.disabled \
+		and seg._query_counter == qc + 1 \
+		and absi(seg._timeline.a_us - _frame_us_at_x(seg, 2.0)) <= 1 \
+		and absi(seg._timeline.b_us - _frame_us_at_x(seg, 8.0)) <= 1
+	print("UISMOKE S5f too_close=%s apart=%s" % [str(too_close_ok), str(apart_ok)])
+	ok = ok and too_close_ok and apart_ok
+	# S5g: switching the preview lap mid-drag cancels the old drag.
+	step_ok = await _set_ab_at(seg, 2.0, 10.0)
+	ok = ok and step_ok
+	var lap0 := _overlap_race_lap(store, 0)
+	var sw_start := seg._map.to_screen(seg._map.a_point)
+	seg._map._gui_input(_mouse_button(sw_start, true))
+	seg._map._gui_input(_mouse_move(seg._map.to_screen(Vector2(3.0, 0.0))))
+	seg._set_preview_lap(str(lap0["lap_id"]))
+	var sw_wait := await _wait_for_query(seg)
+	var q_after := seg._query_counter
+	var a_after := seg._timeline.a_us
+	var b_after := seg._timeline.b_us
+	var drag_cleared: bool = seg._map._drag_gate.is_empty()
+	seg._map._gui_input(_mouse_move(seg._map.to_screen(Vector2(5.0, 0.0))))
+	seg._map._gui_input(_mouse_button(seg._map.to_screen(Vector2(5.0, 0.0)), false))
+	var switch_ok: bool = sw_wait and drag_cleared and seg._query_counter == q_after \
+		and seg._timeline.a_us == a_after and seg._timeline.b_us == b_after
+	print("UISMOKE S5g lap switch cancels drag=%s" % str(switch_ok))
+	ok = ok and switch_ok
+	return ok
+
+func _check_no_preview_map_press(seg: SegmentPage) -> bool:
+	if not seg._no_preview:
+		return false
+	var clock0 := seg._clock_us
+	var a0 := seg._timeline.a_us
+	seg._status.text = ""
+	var pos := seg._map.to_screen(Vector2.ZERO)
+	seg._map._gui_input(_mouse_button(pos, true))
+	seg._map._gui_input(_mouse_move(pos + Vector2(20.0, 0.0)))
+	seg._map._gui_input(_mouse_button(pos, false))
+	return seg._status.text.contains("暂无可预览") and seg._clock_us == clock0 \
+		and seg._timeline.a_us == a0 and seg._map._drag_gate.is_empty()
 
 func _send_escape() -> void:
 	var event := InputEventKey.new()
