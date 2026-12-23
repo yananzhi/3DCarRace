@@ -49,5 +49,11 @@ func _draw() -> void:
 	for marker: Array in markers:
 		var pos: Vector3 = marker[0]
 		var point := top_left + (Vector2(pos.x, pos.z) - origin) * fit
-		draw_circle(point, 5.3 if marker[2] else 4.6, RaceUI.INK)
-		draw_circle(point, 3.8 if marker[2] else 3.2, marker[1])
+		if marker.size() > 3 and bool(marker[3]):
+			# Shadow ghost: cool-colored ring so it stays distinct from real cars.
+			draw_circle(point, 5.0, RaceUI.INK)
+			draw_circle(point, 3.6, marker[1])
+			draw_circle(point, 1.7, RaceUI.INK)
+		else:
+			draw_circle(point, 5.3 if marker[2] else 4.6, RaceUI.INK)
+			draw_circle(point, 3.8 if marker[2] else 3.2, marker[1])

@@ -55,7 +55,7 @@ var _default_shoulder: float
 var _curves: Array[Dictionary] = []
 var _widenings: Array[Vector2] = []
 var _shoulder_zones: Array[Dictionary] = []
-var _brake_zones: Array[Vector3] = []
+var _chevron_corners := PackedInt32Array()
 var _colors: Dictionary = {}
 
 
@@ -133,13 +133,13 @@ func _configure(definition: Dictionary) -> void:
 	for turn_range: Vector2i in definition["hairpins"]:
 		_widenings.append(Vector2(float(_curves[turn_range.x - 1]["start"]) - 14.0,
 			float(_curves[turn_range.y - 1]["end"]) + 16.0))
+		for index in range(turn_range.x - 1, turn_range.y):
+			_chevron_corners.append(index)
 	for band: Dictionary in definition.get("shoulders", []):
 		var zone := band.duplicate()
 		zone["start"] = _anchor_station(zone["from"])
 		zone["end"] = _anchor_station(zone["to"])
 		_shoulder_zones.append(zone)
-	for brake_zone: Vector3 in definition.get("brake_zones", []):
-		_brake_zones.append(brake_zone)
 
 
 func curve_at(number: int) -> Dictionary:
@@ -270,7 +270,7 @@ static func _window(station: float, start: float, finish: float, fade_in: float,
 func _build_visuals(quality: int) -> void:
 	_build_environment(quality)
 	_build_road()
-	_build_brake_boards()
+	_build_bend_chevrons()
 	_build_scenery(quality)
 
 
@@ -349,29 +349,15 @@ func _build_road() -> void:
 	_finish_surface("StartingGrid", grid, paint)
 
 
-func _build_brake_boards() -> void:
+func _build_bend_chevrons() -> void:
 	var panel := DuskLighting.material(Color("#312c36"), 0.0, 0.72)
-	var trim := DuskLighting.material(Color("#e5a268"), 0.0, 0.62, true)
-	var pole := DuskLighting.material(Color("#777781"), 0.0, 0.75)
-	for zone in _brake_zones:
-		var curve := _curves[int(zone.x) - 1]
+	for index in _chevron_corners:
+		var curve := _curves[index]
 		var entry: float = curve["start"]
 		var turn := signf(curve["angle"])
 		var arrow := "→" if turn > 0.0 else "←"
-		for station: float in [zone.y, zone.z, lerpf(zone.z, entry, 0.60)]:
-			var anchor := road_at(station, edge_offset(station, -turn, true) - turn * 0.65)
-			var facing := forward_at(station)
-			var board := Node3D.new()
-			board.name = "BrakeBoard"
-			board.transform = Transform3D(Basis(facing.cross(Vector3.UP), Vector3.UP, -facing), anchor)
-			add_child(board)
-			DuskLighting.box(board, Vector3(0.12, 3.3, 0.13), Vector3(0.0, 1.65, 0.0), pole)
-			DuskLighting.box(board, Vector3(3.40, 1.74, 0.10), Vector3(0.0, 2.58, 0.0), trim)
-			DuskLighting.box(board, Vector3(3.23, 1.57, 0.11), Vector3(0.0, 2.58, 0.03), panel)
-			_board_label(board, "%s  %d" % [arrow, roundi(entry - station)], 2.58, 180)
-		# Short chevrons follow the rail through the entry of the bend.
-		for mark in 3:
-			var station := lerpf(entry, float(curve["apex"]), float(mark) / 3.0)
+		for fraction: float in [0.0, 0.4, 0.8, 1.2]:
+			var station := lerpf(entry, float(curve["apex"]), fraction)
 			var near := road_at(station, edge_offset(station, -turn, true) + turn * 0.04)
 			var tangent := forward_at(station)
 			var chevron := Node3D.new()

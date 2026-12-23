@@ -134,7 +134,7 @@ func _saltern(center: Vector3, size: Vector2, yaw: float) -> void:
 
 
 func _pump_house() -> void:
-	var pump := _site("PumpStation", 1024, -56)
+	var pump := _site("PumpStation", 967, -56)
 	_box(_concrete, Vector3(0, -0.21, 1), Vector3(54, 0.63, 36))
 	_shed(Vector3(-9, 0, 7), Vector3(25, 6.8, 14), "BRINE PUMPHOUSE")
 	_tank(Vector3(8, 0, -6), 5.35, 15.0)
@@ -180,7 +180,7 @@ func _raised_link(a: Vector3, b: Vector3) -> void:
 			midpoint + floor.x * side * 3.25 + Vector3.UP * 0.26))
 
 func _salt_works() -> void:
-	var works := _site("SettlingWorks", 1875, 62)
+	var works := _site("SettlingWorks", 1789, 62)
 	_box(_concrete, Vector3(0, -0.23, 0), Vector3(66, 0.72, 39))
 	_shed(Vector3(-12, 0, -3), Vector3(28, 7.6, 15.5), "SALT WORKS")
 	for x in [7.5, 14.8, 22.4]:
@@ -203,7 +203,7 @@ func _salt_works() -> void:
 
 
 func _outfall() -> void:
-	var outfall := _site("SaltOutfall", 2909, -53)
+	var outfall := _site("SaltOutfall", 2809, -53)
 	_box(_concrete, Vector3(0, 0.46, 0), Vector3(29, 1.4, 18))
 	_shed(Vector3(-7, 0.80, -3), Vector3(16.6, 5.1, 9.5), "WEST SLUICE")
 	for x in [3.5, 10.4]:

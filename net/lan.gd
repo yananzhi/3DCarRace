@@ -534,13 +534,15 @@ func _toggle_driver(id: int) -> void:
 		_publish_lobby()
 
 func _publish_lobby() -> void:
-	_receive_lobby.rpc(roster, bot_levels, default_bot_level, track_id, race_laps, body_damage)
+	var course := TrackCatalog.get_track(track_id)
+	_receive_lobby.rpc(roster, bot_levels, default_bot_level, course.lan_id(), race_laps, body_damage)
 	lobby_changed.emit()
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level: int,
 		course_id: String, laps: int, damage_enabled: bool) -> void:
-	if not TrackCatalog.find_track(course_id):
+	var course := TrackCatalog.find_lan_track(course_id)
+	if not course:
 		_incompatible_track.call_deferred()
 		return
 	if mode == Mode.CONNECTING and _attempt_session and entries.has(multiplayer.get_unique_id()):
@@ -550,7 +552,7 @@ func _receive_lobby(entries: Dictionary, levels: PackedInt32Array, default_level
 		_queried.clear()
 	if mode == Mode.CLIENT:
 		roster = entries
-		track_id = course_id
+		track_id = course.id
 		race_laps = clampi(laps, TrackSpec.MIN_RACE_LAPS, TrackSpec.MAX_RACE_LAPS)
 		body_damage = damage_enabled
 		bot_levels = levels
@@ -613,17 +615,18 @@ func start_race() -> void:
 		entries[-1 - index] = {"slot": free_slots[index], "name": "AI 车手 %02d" % (index + 1),
 			"car": CarCatalog.CARS[(index + 1) % CarCatalog.CARS.size()].id, "ready": true, "difficulty": bot_levels[index]}
 	_prepare_trace()
-	_begin.rpc(entries, track_id, race_laps, body_damage)
+	_begin.rpc(entries, TrackCatalog.get_track(track_id).lan_id(), race_laps, body_damage)
 	race_opened.emit(entries, track_id)
 
 @rpc("authority", "call_remote", "reliable")
 func _begin(entries: Dictionary, course_id: String, laps: int, damage_enabled: bool) -> void:
 	if mode != Mode.CLIENT:
 		return
-	if not TrackCatalog.find_track(course_id):
+	var course := TrackCatalog.find_lan_track(course_id)
+	if not course:
 		_incompatible_track.call_deferred()
 		return
-	track_id = course_id
+	track_id = course.id
 	race_laps = clampi(laps, TrackSpec.MIN_RACE_LAPS, TrackSpec.MAX_RACE_LAPS)
 	body_damage = damage_enabled
 	locked = true
@@ -651,7 +654,7 @@ func _prepare_trace() -> void:
 func _incompatible_track() -> void:
 	if mode == Mode.CONNECTING or mode == Mode.CLIENT:
 		close_room(false)
-		notice.emit("当前版本没有房主选择的赛道，请和房主使用同一版本。")
+		notice.emit("当前版本没有房主选择的赛道布局，请和房主使用同一版本。")
 
 func loaded_track() -> void:
 	if mode == Mode.HOST and locked:

@@ -191,7 +191,9 @@ func choose(event: String, value: Variant = null) -> void:
 			replay_settings.shadow_lap_id = shadow_lap_id
 			replay_settings.save_local()
 			message = ""
-			_show_page("practice_tracks")
+			if menu:
+				menu.refresh_shadow(shadow_lap_id)
+				menu.clear_toast()
 		"room_record_toggle":
 			pending_record_room = bool(value)
 		"analysis":
@@ -414,6 +416,8 @@ func _notice(reason: String) -> void:
 
 func _clear_notice() -> void:
 	message = ""
+	if is_instance_valid(menu):
+		menu.clear_toast()
 	if not race and page in ["home", "room", "garage"]:
 		_show_page(page)
 

@@ -21,6 +21,12 @@ static func find_track(id: String) -> TrackSpec:
 			return track
 	return null
 
+static func find_lan_track(id: String) -> TrackSpec:
+	for track in TRACKS:
+		if track.lan_id() == id:
+			return track
+	return null
+
 static func get_track(id: String) -> TrackSpec:
 	var track := find_track(id)
 	return track if track else TRACKS[0]

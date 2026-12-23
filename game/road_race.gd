@@ -1340,6 +1340,8 @@ func _update_race_frame(delta: float) -> void:
 	for peer: int in cars:
 		if not cars[peer].retired:
 			marks.append([cars[peer].position, paints[peer], peer == id])
+	if _shadow_rig != null and _shadow_rig.visible:
+		marks.append([_shadow_rig.position, RaceUI.ICE, false, true])
 	var remaining := maxf(0.0, finish_deadline - elapsed)
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
 		marks, profile.best_lap(track_spec.record_id(), me.spec.id) if is_practice and not challenge else 0.0, remaining)

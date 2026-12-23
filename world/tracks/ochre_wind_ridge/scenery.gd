@@ -99,7 +99,7 @@ func _weather_stations() -> void:
 	var white := DuskLighting.material(Color("#ddd9cf"), .04, .72)
 	var red := DuskLighting.material(Color("#d44d31"), .07, .57)
 	var roof := DuskLighting.material(Color("#416270"), .19, .67)
-	for marker: Vector3 in [Vector3(963.0, 49.0, 29.0), Vector3(750.0, 55.0, 21.0), Vector3(1750, 51.0, 22.0)]:
+	for marker: Vector3 in [Vector3(958.0, 49.0, 29.0), Vector3(750.0, 55.0, 21.0), Vector3(1667, 51.0, 22.0)]:
 		var candidate := _track.road_at(marker.x, marker.y)
 		var at := Vector2(candidate.x, candidate.z)
 		if _road_clearance(at).x < 22.0:

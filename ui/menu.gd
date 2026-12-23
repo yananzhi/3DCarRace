@@ -11,12 +11,26 @@ var _first_button: Button
 var toast: Label
 var _paint_name: Label
 var _paint_buttons: Dictionary = {}
+var _shadow_pickers: Array[Dictionary] = []
+var _toast_panel: Control
+var _shown_page := ""
+var _page_generation := 0
+var _room_roster_scroll: ScrollContainer
 
 func show_page(page: String, data: Dictionary) -> void:
 	options = data
 	_first_button = null
 	_paint_name = null
 	_paint_buttons.clear()
+	_shadow_pickers.clear()
+	_toast_panel = null
+	toast = null
+	var keep_room_scroll := -1
+	if page == "room" and page == _shown_page and is_instance_valid(_room_roster_scroll):
+		keep_room_scroll = _room_roster_scroll.scroll_vertical
+	_room_roster_scroll = null
+	_page_generation += 1
+	var generation := _page_generation
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
@@ -46,7 +60,17 @@ func show_page(page: String, data: Dictionary) -> void:
 	add_child(help_button)
 	RaceUI.anchors(help_button, Rect2(1.0, 0.0, 0.0, 0.0), Vector4(-184.0, 14.0, -28.0, 58.0))
 	help_button.pressed.connect(func() -> void: action.emit("drift_help", null))
+	_shown_page = page
+	if keep_room_scroll > 0 and is_instance_valid(_room_roster_scroll):
+		_restore_scroll.call_deferred(_room_roster_scroll, keep_room_scroll, generation)
 	# Tab and Enter work without stealing the mouse's initial hover state.
+
+func _restore_scroll(scroll: ScrollContainer, value: int, generation: int) -> void:
+	await get_tree().process_frame
+	if generation != _page_generation or not is_instance_valid(scroll) \
+			or scroll != _room_roster_scroll:
+		return
+	scroll.scroll_vertical = value
 
 func _stack(rect: Rect2, offsets: Vector4, spacing := 9) -> VBoxContainer:
 	var container := RaceUI.box_vertical(spacing)
@@ -296,8 +320,20 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 		shadow_picker.select(0)
 	shadow_picker.item_selected.connect(func(index: int) -> void:
 		action.emit("practice_shadow", shadow_ids[index]))
+	_shadow_pickers.append({"picker": shadow_picker, "ids": shadow_ids})
 	content.add_child(shadow_picker)
 	return panel
+
+func refresh_shadow(wanted: String) -> void:
+	for row: Dictionary in _shadow_pickers:
+		var picker: OptionButton = row["picker"]
+		if not is_instance_valid(picker):
+			continue
+		var ids: Array = row["ids"]
+		var index := ids.find(wanted)
+		var target := index if index >= 0 else 0
+		if picker.selected != target:
+			picker.select(target)
 
 func _car_label(car_id: String) -> String:
 	if not CarCatalog.has_car(car_id):
@@ -522,6 +558,7 @@ func _room(finding: bool) -> void:
 	roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	roster_scroll.follow_focus = true
 	roster_scroll.custom_minimum_size.y = 84
+	_room_roster_scroll = roster_scroll
 	pane.add_child(roster_scroll)
 	var roster_rows := RaceUI.box_vertical(5)
 	roster_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -680,6 +717,15 @@ func _build_toast(message: String) -> void:
 	if message.is_empty():
 		return
 	var pane := RaceUI.card(self, Rect2(0.06, 0.84, 0.58, 0.0), Vector4.ZERO, 0.94, 4)
+	_toast_panel = pane.get_parent().get_parent() as Control
 	toast = RaceUI.label(message, 16, RaceUI.AMBER)
 	toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pane.add_child(toast)
+
+func clear_toast() -> void:
+	if is_instance_valid(_toast_panel):
+		if _toast_panel.get_parent() == self:
+			remove_child(_toast_panel)
+		_toast_panel.queue_free()
+	_toast_panel = null
+	toast = null

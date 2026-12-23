@@ -8,15 +8,16 @@
 [resource]
 script = ExtResource("1")
 id = "ochre_wind_ridge"
-layout_revision = 1
+layout_revision = 3
+lan_requires_layout_revision = true
 race_laps = 2
 display_name = "赭风山脊"
-description = "沿风口与高台爬升，再从下坡回头弯穿过起伏山脊。"
+description = "沿风口与高台爬升。下坡回头弯松氮稳住走线，出弯再加速。"
 course = ExtResource("2")
 preview = ExtResource("4")
 music = ExtResource("3")
-nitro_pickups = PackedVector2Array(89, 2, 418, -2, 1152, -2.3, 1493, 2, 2008, 2.2, 2438, -2.3, 2860, -2.2, 3450, 2.3)
-graphics_warmup_stations = PackedFloat32Array(505, 663, 1083, 1700, 1935, 2785)
-challenge_reference_seconds = 71.328
-challenge_rings = PackedVector2Array(507, -3.3, 1142, -2.4, 1981, 2.5, 3374, -3.3)
-challenge_medals = PackedVector3Array(190, 2.5, 10, 666, 3.2, 20, 879, -3, 10, 1515, 3.1, 20, 1937, -2.6, 45, 2338, 2.8, 10, 2828, -2.5, 20, 3578, 3.3, 45)
+nitro_pickups = PackedVector2Array(89, 2, 435, -2, 1148, -2.3, 1497, -2, 1955, 2.2, 2338, -2.3, 2770, -2.2, 3318, 2.3)
+graphics_warmup_stations = PackedFloat32Array(514, 679, 1031, 1454, 1856, 2679)
+challenge_reference_seconds = 67.17
+challenge_rings = PackedVector2Array(514, -3.3, 1143, -2.4, 1936, 2.5, 3242, -3.3)
+challenge_medals = PackedVector3Array(190, 2.5, 10, 679, 3.2, 20, 892, -3, 10, 1453, 3.1, 20, 1863, -2.6, 45, 2255, 2.8, 10, 2750, -2.5, 20, 3446, 3.3, 45)

@@ -8,15 +8,16 @@
 [resource]
 script = ExtResource("1")
 id = "stonegate_canyon"
-layout_revision = 1
+layout_revision = 3
+lan_requires_layout_revision = true
 race_laps = 2
 display_name = "石门峡谷"
-description = "沿谷口与台地穿过两座石门，双发夹和高差连成一圈。"
+description = "沿谷口与台地穿过两座石门。两道连续回头弯考验松氮和再加速的时机。"
 course = ExtResource("2")
 preview = ExtResource("4")
 music = ExtResource("3")
-nitro_pickups = PackedVector2Array(78, 2.1, 590, -2.2, 972, 2.4, 1177, -2.2, 1722, 2.4, 2200, -2.2, 2630, 2.3, 3438, -2.2)
-graphics_warmup_stations = PackedFloat32Array(347, 917, 1109, 1522, 2157, 3315)
-challenge_reference_seconds = 70.154
-challenge_rings = PackedVector2Array(350, -3.2, 962, -2.1, 1165, 2.2, 3145, -3.3)
-challenge_medals = PackedVector3Array(154, 2.5, 10, 503, 3.3, 10, 915, 3, 20, 1478, -2.5, 10, 2060, 0.5, 20, 2707, 3, 20, 2960, 3.2, 45, 3545, 3.3, 45)
+nitro_pickups = PackedVector2Array(78, 2.1, 591, -2.2, 948, 2.4, 1133, -2.2, 1621, 2.4, 2127, -2.2, 2598, 2.3, 3382, -2.2)
+graphics_warmup_stations = PackedFloat32Array(347, 890, 1025, 1237, 2042, 3085)
+challenge_reference_seconds = 67.27
+challenge_rings = PackedVector2Array(350, -3.2, 946, -2.1, 1123, 2.2, 3085, -3.3)
+challenge_medals = PackedVector3Array(154, 2.5, 10, 503, 3.3, 10, 884, 3, 20, 1375, -2.5, 10, 1934, 0.5, 20, 2650, 3, 20, 2895, 3.2, 45, 3489, 3.3, 45)

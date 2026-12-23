@@ -6,6 +6,8 @@ const MAX_RACE_LAPS := 12
 
 @export var id: String
 @export_range(1, 100) var layout_revision := 1
+## Opt in when older builds must reject an incompatible layout.
+@export var lan_requires_layout_revision := false
 @export var display_name: String
 @export var description: String
 @export var course: PackedScene
@@ -27,6 +29,11 @@ const MAX_RACE_LAPS := 12
 
 func record_id() -> String:
 	return id if layout_revision == 1 else "%s@%d" % [id, layout_revision]
+
+
+func lan_id() -> String:
+	return record_id() if lan_requires_layout_revision else id
+
 
 func has_challenge() -> bool:
 	if course == null or not is_finite(challenge_reference_seconds) or challenge_reference_seconds <= 0.0:

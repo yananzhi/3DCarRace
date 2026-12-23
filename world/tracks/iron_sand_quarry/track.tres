@@ -8,15 +8,16 @@
 [resource]
 script = ExtResource("1")
 id = "iron_sand_quarry"
-layout_revision = 1
+layout_revision = 3
+lan_requires_layout_revision = true
 race_laps = 2
 display_name = "铁砂采场"
-description = "穿过料斗钩弯、卸矿台和装车区，近停回正后再接弯。"
+description = "穿过料斗钩弯、卸矿台和装车区。进钩弯先松氮，驶过弯心再接着喷。"
 course = ExtResource("2")
 preview = ExtResource("4")
 music = ExtResource("3")
-nitro_pickups = PackedVector2Array(82, 2.3, 402, -2.1, 936, 1.9, 1315, -2.2, 1614, 2.1, 2115, -2.4, 2640, -2.4, 3060, 2.3)
-graphics_warmup_stations = PackedFloat32Array(317, 805, 851, 1045, 1575, 2580)
-challenge_reference_seconds = 66.515
-challenge_rings = PackedVector2Array(318, -3.2, 920, 0.8, 1950, 3.2, 2757, -3.3)
-challenge_medals = PackedVector3Array(478, 2.8, 10, 838, 2.8, 45, 1235, 3.2, 20, 1570, -2.8, 10, 1785, 3, 20, 2381, -3.2, 10, 2574, 2.7, 20, 3210, 3.3, 45)
+nitro_pickups = PackedVector2Array(82, 2.3, 385, -2.1, 1067, 1.9, 1423, -2.2, 1721, 2.1, 2183, -2.4, 2697, -2.4, 3091, 2.3)
+graphics_warmup_stations = PackedFloat32Array(320, 836, 954, 1149, 1660, 3239)
+challenge_reference_seconds = 61.15
+challenge_rings = PackedVector2Array(320, -3.2, 1065, 0.8, 2018, 3.2, 2769, -3.3)
+challenge_medals = PackedVector3Array(483, 2.8, 10, 912, 2.8, 45, 1333, 3.2, 20, 1644, -2.8, 10, 1853, 3, 20, 2449, -3.2, 10, 2598, 2.7, 20, 3234, 3.3, 45)
