@@ -80,8 +80,24 @@ func _run() -> void:
 		str(game.race._rec_store_override == game.replay_store) if game.race else "false"])
 	print("MAINSMOKE ghost_lap=%s ghost_frames=%d" % [
 		str(ghost_ok), (game.race._shadow_frames as Array).size() if game.race else 0])
+	var solo_restart_ok := await _check_restart(game)
+	var ai_restart_ok := false
+	if game.race and game.race.ready_to_render:
+		var roster := game.race.roster.duplicate(true)
+		roster[-1] = {"slot": 1, "name": "AI", "car": "luce_spider", "difficulty": 1}
+		game._launch(roster, null, game.race.track_spec, false, true, lap_id)
+		deadline = Time.get_ticks_msec() + 20000
+		while game.race and not game.race.ready_to_render and Time.get_ticks_msec() < deadline:
+			await process_frame
+		ai_restart_ok = await _check_restart(game)
+		ai_restart_ok = ai_restart_ok and game.race.ai.has(-1)
+		game.race.hud.show_pause(true, game.profile)
+		for button: Button in game.race.hud.overlay.find_children("*", "Button", true, false):
+			ai_restart_ok = ai_restart_ok and button.text != "重新开始"
+		game.race.hud.clear_overlay()
+	print("MAINSMOKE restart solo=%s with_ai=%s" % [str(solo_restart_ok), str(ai_restart_ok)])
 	var navigation_ok := await _analysis_roundtrip(game, laps[0])
-	ok = ok and navigation_ok
+	ok = ok and solo_restart_ok and ai_restart_ok and navigation_ok
 	print("MAINSMOKE %s" % ("OK" if ok else "FAIL"))
 	root.remove_child(game)
 	game.queue_free()
@@ -90,6 +106,37 @@ func _run() -> void:
 	_restore(SETTINGS_PATH, settings_backup)
 	_restore(PROFILE_PATH, profile_backup)
 	quit(0 if ok else 1)
+
+func _check_restart(game: DuskGame) -> bool:
+	if not game.race or not game.race.ready_to_render:
+		return false
+	var old := game.race
+	var roster := old.roster.duplicate(true)
+	var track_id := old.track_spec.id
+	var recording := old._record_enabled
+	var shadow := old._shadow_wanted_lap_id
+	old.stage = RoadRace.Stage.RUNNING
+	old.elapsed = 17.0
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	if not old.key(esc) or not old.hud.overlay:
+		return false
+	var clicked := false
+	for button: Button in old.hud.overlay.find_children("*", "Button", true, false):
+		if button.text == "重新开始":
+			button.pressed.emit()
+			clicked = true
+			break
+	if not clicked or game.race == old:
+		return false
+	var deadline := Time.get_ticks_msec() + 20000
+	while game.race and not game.race.ready_to_render and Time.get_ticks_msec() < deadline:
+		await process_frame
+	return game.race != null and game.race.ready_to_render and game.race.track_spec.id == track_id \
+		and game.race.roster == roster and game.race.elapsed < 0.1 and not game.race.paused_menu \
+		and game.race._record_enabled == recording and game.race._shadow_wanted_lap_id == shadow \
+		and (not is_instance_valid(old) or not old.is_inside_tree())
 
 func _analysis_roundtrip(game: DuskGame, lap: Dictionary) -> bool:
 	if not game.race or not game.race.ready_to_render:

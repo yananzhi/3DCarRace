@@ -1636,6 +1636,9 @@ func _hud_action(event: String) -> void:
 		"room":
 			if not is_practice:
 				connection.reopen_room()
+		"restart_race":
+			if is_practice:
+				action.emit(event)
 		"leave", "quit", "drift_help":
 			action.emit(event)
 

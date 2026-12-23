@@ -242,12 +242,34 @@ func _run() -> void:
 
 func _check_selected_replays(analysis: DrivingAnalysis, store: ReplayStore, laps: Array) -> bool:
 	analysis._mode_filter = "practice_lap"
+	var top_three := analysis._topn_picker.get_item_index(3)
+	analysis._topn_picker.select(top_three)
+	analysis._topn_picker.item_selected.emit(top_three)
+	var select_all := analysis._select_all_btn
+	var bulk_ok := select_all.is_visible_in_tree() and select_all.text == "全选" and not select_all.disabled
+	var row_checks := analysis._list_box.find_children("*", "CheckButton", true, false)
+	if row_checks.is_empty():
+		return false
+	(row_checks[0] as CheckButton).button_pressed = true
+	select_all.pressed.emit()
+	bulk_ok = bulk_ok and analysis._selected_laps.size() == 3 and select_all.text == "取消全选"
+	for checkbox: CheckButton in row_checks:
+		bulk_ok = bulk_ok and checkbox.button_pressed
+	select_all.pressed.emit()
+	bulk_ok = bulk_ok and analysis._selected_laps.is_empty() and select_all.text == "全选"
+	for checkbox: CheckButton in row_checks:
+		bulk_ok = bulk_ok and not checkbox.button_pressed
+	analysis._search_edit.text = "no-such-lap"
+	analysis._search_edit.text_changed.emit(analysis._search_edit.text)
+	bulk_ok = bulk_ok and select_all.disabled and analysis._selected_laps.is_empty()
+	analysis._search_edit.text = ""
+	analysis._search_edit.text_changed.emit("")
 	var top_ten := analysis._topn_picker.get_item_index(10)
 	analysis._topn_picker.select(top_ten)
 	analysis._topn_picker.item_selected.emit(top_ten)
-	for checkbox: CheckButton in analysis._list_box.find_children("*", "CheckButton", true, false):
-		checkbox.button_pressed = true
+	select_all.pressed.emit()
 	var picks := analysis._selected_laps.size()
+	print("MODES select-all filtered=%s all=%d" % [str(bulk_ok), picks])
 	analysis._multi_play_btn.pressed.emit()
 	await process_frame
 	await process_frame
@@ -296,7 +318,7 @@ func _check_selected_replays(analysis: DrivingAnalysis, store: ReplayStore, laps
 	analysis._mode_filter = ""
 	analysis._show_tab("library")
 	print("MODES multi replay selected=%d lap=%d segment=%d curve=%d" % [picks, lap_cars, segment_cars, curve_cars])
-	return picks == 6 and lap_cars == 6 and segment_cars == 6 and curve_cars == 6
+	return bulk_ok and picks == 6 and lap_cars == 6 and segment_cars == 6 and curve_cars == 6
 
 func _visible_replay_cars(player: ReplayPlayer) -> int:
 	var count := 0

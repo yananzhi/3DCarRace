@@ -489,6 +489,8 @@ func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = [])
 	if not touch:
 		_overlay_button(normal_grid, "键盘转向", "keyboard_steering")
 		_overlay_button(normal_grid, "键位设置", "key_settings")
+	if not online:
+		_overlay_button(normal_grid, "重新开始", "restart_race")
 	_overlay_button(normal_grid, "离开比赛" if online else "返回首页", "leave")
 
 func set_body_damage(enabled: bool) -> void:

@@ -29,6 +29,9 @@ var _store: ReplayStore
 var _profile: DriverProfile
 var _settings: ReplaySettings
 var _spec: Dictionary = {}
+var _movie_options: Dictionary = {}
+var _movie_frame := 0
+var _video_job: ReplayVideoExport
 var _tracks: Array = []  # {label, color, chains:[PlaybackTrack], rig, dummy, origin_us, end_us, finished, visible_on}
 var _track_node: Node3D
 var _camera: Camera3D
@@ -59,6 +62,7 @@ var _legend_scroll: ScrollContainer
 var _follow_picker: OptionButton
 var _speed_picker: OptionButton
 var _music_button: Button
+var _video_button: Button
 var _music: AudioStreamPlayer
 var _data_toggle: Button
 var _data_panel: Control
@@ -134,6 +138,10 @@ func _build_ui() -> void:
 		_sync_music())
 	_music_button.hide()
 	top.add_child(_music_button)
+	_video_button = RaceUI.tab("导出 MP4")
+	_video_button.pressed.connect(_choose_video_file)
+	_video_button.hide()
+	top.add_child(_video_button)
 	_data_toggle = RaceUI.tab("驾驶操作")
 	_data_toggle.toggle_mode = true
 	_data_toggle.tooltip_text = "显示转向、油门、刹车和操作曲线"
@@ -246,7 +254,8 @@ func _show_driving_data(visible_data: bool) -> void:
 	_data_panel.visible = visible_data
 	_plot_panel.visible = visible_data
 
-func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary, settings: ReplaySettings = null) -> void:
+func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary,
+		settings: ReplaySettings = null, movie: Dictionary = {}) -> void:
 	if not _open:
 		_previous_camera = get_viewport().get_camera_3d()
 	_clear_scene()
@@ -254,9 +263,11 @@ func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary, settings
 	_profile = profile
 	_settings = settings
 	_spec = spec
+	_movie_options = movie
+	_movie_frame = 0
 	_open = true
 	show()
-	_layer.visible = true
+	_layer.visible = movie.is_empty()
 	_back_button.grab_focus()
 	_cam_top = false
 	_set_speed(2)
@@ -274,7 +285,9 @@ func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary, settings
 	_rebuild_legend()
 	_play_btn.text = "播放"
 	_playing = false
-	if not _build_queued:
+	if not movie.is_empty():
+		_build()
+	elif not _build_queued:
 		_build_queued = true
 		_build.call_deferred()
 
@@ -295,6 +308,7 @@ func close() -> void:
 	_profile = null
 	_settings = null
 	_spec = {}
+	_movie_options = {}
 	closed.emit()
 
 func is_open() -> bool:
@@ -373,6 +387,14 @@ func _build() -> void:
 			default_follow = i
 			break
 	_follow_idx = default_follow
+	if not _movie_options.is_empty():
+		_follow_idx = clampi(int(_movie_options.get("follow", 0)), 0, _tracks.size() - 1)
+		_cam_top = bool(_movie_options.get("top", false))
+		_set_speed(clampi(int(_movie_options.get("speed", 2)), 0, SPEEDS.size() - 1))
+		var visible_tracks: Array = _movie_options.get("visible", [])
+		for i in mini(visible_tracks.size(), _tracks.size()):
+			_tracks[i]["visible_on"] = bool(visible_tracks[i])
+		_apply_environment()
 	_follow_picker.clear()
 	for entry in _tracks:
 		_follow_picker.add_item(str(entry["label"]))
@@ -381,14 +403,17 @@ func _build() -> void:
 	_legend_scroll.visible = _tracks.size() > 1
 	_rebuild_jump_row()
 	_rebuild_legend()
-	_clock_us = clampf(float(_spec.get("initial_clock_us", _clock_min)), _clock_min, _clock_max)
+	_clock_us = _clock_min if not _movie_options.is_empty() else clampf(
+		float(_spec.get("initial_clock_us", _clock_min)), _clock_min, _clock_max)
 	_syncing_slider = true
 	_slider.min_value = _clock_min
 	_slider.max_value = _clock_max
 	_slider.value = _clock_us
 	_syncing_slider = false
 	_title.text = str(_spec.get("title", "回放"))
-	_rebuild_input_plot()
+	if _movie_options.is_empty():
+		_rebuild_input_plot()
+		_video_button.visible = OS.has_feature("pc") and DisplayServer.get_name() != "headless"
 	_playing = true
 	_play_btn.text = "⏸ 暂停"
 	if _cam_btn:
@@ -396,6 +421,9 @@ func _build() -> void:
 	_apply_clock(true)
 
 func _clear_scene() -> void:
+	_video_job = null
+	_video_button.text = "导出 MP4"
+	_video_button.hide()
 	_music.stop()
 	_music.stream = null
 	_music_button.hide()
@@ -409,6 +437,74 @@ func _clear_scene() -> void:
 	_rolls.clear()
 	_track_node = null
 	_camera = null
+
+func _choose_video_file() -> void:
+	if _video_job:
+		_video_job.cancel()
+		_finish_video_export("已取消视频导出。")
+		return
+	var encoder := ReplayVideoExport.find_encoder()
+	if encoder.is_empty():
+		_video_notice("请将 FFmpeg 加入 PATH，或放在游戏程序旁边。")
+		return
+	var dialog := FileDialog.new()
+	dialog.title = "导出回放视频"
+	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.mp4 ; MP4 视频"])
+	dialog.current_file = "DuskRidge-Replay.mp4"
+	dialog.file_selected.connect(func(path: String) -> void:
+		dialog.queue_free()
+		_start_video_export(path, encoder))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+func _start_video_export(path: String, encoder: String) -> void:
+	if _video_job or _tracks.is_empty():
+		return
+	var frames := maxi(1, ceili((_clock_max - _clock_min) * ReplayVideoExport.FPS / (1000000.0 * SPEEDS[_speed_idx])))
+	var request := {
+		"spec": _spec,
+		"store": ProjectSettings.globalize_path(_store.root_path()),
+		"quality": _profile.quality if _profile else 0,
+		"volume": AudioServer.get_bus_volume_linear(0) if not AudioServer.is_bus_mute(0) else 0.0,
+		"music_volume": _profile.music_volume if _profile else DriverProfile.MUSIC_VOLUME_DEFAULT,
+		"music": _music_button.button_pressed,
+		"movie": {
+			"speed": _speed_idx, "follow": _follow_idx, "top": _cam_top,
+			"visible": _tracks.map(func(track: Dictionary) -> bool: return bool(track.get("visible_on", true))),
+		},
+	}
+	_video_job = ReplayVideoExport.new()
+	add_child(_video_job)
+	_video_job.finished.connect(_finish_video_export)
+	_video_job.encoding.connect(func() -> void: _video_button.tooltip_text = "正在编码 MP4")
+	var error := _video_job.start(path, request, frames, encoder)
+	if not error.is_empty():
+		_finish_video_export(error)
+		return
+	_playing = false
+	_play_btn.text = "▶ 播放"
+	_video_button.text = "取消导出"
+	_video_button.tooltip_text = "正在渲染回放"
+
+func _finish_video_export(error: String) -> void:
+	if _video_job:
+		_video_job.queue_free()
+		_video_job = null
+	_video_button.text = "导出 MP4"
+	_video_button.tooltip_text = ""
+	_video_notice("MP4 视频已保存。" if error.is_empty() else error)
+
+func _video_notice(text: String) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "导出回放视频"
+	dialog.dialog_text = text
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
 
 func _sync_music() -> void:
 	if _music == null or _music.stream == null:
@@ -830,6 +926,11 @@ func _next_playable_clock() -> float:
 func _process(delta: float) -> void:
 	if not _open or _tracks.is_empty():
 		return
+	if not _movie_options.is_empty():
+		_clock_us = minf(_clock_max, _clock_min + _movie_frame * 1000000.0 * SPEEDS[_speed_idx] / ReplayVideoExport.FPS)
+		_movie_frame += 1
+		_apply_clock()
+		return
 	if _playing:
 		_clock_us += delta * 1000000.0 * SPEEDS[_speed_idx]
 		if _clock_us >= _clock_max:
@@ -889,7 +990,7 @@ func _apply_clock(snap_camera := false) -> void:
 	# A missing pre-roll is allowed to advance silently until A (or until data
 	# begins). Only an all-track gap at/after A stops the clock and offers a jump.
 	if shown_tracks > 0 and covered_tracks == 0 and _clock_us >= 0.0:
-		if _playing:
+		if _playing and _movie_options.is_empty():
 			_playing = false
 			_play_btn.text = "▶ 播放"
 		_status.text = "当前段无画面"

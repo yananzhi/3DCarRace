@@ -25,6 +25,11 @@ var pending_record_room := false
 var shadow_lap_id := ""
 
 func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	var movie_arg := args.find(ReplayVideoExport.RENDER_ARG)
+	if movie_arg >= 0:
+		_render_replay_video(args[movie_arg + 1] if movie_arg + 1 < args.size() else "")
+		return
 	if "--replay-selftest" in OS.get_cmdline_user_args():
 		# Packaging diagnostic: proves the exported build loaded the SQLite
 		# GDExtension and can open a schema. Uses a scratch store, then exits.
@@ -81,6 +86,33 @@ func _ready() -> void:
 		get_viewport().size_changed.connect(_fit_menu)
 		get_viewport().size_changed.connect(_fit_tutorial)
 	_show_page("home")
+
+func _render_replay_video(path: String) -> void:
+	var request: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not request is Dictionary or not request.get("spec") is Dictionary \
+			or not request.get("movie") is Dictionary or str(request.get("store", "")).is_empty():
+		push_error("Invalid replay video request.")
+		get_tree().quit(1)
+		return
+	replay_store.set_root(str(request["store"]))
+	replay_store.set_read_only(true)
+	profile.quality = int(request.get("quality", 0))
+	profile.volume = float(request.get("volume", 1.0))
+	profile.music_volume = float(request.get("music_volume", DriverProfile.MUSIC_VOLUME_DEFAULT))
+	profile.music_enabled = bool(request.get("music", true))
+	_apply_volume()
+	var player := ReplayPlayer.new()
+	add_child(player)
+	player.open(replay_store, profile, request["spec"], null, request["movie"])
+	if player._tracks.is_empty():
+		get_tree().quit(1)
+		return
+	var ready := FileAccess.open(path.get_base_dir().path_join("ready"), FileAccess.WRITE)
+	if ready == null:
+		get_tree().quit(1)
+	else:
+		ready.store_string("ready")
+		ready.close()
 
 func _show_page(where: String) -> void:
 	_discard_analysis()
@@ -155,6 +187,8 @@ func choose(event: String, value: Variant = null) -> void:
 			_open_analysis_from_race(event == "export_last")
 		"analysis_back":
 			_back()
+		"restart_race":
+			_restart_local_race()
 		"practice_start", "free_flight":
 			var course := TrackCatalog.find_track(str(value))
 			if course:
@@ -371,10 +405,17 @@ func _clear_notice() -> void:
 func _launch_online(entries: Dictionary, track_id: String) -> void:
 	_launch(entries, network, TrackCatalog.find_track(track_id), false, pending_record_room)
 
+func _restart_local_race() -> void:
+	if not race or not race.is_practice or not race.ready_to_render:
+		return
+	_launch(race.roster.duplicate(true), null, race.track_spec, race.track.free_flight,
+		race._record_enabled, race._shadow_wanted_lap_id)
+
 func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false,
 		record_enabled := false, shadow_lap := "") -> void:
 	_close_drift_tutorial()
 	_discard_analysis()
+	_discard_race()
 	page = "race"
 	_apply_quality()
 	if menu:

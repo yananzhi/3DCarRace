@@ -54,6 +54,7 @@ var _expanded_races := {}
 var _notice_label: Label
 var _visible_lap_ids := {}
 var _visible_rec_ids := {}
+var _lap_checkboxes := {}
 
 var _track_picker: OptionButton
 var _car_picker: OptionButton
@@ -69,6 +70,7 @@ var _hidden_check: CheckButton
 var _layout_check: CheckButton
 var _sort_picker: OptionButton
 var _topn_picker: OptionButton
+var _select_all_btn: Button
 var _search_edit: LineEdit
 var _list_box: VBoxContainer
 var _detail_box: VBoxContainer
@@ -337,6 +339,10 @@ func _build_library(root: VBoxContainer) -> void:
 		_set_topn(int(_topn_picker.get_item_id(i)))
 		_refresh_library())
 	filters.add_child(_topn_picker)
+	_select_all_btn = RaceUI.tab("全选")
+	_select_all_btn.custom_minimum_size.x = 96
+	_select_all_btn.pressed.connect(_toggle_select_all_laps)
+	filters.add_child(_select_all_btn)
 	_search_edit = LineEdit.new()
 	_search_edit.placeholder_text = "搜索名称/备注"
 	_search_edit.custom_minimum_size = Vector2(156, 40)
@@ -684,6 +690,7 @@ func _refresh_library() -> void:
 		return
 	_visible_lap_ids.clear()
 	_visible_rec_ids.clear()
+	_lap_checkboxes.clear()
 	for child in _list_box.get_children():
 		_list_box.remove_child(child)
 		child.queue_free()
@@ -700,11 +707,24 @@ func _refresh_library() -> void:
 		+ int(not _driver_filter.is_empty()) + int(_kind_filter != 0) + int(_fav_only) \
 		+ int(_show_hidden) + int(not _current_layout_only) + int(not _self_only)
 	_filters_toggle.text = "筛选" if advanced == 0 else "筛选 · %d" % advanced
-	_lib_sel_label.text = "已选 %d 条" % (_selected_laps.size() if _view_laps else _checked_recs.size())
+	_update_batch_buttons()
+
+func _toggle_select_all_laps() -> void:
+	var select_all := _selected_laps.size() < _lap_checkboxes.size()
+	_selected_laps.clear()
+	for lap_id in _lap_checkboxes:
+		var checkbox: CheckButton = _lap_checkboxes[lap_id]
+		checkbox.set_pressed_no_signal(select_all)
+		if select_all:
+			_selected_laps[lap_id] = true
 	_update_batch_buttons()
 
 func _update_batch_buttons() -> void:
 	var count := _selected_laps.size() if _view_laps else _checked_recs.size()
+	_lib_sel_label.text = "已选 %d 条" % count
+	_select_all_btn.visible = _view_laps
+	_select_all_btn.disabled = _lap_checkboxes.is_empty()
+	_select_all_btn.text = "取消全选" if count > 0 and count == _lap_checkboxes.size() else "全选"
 	_batch_row.visible = count > 0
 	if _multi_play_btn:
 		_multi_play_btn.visible = _view_laps
@@ -813,12 +833,13 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	check.button_pressed = _selected_laps.has(str(lap["lap_id"]))
 	check.accessibility_name = "勾选本圈"
 	var lap_id := str(lap["lap_id"])
+	if _view_laps:
+		_lap_checkboxes[lap_id] = check
 	check.toggled.connect(func(on: bool) -> void:
 		if on:
 			_selected_laps[lap_id] = true
 		else:
 			_selected_laps.erase(lap_id)
-		_lib_sel_label.text = "已选 %d 条" % _selected_laps.size()
 		_update_batch_buttons())
 	line.add_child(check)
 	var title := str(lap.get("name_local", ""))
