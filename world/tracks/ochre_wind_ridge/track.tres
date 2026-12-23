@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/ochre_wind_ridge/course.tscn" id="2"]
+[ext_resource type="AudioStreamOggVorbis" path="res://game/audio/music/twilight_ridge.ogg" id="3"]
+[ext_resource type="Texture2D" path="res://world/tracks/ochre_wind_ridge/preview.jpg" id="4"]
+
+[resource]
+script = ExtResource("1")
+id = "ochre_wind_ridge"
+layout_revision = 1
+race_laps = 2
+display_name = "赭风山脊"
+description = "沿风口与高台爬升，再从下坡回头弯穿过起伏山脊。"
+course = ExtResource("2")
+preview = ExtResource("4")
+music = ExtResource("3")
+nitro_pickups = PackedVector2Array(89, 2, 418, -2, 1152, -2.3, 1493, 2, 2008, 2.2, 2438, -2.3, 2860, -2.2, 3450, 2.3)
+graphics_warmup_stations = PackedFloat32Array(505, 663, 1083, 1700, 1935, 2785)
+challenge_reference_seconds = 71.328
+challenge_rings = PackedVector2Array(507, -3.3, 1142, -2.4, 1981, 2.5, 3374, -3.3)
+challenge_medals = PackedVector3Array(190, 2.5, 10, 666, 3.2, 20, 879, -3, 10, 1515, 3.1, 20, 1937, -2.6, 45, 2338, 2.8, 10, 2828, -2.5, 20, 3578, 3.3, 45)

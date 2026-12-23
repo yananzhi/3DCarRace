@@ -2,6 +2,7 @@ class_name DriverProfile
 extends RefCounted
 
 const PATH := "user://driver.cfg"
+const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
 const MUSIC_VOLUME_DEFAULT := 0.65
 const STEERING_MIN := 0.40
 const STEERING_MAX := 1.0
@@ -29,6 +30,7 @@ var keyboard_steer_curve := keyboard_steer_preset(1)
 var quality := 0
 var fullscreen := false
 var laps: Dictionary = {}
+var challenges: Dictionary = {}
 var keys := RaceKeyBindings.new()
 
 func load_local() -> void:
@@ -59,6 +61,8 @@ func load_local() -> void:
 	quality = clampi(int(config.get_value("settings", "quality", quality)), 0, 1)
 	fullscreen = bool(config.get_value("settings", "fullscreen", fullscreen))
 	laps = config.get_value("records", "laps", {})
+	var saved_challenges: Variant = config.get_value("records", "challenges", {})
+	challenges = saved_challenges if saved_challenges is Dictionary else {}
 	keys.load_config(config)
 
 func save_local() -> void:
@@ -75,6 +79,7 @@ func save_local() -> void:
 	config.set_value("settings", "quality", quality)
 	config.set_value("settings", "fullscreen", fullscreen)
 	config.set_value("records", "laps", laps)
+	config.set_value("records", "challenges", challenges)
 	keys.write_config(config)
 	config.save(PATH)
 
@@ -178,6 +183,21 @@ func record_lap(track_id: String, car: String, time: float) -> void:
 	if time > 0.0 and (best == 0.0 or time < best):
 		laps[_lap_key(track_id, car)] = time
 		save_local()
+
+func challenge_history(course: TrackSpec) -> Dictionary:
+	return challenges.get(ChallengeScore.history_key(course), {})
+
+func record_challenge(course: TrackSpec, result: Dictionary) -> bool:
+	var key := ChallengeScore.history_key(course)
+	var history: Dictionary = challenges.get(key, {})
+	var best: Dictionary = history.get("best", {})
+	var new_best := ChallengeScore.better(result, best)
+	history["recent"] = result.duplicate()
+	if new_best:
+		history["best"] = result.duplicate()
+	challenges[key] = history
+	save_local()
+	return new_best
 
 static func _lap_key(track_id: String, car: String) -> String:
 	# Old profiles stored records for Twilight Ridge under the car id alone.

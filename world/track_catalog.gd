@@ -9,6 +9,10 @@ const TRACKS: Array[TrackSpec] = [
 	preload("res://world/tracks/solana_strait/track.tres"),
 	preload("res://world/tracks/dawn_coast/track.tres"),
 	preload("res://world/tracks/cloud_isles/track.tres"),
+	preload("res://world/tracks/red_salt_basin/track.tres"),
+	preload("res://world/tracks/stonegate_canyon/track.tres"),
+	preload("res://world/tracks/ochre_wind_ridge/track.tres"),
+	preload("res://world/tracks/iron_sand_quarry/track.tres"),
 ]
 
 static func find_track(id: String) -> TrackSpec:

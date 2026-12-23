@@ -26,10 +26,15 @@ const LOCAL_BODY_LAYER := RaceCockpit.Mirrors.LOCAL_BODY_LAYER
 const VIEW_NAMES := ["跟车视角", "车头视角", "车内视角"]
 const WreckBurst := preload("res://game/wreck_burst.gd")
 const AILapHistory := preload("res://game/ai_lap_history.gd")
+const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
+const ChallengeRun := preload("res://game/challenge/challenge_run.gd")
+const ChallengeMarkers := preload("res://game/challenge/challenge_markers.gd")
 
 var track: RaceTrack
 var track_spec: TrackSpec
 var sim: RacerSim
+var challenge: ChallengeRun
+var _challenge_markers: ChallengeMarkers
 var pickups: NitroPickups
 var roster: Dictionary
 var cars: Dictionary = {}
@@ -151,7 +156,10 @@ var _shadow_frames: Array = []
 var _shadow_roll := 0.0
 var _shadow_wanted_lap_id := ""
 
-func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer, course: TrackSpec, free := false, record_enabled := false, shadow_lap_id := "", shared_store: ReplayStore = null) -> void:
+func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer,
+		course: TrackSpec, free := false, record_enabled := false, shadow_lap_id := "",
+		shared_store: ReplayStore = null, challenge_mode := false) -> void:
+	challenge_mode = challenge_mode and network == null and course.has_challenge()
 	_record_enabled = record_enabled
 	_shadow_wanted_lap_id = shadow_lap_id
 	_rec_store_override = shared_store
@@ -175,16 +183,17 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 		if not is_inside_tree():
 			return
 	track = track_spec.course.instantiate() as RaceTrack
-	track.free_flight = free and is_practice and course.free_flight
+	track.free_flight = free and is_practice and course.free_flight and not challenge_mode
 	add_child(track)
-	sim = RacerSim.new(track, 0 if is_practice else connection.race_laps)
+	var lap_count := 1 if challenge_mode else (0 if is_practice else connection.race_laps)
+	sim = RacerSim.new(track, lap_count)
 	var ai_references := {}
-	if authority_game and not track.free_flight:
+	if authority_game and not track.free_flight and not challenge_mode:
 		_ai_lap_history = AILapHistory.new(track, track_spec.record_id())
 		if not is_practice:
 			ai_references = _ai_lap_history.select_by_level(RaceAI.LEVEL_NAMES.size())
 	sim.authoritative_damage = authority_game
-	sim.body_damage = profile.body_damage if is_practice else connection.body_damage
+	sim.body_damage = challenge_mode or (profile.body_damage if is_practice else connection.body_damage)
 	if connection:
 		connection.damage_rule_changed.connect(_apply_damage_rule)
 		connection.self_destruct_requested.connect(_self_destruct)
@@ -196,7 +205,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 			human_count += 1
 	pickups = NitroPickups.new()
 	add_child(pickups)
-	if not track.free_flight and (is_practice or human_count != 2):
+	if not track.free_flight and not challenge_mode and (is_practice or human_count != 2):
 		pickups.setup(track, track_spec.nitro_pickups, has_graphics)
 	var vortex_enabled := is_practice or RaceLan.supports_vortex(entries)
 	for peer: int in entries:
@@ -214,12 +223,26 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 			if ai_references.has(level):
 				playback = AILapHistory.Playback.new(_ai_lap_history.stations, ai_references[level])
 			ai[peer] = RaceAI.new(level, int(row["slot"]), playback)
-		elif peer > 0 and authority_game and not track.free_flight:
+		elif peer > 0 and authority_game and not track.free_flight and not challenge_mode:
 			_lap_recorders[peer] = AILapHistory.Recorder.new(track, _ai_lap_history.stations)
 		if peer != id and not authority_game:
 			_contact_proxies[peer] = sim.spawn(spec, int(row["slot"]))
 		if has_graphics:
 			_spawn_visual(peer, car)
+	if challenge_mode:
+		var driver_car: RacerSim.Car = cars[id]
+		driver_car.nitro = ChallengeScore.START_NITRO
+		challenge = ChallengeRun.new(track, track_spec, driver_car)
+		if not challenge.valid:
+			push_warning("Challenge targets fall outside the layout for %s." % track_spec.id)
+			action.emit.call_deferred("challenge_tracks")
+			return
+		sim.challenge_observer = challenge.observe
+		sim.challenge_reset_station = challenge.reset_station
+		if has_graphics:
+			_challenge_markers = ChallengeMarkers.new()
+			add_child(_challenge_markers)
+			_challenge_markers.setup(challenge, track)
 	if has_graphics:
 		camera = Camera3D.new()
 		camera.current = true
@@ -246,10 +269,12 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	RaceUI.fit_android_safe_area(hud)
-	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive(), cars[id].spec.aero)
+	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive(),
+		cars[id].spec.aero, challenge_mode)
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
-	_init_recording(has_graphics)
+	if not challenge_mode:
+		_init_recording(has_graphics)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
 	if has_graphics:
 		await _warm_race_graphics()
@@ -517,6 +542,15 @@ func _physics_process(_delta: float) -> void:
 		_push_state()
 
 func _step_authority() -> void:
+	if challenge:
+		# Challenge progress uses the witnessed movement, rather than the regular lap counter.
+		sim.step(cars[id], gather_input(), elapsed, false)
+		challenge.end_step(elapsed)
+		if _challenge_markers:
+			_challenge_markers.update_targets(challenge)
+		if not challenge.result.is_empty():
+			_show_challenge_result()
+		return
 	for peer: int in cars:
 		_step_origins[peer] = cars[peer].position
 		var cmd: Array
@@ -1102,6 +1136,13 @@ func show_results(order: Array) -> void:
 	_update_replay_scope()
 	hud.show_results(order, id, authority_game, not last_replay_scope.is_empty(), is_practice)
 
+func _show_challenge_result() -> void:
+	stage = Stage.RESULTS
+	paused_menu = false
+	var new_best := profile.record_challenge(track_spec, challenge.result)
+	hud.update_challenge(challenge.result, challenge.limit_seconds, "")
+	hud.show_challenge_result(track_spec.display_name, challenge.result, new_best)
+
 func _update_vehicle_visuals(delta: float) -> void:
 	prediction_offset = prediction_offset.lerp(Vector3.ZERO, 1.0 - exp(-delta * 11.5))
 	var moving := stage == Stage.RUNNING and not (is_practice and paused_menu)
@@ -1301,7 +1342,12 @@ func _update_race_frame(delta: float) -> void:
 			marks.append([cars[peer].position, paints[peer], peer == id])
 	var remaining := maxf(0.0, finish_deadline - elapsed)
 	hud.update_hud(me, elapsed, starts_in, stage, _ranking().find(id) + 1, cars.size(),
-		marks, profile.best_lap(track_spec.record_id(), me.spec.id) if is_practice else 0.0, remaining)
+		marks, profile.best_lap(track_spec.record_id(), me.spec.id) if is_practice and not challenge else 0.0, remaining)
+	if challenge:
+		var scoring := challenge.result if not challenge.result.is_empty() else challenge.snapshot(elapsed)
+		var active := stage == Stage.RUNNING
+		hud.update_challenge(scoring, challenge.limit_seconds, challenge.feedback(elapsed) if active else "",
+			challenge.upcoming() if active else "")
 	hud.set_recording_status(_recording_hud_text())
 
 func _kick_camera(kick: Vector3, strength: float) -> void:
@@ -1461,7 +1507,7 @@ func key(event: InputEventKey) -> bool:
 
 func _destruct_key_event(code: int, pressed: bool) -> bool:
 	var car: RacerSim.Car = cars[id]
-	if stage != Stage.RUNNING or paused_menu or car.retired or car.finished_at > 0.0 or car.wrecked():
+	if challenge or stage != Stage.RUNNING or paused_menu or car.retired or car.finished_at > 0.0 or car.wrecked():
 		_first_destruct_key = 0
 		return false
 	if not pressed:
@@ -1485,7 +1531,7 @@ func _destruct_key_event(code: int, pressed: bool) -> bool:
 	return true
 
 func _self_destruct(peer: int, expected_wreck_count: int) -> void:
-	if authority_game and stage == Stage.RUNNING and cars.has(peer):
+	if not challenge and authority_game and stage == Stage.RUNNING and cars.has(peer):
 		sim.self_destruct(cars[peer], expected_wreck_count)
 
 func toggle_pause() -> bool:
@@ -1521,6 +1567,13 @@ func _reset_action() -> bool:
 func _show_pause() -> void:
 	hud.update_key_labels(profile.keys)
 	var extras: Array = []
+	if challenge:
+		if stage == Stage.RUNNING:
+			extras.append({"text": "结束并结算", "event": "challenge_stop"})
+		else:
+			extras.append({"text": "返回挑战列表", "event": "challenge_tracks"})
+		hud.show_pause(false, profile, extras, true)
+		return
 	if is_practice and _rec_session:
 		if track.free_flight:
 			if _rec_session.is_recording():
@@ -1558,7 +1611,7 @@ func _set_music_volume(value: float) -> void:
 		audio.set_music_volume(profile.music_volume)
 
 func _set_body_damage(enabled: bool) -> void:
-	if not authority_game:
+	if not authority_game or challenge:
 		return
 	profile.set_body_damage(enabled)
 	if connection:
@@ -1604,7 +1657,17 @@ func _hud_action(event: String) -> void:
 			hud.show_keyboard_steering(profile)
 		"settings":
 			hud.show_settings(profile, _set_music_enabled, _set_music_volume, sim.body_damage,
-				_set_body_damage if authority_game else Callable())
+				_set_body_damage if authority_game and not challenge else Callable(), challenge != null)
+		"challenge_stop":
+			if challenge and stage == Stage.RUNNING and paused_menu:
+				hud.show_challenge_stop(challenge.snapshot(elapsed))
+		"challenge_confirm_stop":
+			if challenge and stage == Stage.RUNNING and paused_menu:
+				challenge.stop(elapsed)
+				_show_challenge_result()
+		"challenge_tracks":
+			if challenge and stage != Stage.RUNNING:
+				action.emit(event)
 		"pause":
 			_show_pause()
 		"rec_reserve":
@@ -1643,6 +1706,9 @@ func _hud_action(event: String) -> void:
 			action.emit(event)
 
 func _exit_tree() -> void:
+	if challenge and stage == Stage.RUNNING and challenge.result.is_empty():
+		challenge.stop(elapsed)
+		profile.record_challenge(track_spec, challenge.result)
 	# Leaving the race tail-commits any pending recording (spec §2).
 	if _rec_session:
 		_rec_session.finish()

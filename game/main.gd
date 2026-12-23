@@ -1,6 +1,8 @@
 class_name DuskGame
 extends Node
 
+const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
+
 var network: RaceLan
 var profile := DriverProfile.new()
 var canvas: CanvasLayer
@@ -23,6 +25,7 @@ var analysis_ui: DrivingAnalysis
 var pending_record_practice := false
 var pending_record_room := false
 var shadow_lap_id := ""
+var challenge_recent_id := ""
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -153,6 +156,7 @@ func _show_page(where: String) -> void:
 		"record_practice": pending_record_practice,
 		"record_room": pending_record_room,
 		"shadow_lap_id": shadow_lap_id,
+		"challenge_recent_id": challenge_recent_id,
 	})
 	menu.show()
 
@@ -171,6 +175,15 @@ func choose(event: String, value: Variant = null) -> void:
 			pending_record_practice = false
 			_validate_shadow()
 			_show_page("practice_tracks")
+		"challenge_tracks":
+			_show_page("challenge_tracks")
+		"challenge_recent":
+			var course := TrackCatalog.find_track(str(value))
+			if course and course.has_challenge() and profile.challenge_history(course).has("recent"):
+				challenge_recent_id = course.id
+				_show_page("challenge_recent")
+		"challenge_start":
+			_launch_challenge(TrackCatalog.find_track(str(value)))
 		"practice_record_toggle":
 			pending_record_practice = bool(value)
 		"practice_shadow":
@@ -372,8 +385,10 @@ func _back() -> void:
 		"garage":
 			showroom.show_car(CarCatalog.get_car(profile.car_id), profile.paint_for(profile.car_id))
 			_show_page(garage_from)
-		"settings", "practice_tracks":
+		"settings", "practice_tracks", "challenge_tracks":
 			_show_page("home")
+		"challenge_recent":
+			_show_page("challenge_tracks")
 		"key_settings", "keyboard_steering":
 			_show_page("settings")
 		"room", "find":
@@ -408,11 +423,21 @@ func _launch_online(entries: Dictionary, track_id: String) -> void:
 func _restart_local_race() -> void:
 	if not race or not race.is_practice or not race.ready_to_render:
 		return
+	if race.challenge:
+		if race.stage == RoadRace.Stage.RESULTS:
+			_launch_challenge(race.track_spec)
+		return
 	_launch(race.roster.duplicate(true), null, race.track_spec, race.track.free_flight,
 		race._record_enabled, race._shadow_wanted_lap_id)
 
+func _launch_challenge(course: TrackSpec) -> void:
+	if not course or not course.has_challenge() or not CarCatalog.has_car(ChallengeScore.CAR_ID):
+		return
+	_launch({1: {"slot": 0, "name": "车手 01", "car": ChallengeScore.CAR_ID,
+		"paint": profile.paint_for(ChallengeScore.CAR_ID)}}, null, course, false, false, "", true)
+
 func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false,
-		record_enabled := false, shadow_lap := "") -> void:
+		record_enabled := false, shadow_lap := "", challenge_mode := false) -> void:
 	_close_drift_tutorial()
 	_discard_analysis()
 	_discard_race()
@@ -427,7 +452,7 @@ func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false
 	add_child(race)
 	race.action.connect(choose)
 	race.setup(entries, lan, profile, canvas, course, free, record_enabled, shadow_lap,
-		replay_store)
+		replay_store, challenge_mode)
 
 func _back_to_room() -> void:
 	pending_record_room = false

@@ -9,6 +9,7 @@ var length: float
 var points := PackedVector3Array()
 var checkpoints := PackedFloat32Array()
 var has_elevation := false
+var tire_contact_enabled := false
 # Low flight remains constrained to the road. Air routes have their own gates
 # and rejoin the main road before the next shared checkpoint.
 var flight_zones: Array[Vector2] = []
@@ -65,6 +66,7 @@ func landing_surface(at: Vector3) -> Vector2:
 	return result
 
 var _step: float
+var _hint_step_scale := 1.0
 var _tangents := PackedVector3Array()
 var _surface_tangents := PackedVector3Array()
 var _segment_vectors := PackedVector3Array()
@@ -102,9 +104,21 @@ func _bake_centerline(control_points: Array, map_scale: float = 1.0) -> void:
 			arc.append(arc_length)
 			previous = point
 
-	length = arc_length
-	var count := ceili(length / SAMPLE_STEP)
+	_bake_sampled_centerline(dense, arc, arc_length)
+
+
+func _bake_sampled_centerline(dense: PackedVector3Array, arc: PackedFloat32Array,
+		total_length: float, maximum_step := SAMPLE_STEP) -> void:
+	length = total_length
+	points.clear()
+	_tangents.clear()
+	_surface_tangents.clear()
+	_segment_vectors.clear()
+	_segment_lengths_squared.clear()
+	_grid.clear()
+	var count := ceili(length / maximum_step)
 	_step = length / float(count)
+	_hint_step_scale = SAMPLE_STEP / _step if maximum_step < SAMPLE_STEP else 1.0
 	var bracket := 1
 	for index in count:
 		var distance := float(index) * _step
@@ -163,6 +177,10 @@ func shoulder_width_at(_distance: float) -> float:
 	return 4.0
 
 
+func shoulder_width_at_side(distance: float, _side: float) -> float:
+	return shoulder_width_at(distance)
+
+
 func grid_position(slot: int) -> Vector2:
 	var column := slot % 3
 	var row := floori(float(slot) / 3.0)
@@ -179,8 +197,10 @@ func project(where: Vector3, hint: float = -1.0, search_steps: int = 18) -> Vect
 	var best_fraction := 0.0
 
 	if hint >= 0.0:
+		# Keep existing callers' search distances when a track uses denser geometry.
+		var window := ceili(float(search_steps) * _hint_step_scale)
 		var center := floori(fposmod(hint, length) / _step)
-		for delta in range(-search_steps, search_steps + 1):
+		for delta in range(-window, window + 1):
 			var index := posmod(center + delta, count)
 			var projection := _project_segment(target, index)
 			if projection.y < best_sq:
@@ -191,7 +211,7 @@ func project(where: Vector3, hint: float = -1.0, search_steps: int = 18) -> Vect
 		var offset := mini(posmod(best_index - center, count), posmod(center - best_index, count))
 		# Include the wider shoulder in the local search envelope.
 		var reach := half_width_at(hint) + shoulder_width_at(hint) + 1.5
-		if best_sq < reach * reach and offset < search_steps - 1:
+		if best_sq < reach * reach and offset < window - 1:
 			return _projection_result(target, best_index, best_fraction)
 
 	var key := _cell_for(target)
@@ -218,6 +238,23 @@ func project(where: Vector3, hint: float = -1.0, search_steps: int = 18) -> Vect
 				best_fraction = projection.x
 
 	return _projection_result(target, best_index, best_fraction)
+
+
+func project_near(where: Vector3, station: float, reach: float) -> Vector2:
+	# A tire belongs to the same stretch of road as its car, even beside a return arm.
+	var target := where if has_elevation else Vector3(where.x, 0.0, where.z)
+	var count := points.size()
+	var center := floori(fposmod(station, length) / _step)
+	var window := ceili(reach / _step)
+	var best_index := center
+	var best := Vector2(0.0, INF)
+	for delta in range(-window, window + 1):
+		var index := posmod(center + delta, count)
+		var part := _project_segment(target, index)
+		if part.y < best.y:
+			best = part
+			best_index = index
+	return _projection_result(target, best_index, best.x)
 
 
 func _project_segment(target: Vector3, index: int) -> Vector2:

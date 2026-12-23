@@ -3,6 +3,9 @@ extends Control
 
 signal action(name: String, value: Variant)
 
+const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
+const ChallengeResult := preload("res://ui/challenge_result.gd")
+
 var options: Dictionary
 var _first_button: Button
 var toast: Label
@@ -22,6 +25,10 @@ func show_page(page: String, data: Dictionary) -> void:
 			_garage()
 		"practice_tracks":
 			_practice_tracks()
+		"challenge_tracks":
+			_challenge_tracks()
+		"challenge_recent":
+			_challenge_recent()
 		"room":
 			_room(false)
 		"find":
@@ -76,6 +83,7 @@ func _home() -> void:
 	var modes := RaceUI.box_horizontal(9)
 	actions.add_child(modes)
 	_small_button(modes, "单人计时", "practice").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_small_button(modes, "技巧挑战赛", "challenge_tracks").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(modes, "开房", "host").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_small_button(actions, "驾驶分析", "analysis")
 	var utility := RaceUI.box_horizontal(9)
@@ -92,6 +100,99 @@ func _home() -> void:
 		21, RaceUI.AMBER, car.display_name_local.is_empty()))
 	RaceUI.space(foot, 0, true, true)
 	foot.add_child(RaceUI.label("2–6 人   /   同一局域网", 14, RaceUI.SUBTLE))
+
+func _challenge_tracks() -> void:
+	RaceUI.shade(self, 2)
+	var content := RaceUI.card(self, Rect2(0.065, 0.086, 0.87, 0.83), Vector4.ZERO, 0.96, 24)
+	var header := RaceUI.box_horizontal(20)
+	content.add_child(header)
+	_small_button(header, "←   返回", "back", null, false, 44)
+	header.add_child(RaceUI.label("技巧挑战赛", 30))
+	content.add_child(RaceUI.label("仰望 U9X · 单人一圈 · 起步氮气 1.50 格", 16, RaceUI.SUBTLE))
+	content.add_child(RaceUI.label("时间最多 700 分   铜牌 +10   银牌 +20   金牌 +45   技巧环 +30   碰撞 −40",
+		15, RaceUI.MUTED))
+	var rules := RaceUI.disclosure(content, "计分与评级")
+	for detail: String in [
+		"用时与已完成进度的基准比较。用时不超过基准的 90% 时拿满这段的时间分，到 155% 时为 0 分，中间按比例计分。",
+		"总分按完成度封顶（半程最多 500 分），再扣有效碰撞。复位每次加 1 秒。提前结束、超时或撞毁也会结算。",
+		"首次正向通过的奖牌和技巧环才计分。连续擦同一侧护栏只扣一次。评级从 C 400 分、B 600 分、A 750 分、S 900 分起算。",
+	]:
+		var explanation := RaceUI.label(detail, 15, RaceUI.SUBTLE)
+		explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rules.add_child(explanation)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.follow_focus = true
+	content.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
+	scroll.add_child(grid)
+	for course in TrackCatalog.TRACKS:
+		if course.has_challenge():
+			grid.add_child(_challenge_course(course, options["profile"]))
+	if grid.get_child_count() == 0:
+		grid.add_child(RaceUI.label("暂无可参加的挑战", 18, RaceUI.SUBTLE))
+
+func _challenge_course(course: TrackSpec, driver: DriverProfile) -> PanelContainer:
+	var panel := RaceUI.surface(RaceUI.SURFACE, 12)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var content := RaceUI.box_horizontal(13)
+	panel.add_child(content)
+	var cover := TextureRect.new()
+	cover.texture = course.preview
+	cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cover.custom_minimum_size = Vector2(208, 117)
+	cover.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	content.add_child(cover)
+	var info := RaceUI.box_vertical(4)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	content.add_child(info)
+	var track := course.course.instantiate() as RaceTrack
+	var heading := RaceUI.box_horizontal(8)
+	info.add_child(heading)
+	heading.add_child(RaceUI.label(course.display_name, 22))
+	RaceUI.space(heading, 1, true, true)
+	heading.add_child(RaceUI.label("%.2f km" % (track.length * 0.001), 19, RaceUI.AMBER, true))
+	track.free()
+	var base_ms := ChallengeScore.reference_ms(course)
+	info.add_child(RaceUI.label("基准 %s   限时 %s" % [
+		RaceUI.clock_label(base_ms / 1000.0), RaceUI.clock_label(ChallengeScore.limit_seconds(base_ms))],
+		15, RaceUI.SUBTLE))
+	var history := driver.challenge_history(course)
+	var best: Dictionary = history.get("best", {})
+	var best_text := "个人最佳完赛  —"
+	if not best.is_empty():
+		best_text = "个人最佳完赛  %d 分 · %s" % [best["score"], best["grade"]]
+	info.add_child(RaceUI.label(best_text, 15, RaceUI.AMBER))
+	var actions := RaceUI.box_horizontal(8)
+	info.add_child(actions)
+	var start := _small_button(actions, "开始挑战", "challenge_start", course.id, true, 38)
+	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if history.has("recent"):
+		_small_button(actions, "最近一次", "challenge_recent", course.id, false, 38)
+	return panel
+
+func _challenge_recent() -> void:
+	RaceUI.shade(self, 2)
+	var course := TrackCatalog.find_track(str(options["challenge_recent_id"]))
+	if not course:
+		return
+	var driver: DriverProfile = options["profile"]
+	var recent: Dictionary = driver.challenge_history(course).get("recent", {})
+	var content := RaceUI.card(self, Rect2(0.24, 0.09, 0.52, 0.0), Vector4.ZERO, 0.96, 24)
+	content.add_child(RaceUI.label("%s · 最近一次" % course.display_name, 27))
+	ChallengeResult.fill(content, recent)
+	var actions := RaceUI.box_horizontal(8)
+	content.add_child(actions)
+	_small_button(actions, "返回挑战列表", "challenge_tracks")
+	_small_button(actions, "开始挑战", "challenge_start", course.id, true)
 
 func _practice_tracks() -> void:
 	RaceUI.shade(self, 2)

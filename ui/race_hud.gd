@@ -5,6 +5,8 @@ signal action(event: String)
 
 const NITRO_SEGMENTS := 3
 const EngineMeter := preload("res://ui/engine_meter.gd")
+const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
+const ChallengeResult := preload("res://ui/challenge_result.gd")
 
 var map: RaceMap
 var speed: Label
@@ -53,8 +55,12 @@ var _flight_key := ""
 var _grip_key := ""
 var _air_controls := ""
 var _road_controls := ""
+var _challenge_score: Label
+var _challenge_targets: Label
+var _challenge_upcoming: Label
 
-func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings, overdrive := false, aero := false) -> void:
+func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings,
+		overdrive := false, aero := false, challenge := false) -> void:
 	_practice = lap_count == 0
 	_lap_count = lap_count
 	var mobile := OS.has_feature("android")
@@ -83,6 +89,13 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	timing.add_child(time)
 	best = RaceUI.label("最快圈  —", 15, RaceUI.SUBTLE)
 	timing.add_child(best)
+	if challenge:
+		_challenge_score = RaceUI.label("", 18, RaceUI.ICE)
+		timing.add_child(_challenge_score)
+		_challenge_targets = RaceUI.label("", 13, RaceUI.TEXT)
+		timing.add_child(_challenge_targets)
+		_challenge_upcoming = RaceUI.label("", 13, RaceUI.ICE)
+		timing.add_child(_challenge_upcoming)
 	_rec_status = RaceUI.label("", 16, RaceUI.HOT)
 	_rec_status.add_theme_color_override("font_outline_color", RaceUI.INK)
 	_rec_status.add_theme_constant_override("outline_size", 5)
@@ -457,7 +470,7 @@ func _update_health(car: RacerSim.Car) -> void:
 			_health_fill.bg_color = Color("#8fceb0")
 	health_status.add_theme_color_override("font_color", _health_fill.bg_color)
 
-func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = []) -> void:
+func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = [], challenge := false) -> void:
 	if overlay:
 		clear_overlay()
 	var content := _overlay_base("比赛菜单")
@@ -489,9 +502,10 @@ func show_pause(online: bool, profile: DriverProfile, extra_actions: Array = [])
 	if not touch:
 		_overlay_button(normal_grid, "键盘转向", "keyboard_steering")
 		_overlay_button(normal_grid, "键位设置", "key_settings")
-	if not online:
+	if not online and not challenge:
 		_overlay_button(normal_grid, "重新开始", "restart_race")
-	_overlay_button(normal_grid, "离开比赛" if online else "返回首页", "leave")
+	if not challenge:
+		_overlay_button(normal_grid, "离开比赛" if online else "返回首页", "leave")
 
 func set_body_damage(enabled: bool) -> void:
 	_durability_panel.visible = enabled
@@ -499,7 +513,7 @@ func set_body_damage(enabled: bool) -> void:
 		_damage_toggle.set_pressed_no_signal(enabled)
 
 func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable,
-		damage_enabled: bool, on_damage_changed: Callable) -> void:
+		damage_enabled: bool, on_damage_changed: Callable, challenge := false) -> void:
 	clear_overlay()
 	var content := _overlay_base("设置")
 	settings_open = true
@@ -512,13 +526,17 @@ func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_
 	music.add_theme_font_size_override("font_size", 19)
 	music.toggled.connect(on_music_enabled)
 	content.add_child(music)
-	_damage_toggle = RaceUI.damage_toggle(damage_enabled, on_damage_changed)
-	content.add_child(_damage_toggle)
+	if challenge:
+		content.add_child(RaceUI.label("车身伤害  ·  挑战固定开启", 16, RaceUI.SUBTLE))
+	else:
+		_damage_toggle = RaceUI.damage_toggle(damage_enabled, on_damage_changed)
+		content.add_child(_damage_toggle)
 	content.add_child(RaceUI.percent_slider("音乐音量", profile.music_volume, on_music_volume))
 	if _practice:
 		_overlay_button(content, DriftTutorial.HELP, "drift_help")
 	_overlay_button(content, "返回", "pause")
-	_overlay_button(content, "退出游戏", "quit")
+	if not challenge:
+		_overlay_button(content, "退出游戏", "quit")
 	music.grab_focus()
 
 func show_key_settings(profile: DriverProfile) -> void:
@@ -570,6 +588,40 @@ func show_results(order: Array, id: int, host: bool, analyze := false, practice 
 	else:
 		_overlay_button(actions, "返回房间" if host else "等待房主返回房间…", "room", host and not analyze).disabled = not host
 		_overlay_button(actions, "退出房间", "leave")
+
+func update_challenge(result: Dictionary, limit_seconds: int, feedback: String, upcoming := "") -> void:
+	lap.text = "技巧挑战"
+	place.text = "%d%%" % ChallengeScore.progress_percent(result)
+	var elapsed_ms := int(result["elapsed_ms"])
+	time.text = RaceUI.clock_label(elapsed_ms / 1000.0)
+	var remaining := maxi(0, ceili(limit_seconds - elapsed_ms / 1000.0))
+	best.text = "剩余  %02d:%02d" % [floori(remaining / 60.0), remaining % 60]
+	_challenge_score.text = "%d 分  ·  %s" % [result["score"], result["grade"]]
+	_challenge_targets.text = "铜 %d  银 %d  金 %d   环 %d/4" % [
+		result["copper"], result["silver"], result["gold"], result["rings"]]
+	_challenge_upcoming.text = upcoming
+	_challenge_upcoming.visible = not upcoming.is_empty()
+	if not feedback.is_empty():
+		notice.text = feedback
+
+func show_challenge_stop(result: Dictionary) -> void:
+	clear_overlay()
+	var content := _overlay_base("结束并结算")
+	settings_open = true
+	content.add_child(RaceUI.label("提前结束 · 完成 %d%% · 当前 %d 分" % [
+		ChallengeScore.progress_percent(result), result["score"]], 18))
+	_overlay_button(content, "确认结算", "challenge_confirm_stop", true)
+	_overlay_button(content, "返回比赛菜单", "pause").grab_focus()
+
+func show_challenge_result(course_name: String, result: Dictionary, new_best: bool) -> void:
+	clear_overlay()
+	var content := _overlay_base(course_name)
+	ChallengeResult.fill(content, result, new_best)
+	RaceUI.line(content)
+	var actions := RaceUI.flow(8)
+	content.add_child(actions)
+	_overlay_button(actions, "再跑一次", "restart_race", true).grab_focus()
+	_overlay_button(actions, "返回挑战列表", "challenge_tracks")
 
 func _overlay_base(title: String) -> VBoxContainer:
 	if touch:

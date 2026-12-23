@@ -6,7 +6,12 @@ const STEP := 1.0 / 60.0
 const MAX_REVERSE := 7.5
 const INPUT_SIZE := 8
 const CONTACT_STEPS := 3
+const CONTACT_STEP := STEP / CONTACT_STEPS
 const CONTACT_SKIN := 0.005
+const TREAD_HALF_WIDTH := 0.14
+const SAND_CRAWL_SPEED := 12.0 / 3.6
+const LOCAL_ROAD_REACH := 6.0 * RaceTrack.SAMPLE_STEP
+const NO_OBSERVATION: Dictionary = {}
 const NITRO_MIN := 0.01
 const NITRO_CAPACITY := 3.0
 const VORTEX_CHARGE_RATE := 0.75
@@ -244,6 +249,11 @@ var track: RaceTrack
 var target_laps := 3
 var authoritative_damage := true
 var body_damage := true
+## Local driving challenges can observe motion and contacts without changing race snapshots.
+var challenge_observer: Callable
+## Returns (station, lateral offset) for a successful manual reset.
+var challenge_reset_station: Callable
+var _step_time := 0.0
 
 func _init(course: RaceTrack = null, lap_count := 3) -> void:
 	track = course
@@ -321,17 +331,20 @@ func _place(car: Car, distance: float, lane: float) -> void:
 	car.tire_yaw_rate = 0.0
 
 func step(car: Car, command: Array, elapsed: float, count_gates := true, nearby: Array[Car] = []) -> void:
+	_step_time = elapsed
 	var previous := car.track_s
 	if not _drive(car, command, elapsed):
 		return
 	for substep in CONTACT_STEPS:
-		_travel(car)
+		var start_time := elapsed - STEP + float(substep) * CONTACT_STEP
+		_travel(car, start_time)
 		for other in nearby:
-			_travel(other)
+			_travel(other, start_time)
 			_contact(car, other)
 	_finish_step(car, previous, elapsed, count_gates)
 
 func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
+	_step_time = elapsed
 	var moving: Array[Car] = []
 	var previous := PackedFloat32Array()
 	for peer: int in cars:
@@ -342,8 +355,9 @@ func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
 			moving.append(car)
 			previous.append(start)
 	for substep in CONTACT_STEPS:
+		var start_time := elapsed - STEP + float(substep) * CONTACT_STEP
 		for car in moving:
-			_travel(car)
+			_travel(car, start_time)
 		if _solve_contacts(moving):
 			_solve_contacts(moving)
 	for i in moving.size():
@@ -400,6 +414,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 		if authoritative_damage:
 			car.wreck_seconds_left = maxf(0.0, car.wreck_seconds_left - STEP)
 			if car.wreck_seconds_left == 0.0:
+				var origin := car.position
 				_place(car, car.safe_s, car.safe_lane)
 				car.health = car.spec.max_health
 				car.self_destructed = false
@@ -409,6 +424,7 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 				if car.aero:
 					car.aero.pressure = 50.0
 				car.reset_until = elapsed + RESPAWN_COOLDOWN
+				_notify_reset(car, &"wreck_recovery", origin, elapsed)
 		return false
 	if car.finished_at > 0.0:
 		car.velocity = car.velocity.move_toward(Vector3.ZERO, 8.0 * STEP)
@@ -430,9 +446,14 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	if reset_token > car.reset_seen:
 		car.reset_seen = reset_token
 		if elapsed >= car.reset_until:
-			_place(car, car.safe_s, car.safe_lane)
+			var origin := car.position
+			var restart := Vector2(car.safe_s, car.safe_lane)
+			if challenge_reset_station.is_valid():
+				restart = challenge_reset_station.call(car)
+			_place(car, restart.x, restart.y)
 			car.reset_until = elapsed + RESPAWN_COOLDOWN
 			car.penalty += RESPAWN_PENALTY
+			_notify_reset(car, &"manual", origin, elapsed)
 			return false
 
 	var spec := car.spec
@@ -456,7 +477,10 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	var initial_longitudinal := car.velocity.dot(facing)
 	var longitudinal := initial_longitudinal
 	var initial_lateral := car.velocity.dot(lateral_axis)
-	car.dirt = absf(car.lateral) > track.half_width_at(old_s) - 0.25
+	if track.tire_contact_enabled:
+		car.dirt = _tire_on_sand(car)
+	else:
+		car.dirt = absf(car.lateral) > track.half_width_at(old_s) - 0.25
 	car.boost = bool(command[4]) and (not spec.uses_overdrive() or car.vortex_unlocked()) and longitudinal >= -0.3 and not foot_brake \
 		and not car.dirt and car.nitro > NITRO_MIN
 	var gripping := car.aero != null and car.aero.suction
@@ -503,7 +527,12 @@ func _drive(car: Car, command: Array, elapsed: float) -> bool:
 	if hand and not foot_brake:
 		force = -4.6 if car.drift_hold > 0.0 else minf(force, 0.0) - 3.0
 	if car.dirt:
-		longitudinal = move_toward(longitudinal, 0.0, (4.0 + speed * 0.24) * STEP)
+		var sand_drag := _sand_drag(speed)
+		if not track.tire_contact_enabled:
+			longitudinal = move_toward(longitudinal, 0.0, sand_drag * STEP)
+		elif force > 0.0:
+			var crawl := 1.0 - smoothstep(2.6, SAND_CRAWL_SPEED, absf(longitudinal))
+			force = minf(force, lerpf(sand_drag * 0.25, sand_drag + 2.0, crawl))
 	if car.boost:
 		force += spec.nitro_force
 	elif gripping:
@@ -628,14 +657,65 @@ func _update_slide(car: Car, steer: float, can_drift: bool, drift_entry: bool) -
 		if car.slide_amount == 0.0:
 			car.drift_direction = 0.0
 
-func _travel(car: Car) -> void:
+func _travel(car: Car, start_time: float) -> void:
 	if car.wrecked():
 		return
 	var motion := car.velocity
 	if car.aero:
 		motion += car.aero.dash_offset(car.yaw)
-	car.position += motion * (STEP / CONTACT_STEPS)
-	_keep_on_course(car)
+	var observation := NO_OBSERVATION
+	if challenge_observer.is_valid():
+		observation = {
+			"from": car.position, "from_s": car.track_s, "from_lateral": car.lateral,
+			"forward": forward(car.yaw), "start_time": maxf(0.0, start_time),
+			"end_time": maxf(0.0, start_time + CONTACT_STEP),
+		}
+	car.position += motion * CONTACT_STEP
+	_keep_on_course(car, observation)
+	if track.tire_contact_enabled and not car.flying() and not car.wrecked():
+		_apply_sand_contact(car)
+
+
+func _tire_on_sand(car: Car) -> bool:
+	var axle := car.spec.wheelbase * 0.5
+	# Fit the track of cars without tire dimensions to their body width. For the
+	# U9X this puts the tire centers at 0.842 m, within 2 mm of the modeled hubs.
+	var half_track := car.spec.collision_half_size.x * 0.83
+	var reach := Vector2(axle, half_track + TREAD_HALF_WIDTH).length()
+	if track.half_width_at(car.track_s) - absf(car.lateral) > reach + 0.65:
+		return false
+	var heading := forward(car.yaw)
+	var right := heading.cross(Vector3.UP)
+	for end: float in [-1.0, 1.0]:
+		var tread_axis := right.rotated(Vector3.UP, -car.turn) if end > 0.0 else right
+		for side: float in [-1.0, 1.0]:
+			var hub := car.position + heading * (end * axle) + right * (side * half_track)
+			for edge: float in [-1.0, 1.0]:
+				var point := hub + tread_axis * (edge * TREAD_HALF_WIDTH)
+				var road := track.project_near(point, car.track_s, LOCAL_ROAD_REACH)
+				if absf(road.y) > track.half_width_at(road.x):
+					return true
+	return false
+
+
+static func _sand_drag(speed: float) -> float:
+	return 4.0 + speed * 0.24
+
+
+func _apply_sand_contact(car: Car) -> void:
+	# Sample both ends of a contact substep. A single wheel can cut boost and
+	# lose speed in the same tick that it crosses an edge.
+	var on_sand := _tire_on_sand(car)
+	var portion := (float(car.dirt) + float(on_sand)) * 0.5
+	if portion > 0.0:
+		var heading := forward(car.yaw)
+		var speed := car.velocity.dot(heading)
+		var slower := move_toward(speed, 0.0, _sand_drag(car.velocity.length()) * CONTACT_STEP * portion)
+		car.velocity += heading * (slower - speed)
+	car.dirt = on_sand
+	if on_sand:
+		car.boost = false
+		car.drifting = false
 
 func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) -> void:
 	if car.wrecked():
@@ -653,6 +733,7 @@ func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) 
 			# An automatic recovery still forfeits shortcut progress and time,
 			# but unlike a manual reset or wreck it is a rolling return.
 			var carry := car.aero.horizontal_speed(car)
+			var origin := car.position
 			_place(car, car.safe_s, car.safe_lane)
 			car.velocity = track.forward_at(car.safe_s) * carry
 			car.wheel_speed = carry
@@ -661,6 +742,7 @@ func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) 
 			car.penalty += RESPAWN_PENALTY
 			car.progress = car.laps * track.length + car.track_s
 			car.aero.notify("已返回安全位置" if track.free_flight else "偏离航路  ·  已返回起飞点", 2.0)
+			_notify_reset(car, &"air_recovery", origin, elapsed)
 		return
 	if car.flying():
 		car.aero.low_flight(car, track)
@@ -668,7 +750,7 @@ func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) 
 	if count_gates and car.finished_at == 0.0 and not track.free_flight:
 		_update_progress(car, previous, elapsed)
 
-func _keep_on_course(car: Car) -> void:
+func _keep_on_course(car: Car, observation := NO_OBSERVATION) -> void:
 	if car.aero and (car.aero.route >= 0 or (track.free_flight and car.flying())):
 		return
 	var ground := car.position
@@ -683,13 +765,21 @@ func _keep_on_course(car: Car) -> void:
 	var car_forward := forward(car.yaw)
 	var car_right := car_forward.cross(Vector3.UP)
 	var half_size := car.footprint()
-	var boundary := track.half_width_at(car.track_s) + track.shoulder_width_at(car.track_s) \
+	var side := signf(car.lateral)
+	var boundary := track.half_width_at(car.track_s) + track.shoulder_width_at_side(car.track_s, side) \
 		- _extent(half_size, car_forward, car_right, road_right)
-	if absf(car.lateral) <= boundary:
+	var attempted := car.position
+	var clearance := boundary - absf(car.lateral)
+	var contact_time := _step_time
+	if clearance >= 0.0:
+		if not observation.is_empty():
+			_notify_motion(car, observation, attempted, projection, 0.0)
 		return
-	var outside := road_right * signf(car.lateral)
-	car.position -= outside * (absf(car.lateral) - boundary)
+	var outside := road_right * side
+	car.position += outside * clearance
 	car.lateral = clampf(car.lateral, -boundary, boundary)
+	if not observation.is_empty():
+		contact_time = _notify_motion(car, observation, attempted, projection, side)
 	# The edge of a low-flight corridor is a guide, not a concrete wall.
 	# Slide along it instead of repeatedly colliding on every contact substep.
 	if car.flying():
@@ -701,6 +791,9 @@ func _keep_on_course(car: Car) -> void:
 			car.impact_spin = 0.0
 			car.tire_yaw_rate = 0.0
 		return
+	if track.tire_contact_enabled:
+		var edge := _barrier_at(car.track_s + 0.45, side) - _barrier_at(car.track_s - 0.45, side)
+		outside = edge.cross(Vector3.UP).normalized() * side
 	var arm := car_right * (half_size.x * clampf(car_right.dot(outside) * 5.0, -1.0, 1.0)) \
 		+ car_forward * (half_size.y * clampf(car_forward.dot(outside) * 5.0, -1.0, 1.0))
 	var contact_velocity := _contact_velocity(car, arm)
@@ -710,9 +803,66 @@ func _keep_on_course(car: Car) -> void:
 	var restitution := 0.14 * smoothstep(0.7, 14.0, closing)
 	var impulse := (1.0 + restitution) * closing / _impulse_denominator(car, arm, outside)
 	_apply_impulse(car, -outside * impulse, arm)
-	var tangent := road_right.cross(Vector3.UP)
+	var tangent := outside.cross(Vector3.UP) if track.tire_contact_enabled else road_right.cross(Vector3.UP)
 	_apply_friction(car, arm, null, Vector3.ZERO, tangent, impulse * 0.095)
-	_record_impact(car, -outside * impulse)
+	if challenge_observer.is_valid():
+		challenge_observer.call(&"boundary", car, {
+			"time": contact_time, "side": int(side), "impulse": impulse, "closing_speed": closing,
+			"clearance": clearance, "position": observation.get("to", car.position),
+		})
+	_record_impact(car, -outside * impulse, contact_time)
+
+
+func _barrier_at(station: float, side: float) -> Vector3:
+	var width := track.half_width_at(station) + track.shoulder_width_at_side(station, side)
+	return track.position_at(station) + track.forward_at(station).cross(Vector3.UP) * (side * width)
+
+
+func _wall_clearance(car: Car, station: float, lateral: float, heading: Vector3) -> Vector2:
+	var right := track.forward_at(station).cross(Vector3.UP)
+	var extent := _extent(car.footprint(), heading, heading.cross(Vector3.UP), right)
+	var room := track.half_width_at(station) - extent
+	return Vector2(room + track.shoulder_width_at_side(station, -1.0) + lateral,
+		room + track.shoulder_width_at_side(station, 1.0) - lateral)
+
+
+func _notify_motion(car: Car, observation: Dictionary, attempted: Vector3,
+		attempted_projection: Vector2, hit_side: float) -> float:
+	# The swept motion ends at the wall. The solver's correction back from the
+	# attempted endpoint is useful for diagnostics but cannot cross a scoring gate.
+	var ending := attempted
+	var projection := attempted_projection
+	var heading: Vector3 = observation["forward"]
+	var from: Vector3 = observation["from"]
+	var from_s: float = observation["from_s"]
+	var clearances := _wall_clearance(car, projection.x, projection.y, heading)
+	var end_time: float = observation["end_time"]
+	if hit_side != 0.0:
+		var side_index := 0 if hit_side < 0.0 else 1
+		var start_space := _wall_clearance(car, from_s, observation["from_lateral"], heading)[side_index]
+		var traveled := clampf(start_space / maxf(0.00001, start_space - clearances[side_index]), 0.0, 1.0)
+		ending = from.lerp(ending, traveled)
+		projection = track.project_near(ending, from_s, LOCAL_ROAD_REACH)
+		end_time = lerpf(observation["start_time"], end_time, traveled)
+		clearances = _wall_clearance(car, projection.x, projection.y, heading)
+		clearances[side_index] = minf(0.0, clearances[side_index])
+	observation["to"] = ending
+	observation["to_s"] = projection.x
+	observation["to_lateral"] = projection.y
+	observation["end_time"] = end_time
+	observation["attempted_to"] = attempted
+	observation["resolved"] = car.position
+	observation["left_clearance"] = clearances.x
+	observation["right_clearance"] = clearances.y
+	challenge_observer.call(&"motion", car, observation)
+	return end_time
+
+
+func _notify_reset(car: Car, kind: StringName, origin: Vector3, elapsed: float) -> void:
+	if challenge_observer.is_valid():
+		challenge_observer.call(&"reset", car, {
+			"time": elapsed, "kind": kind, "from": origin, "to": car.position,
+		})
 
 func _update_progress(car: Car, previous: float, elapsed: float) -> void:
 	var checkpoints := track.checkpoints
@@ -857,7 +1007,7 @@ static func _apply_friction(a: Car, arm_a: Vector3, b: Car, arm_b: Vector3, tang
 	if b != null:
 		_apply_impulse(b, friction, arm_b)
 
-func _record_impact(car: Car, normal_impulse: Vector3) -> void:
+func _record_impact(car: Car, normal_impulse: Vector3, time := -1.0) -> void:
 	var change_in_speed := normal_impulse.length() / car.spec.mass_kg
 	if change_in_speed >= 1.65:
 		var strength := clampf(change_in_speed / 14.0, 0.0, 1.0)
@@ -873,7 +1023,7 @@ func _record_impact(car: Car, normal_impulse: Vector3) -> void:
 	var damage := (0.9 * excess + 0.11 * excess * excess) / car.spec.damage_resistance
 	car.health = maxf(0.0, car.health - damage)
 	if car.wrecked():
-		_wreck(car, false)
+		_wreck(car, false, time)
 
 func self_destruct(car: Car, expected_wreck_count: int) -> void:
 	# A late or repeated request must never wreck a car that has already respawned.
@@ -882,7 +1032,7 @@ func self_destruct(car: Car, expected_wreck_count: int) -> void:
 	if not car.retired and car.finished_at == 0.0 and not car.wrecked():
 		_wreck(car, true)
 
-func _wreck(car: Car, voluntary: bool) -> void:
+func _wreck(car: Car, voluntary: bool, time := -1.0) -> void:
 	if car.aero:
 		car.aero.reset()
 		car.aero.pressure = 0
@@ -904,3 +1054,8 @@ func _wreck(car: Car, voluntary: bool) -> void:
 	car.drifting = false
 	car.slide_amount = 0.0
 	car.lamps = false
+	if challenge_observer.is_valid():
+		challenge_observer.call(&"wreck", car, {
+			"time": _step_time if time < 0.0 else time,
+			"position": car.position, "voluntary": voluntary,
+		})
