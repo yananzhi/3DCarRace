@@ -24,6 +24,7 @@ var _filters_row2: HFlowContainer
 var _filters_toggle: Button
 var _segment_page: SegmentPage
 var _segment_needs_refresh := true
+var _segment_names_dirty := false
 var _storage_box: VBoxContainer
 var _storage_scroll: ScrollContainer
 var _tab_buttons: Dictionary = {}
@@ -280,9 +281,14 @@ func _show_tab(tab: String) -> void:
 	_storage_scroll.visible = tab == "storage"
 	for key in _tab_buttons:
 		(_tab_buttons[key] as Button).button_pressed = key == tab
-	if tab == "segment" and _store and _segment_needs_refresh:
-		_segment_page.setup_page(_store, _profile)
-		_segment_needs_refresh = false
+	if tab == "segment" and _store:
+		if _segment_needs_refresh:
+			_segment_page.setup_page(_store, _profile)
+			_segment_needs_refresh = false
+			_segment_names_dirty = false
+		elif _segment_names_dirty:
+			_segment_page.refresh_names()
+			_segment_names_dirty = false
 	if tab == "storage":
 		_refresh_storage()
 	if tab == "library" and _store:
@@ -480,7 +486,7 @@ func _build_library(root: VBoxContainer) -> void:
 			"track_id": _segment_page.planned_track_spec().id if _segment_page.planned_track_spec() else "",
 			"layout_revision": _segment_page.planned_track_spec().layout_revision if _segment_page.planned_track_spec() else 1,
 			"initial_clock_us": init_us,
-			"title": "赛段回放 · A 点对齐"}))
+			"title": _segment_replay_title(passages)}))
 	_segment_page.play_lap.connect(func(lap_id: String) -> void:
 		var lap := _store.lap(lap_id)
 		if not lap.is_empty():
@@ -488,7 +494,7 @@ func _build_library(root: VBoxContainer) -> void:
 			_open_player({"mode": "lap", "recording_id": str(lap["recording_id"]),
 				"lap_id": lap_id, "track_id": str(rec.get("track_id", "")),
 				"layout_revision": int(rec.get("layout_revision", 1)),
-				"title": "回放 · 第 %d 圈" % (int(lap.get("lap_number", 0)) + 1)}))
+				"title": "回放 · " + _store.lap_title(lap)}))
 
 func _picker(placeholder: String) -> OptionButton:
 	return RaceUI.picker(placeholder, 135)
@@ -842,9 +848,7 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 			_selected_laps.erase(lap_id)
 		_update_batch_buttons())
 	line.add_child(check)
-	var title := str(lap.get("name_local", ""))
-	if title.is_empty():
-		title = "第 %d 圈" % (int(lap.get("lap_number", 0)) + 1)
+	var title := _store.lap_title(lap)
 	if bool(lap.get("is_start_lap", false)):
 		title += " · 起步圈"
 	if str(lap.get("status", "")) != "complete":
@@ -970,7 +974,7 @@ func _flight_row(rec: Dictionary) -> Control:
 		_open_player({"mode": "race", "recording_id": rec_id,
 			"track_id": str(rec.get("track_id", "")),
 			"layout_revision": int(rec.get("layout_revision", 1)),
-			"title": "回放本趟 · " + str(rec.get("driver_name", ""))}))
+			"title": "回放本趟 · " + _store.recording_title(rec, str(rec.get("driver_name", "")))}))
 	var ticks := int(rec.get("last_tick", 0)) - int(rec.get("first_tick", 0)) + 1
 	var time_lbl := RaceUI.label(RaceUI.clock_label(float(ticks) / 60.0) if ticks > 0 else "—",
 		24, RaceUI.AMBER, true)
@@ -1221,9 +1225,11 @@ func _refresh_detail() -> void:
 	if rec.is_empty() and not lap.is_empty():
 		rec = _store.recording(str(lap.get("recording_id", "")))
 	var item := lap if not lap.is_empty() else rec
-	var title := str(item.get("name_local", ""))
-	if title.is_empty():
-		title = "第 %d 圈" % (int(lap.get("lap_number", 0)) + 1) if not lap.is_empty() else _mode_label(str(rec.get("mode", "")))
+	var title := ""
+	if not lap.is_empty():
+		title = _store.lap_title(lap)
+	else:
+		title = _store.recording_title(rec, _mode_label(str(rec.get("mode", ""))))
 	var heading := RaceUI.label(title, 22)
 	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_detail_box.add_child(heading)
@@ -1282,7 +1288,7 @@ func _refresh_detail() -> void:
 			_open_player({"mode": "lap", "recording_id": str(rec["recording_id"]),
 				"lap_id": lap_id, "track_id": str(rec.get("track_id", "")),
 				"layout_revision": int(rec.get("layout_revision", 1)),
-				"title": "回放 · 第 %d 圈" % (int(lap.get("lap_number", 0)) + 1)}))
+				"title": "回放 · " + _store.lap_title(lap)}))
 		var seg_btn := _btn(row1, "在地图上看")
 		seg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		seg_btn.tooltip_text = "在地图上看这圈并设赛段 A/B"
@@ -1300,7 +1306,7 @@ func _refresh_detail() -> void:
 			_open_player({"mode": "race", "recording_id": rec_id,
 				"track_id": str(rec.get("track_id", "")),
 				"layout_revision": int(rec.get("layout_revision", 1)),
-				"title": "回放录制 · " + str(rec.get("driver_name", ""))}))
+				"title": "回放录制 · " + _store.recording_title(rec, str(rec.get("driver_name", "")))}))
 		var fav_btn := _btn(actions, "取消收藏" if bool(lap.get("favorite", false)) else "收藏")
 		fav_btn.pressed.connect(func() -> void:
 			_store.set_lap_favorite(lap_id, not bool(lap.get("favorite", false)))
@@ -1337,7 +1343,8 @@ func _refresh_detail() -> void:
 				_open_player({"mode": "race", "recording_id": rec_id,
 					"track_id": str(rec.get("track_id", "")),
 					"layout_revision": int(rec.get("layout_revision", 1)),
-					"title": ("回放本趟 · " if mode == "free_flight" else "回放整场 · ") + str(rec.get("driver_name", ""))}))
+					"title": ("回放本趟 · " if mode == "free_flight" else "回放整场 · ") \
+						+ _store.recording_title(rec, str(rec.get("driver_name", "")))}))
 			var rec_export := _btn(row1, "导出")
 			rec_export.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rec_export.pressed.connect(func() -> void:
@@ -1382,6 +1389,7 @@ func _build_detail_editor(item: Dictionary, lap_id: String, rec_id: String) -> v
 		var saved := _store.update_lap_fields(lap_id, fields) if not lap_id.is_empty() else _store.update_recording_fields(rec_id, fields)
 		_notice("已保存。" if saved else "保存失败，请重试。")
 		if saved:
+			_segment_names_dirty = true
 			_refresh_library())
 
 func _notice(text: String) -> void:
@@ -1400,12 +1408,39 @@ func _set_shadow(lap_id: String) -> void:
 
 # ---- playback ------------------------------------------------------------------
 
+func _segment_replay_title(passages: Array) -> String:
+	var names: Array = []
+	for p in passages:
+		var saved := _store.passage_display_name(p)
+		if not saved.is_empty() and not names.has(saved):
+			names.append(saved)
+	if names.is_empty():
+		return "赛段回放 · A 点对齐"
+	if passages.size() <= 1:
+		return "赛段回放 · " + str(names[0])
+	if names.size() == 1:
+		return "赛段回放 · %s · %d 条" % [str(names[0]), passages.size()]
+	return "赛段回放 · %s 等 %d 条" % [str(names[0]), passages.size()]
+
 func _open_player(spec: Dictionary) -> void:
 	if not _player.is_open():
 		_focus_before_replay = get_viewport().gui_get_focus_owner()
 	_panel.visible = false
 	_bg.visible = false
 	_player.open(_store, _profile, spec, _settings)
+
+func _laps_multi_title(ids: Array) -> String:
+	var first_name := ""
+	for lap_id in ids:
+		var saved := _store.saved_lap_name(_store.lap(str(lap_id)))
+		if not saved.is_empty():
+			first_name = saved
+			break
+	if first_name.is_empty():
+		return "整圈对齐回放"
+	if ids.size() == 1:
+		return "整圈对齐回放 · " + first_name
+	return "整圈对齐回放 · %s 等 %d 圈" % [first_name, ids.size()]
 
 func _on_player_closed() -> void:
 	_panel.visible = true
@@ -1431,7 +1466,7 @@ func _play_selected_laps() -> void:
 	_open_player({"mode": "laps_multi", "lap_ids": ids,
 		"track_id": str(first_rec.get("track_id", "")),
 		"layout_revision": int(first_rec.get("layout_revision", 1)),
-		"title": "整圈对齐回放"})
+		"title": _laps_multi_title(ids)})
 
 # ---- delete / export / import ----------------------------------------------------
 

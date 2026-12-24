@@ -90,6 +90,7 @@ func _build() -> void:
 	_track_picker.item_selected.connect(func(_i: int) -> void: _on_track_changed())
 	row1.add_child(_track_picker)
 	_preview_picker = RaceUI.picker("更换预览圈", 348)
+	_preview_picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_preview_picker.item_selected.connect(func(i: int) -> void:
 		if i >= 0 and i < _preview_options.size():
 			_set_preview_lap(_preview_options[i]))
@@ -372,6 +373,44 @@ func _preview_candidates() -> Array:
 		return int(a["rec"].get("recorded_at_ms", 0)) > int(b["rec"].get("recorded_at_ms", 0)))
 	return out
 
+func _preview_lap_label(lap: Dictionary, rec: Dictionary) -> String:
+	var label := "%s · %s · %s" % [_store.lap_title(lap),
+		_car_label(str(rec.get("car_id", ""))),
+		RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
+	if bool(lap.get("is_start_lap", false)):
+		label += " · 起步圈"
+	return label
+
+func _refresh_preview_labels() -> void:
+	if _preview_options.is_empty() or _preview_picker == null:
+		return
+	var selected_id := ""
+	if _preview_picker.selected >= 0 and _preview_picker.selected < _preview_options.size():
+		selected_id = str(_preview_options[_preview_picker.selected])
+	var selected_idx := 0
+	for i in _preview_options.size():
+		var lap := _store.lap(str(_preview_options[i]))
+		var rec := _store.recording(str(lap.get("recording_id", "")))
+		var label := _preview_lap_label(lap, rec)
+		if i < _preview_picker.item_count:
+			_preview_picker.set_item_text(i, label)
+		else:
+			_preview_picker.add_item(label, i)
+		if str(_preview_options[i]) == selected_id:
+			selected_idx = i
+	_preview_picker.select(selected_idx)
+	if selected_idx < _preview_picker.item_count:
+		_preview_picker.tooltip_text = _preview_picker.get_item_text(selected_idx)
+
+## Re-read saved lap/recording names after a rename in the record library
+## without resetting A/B, filters or preview selection.
+func refresh_names() -> void:
+	if not _built:
+		return
+	_refresh_preview_labels()
+	_refresh_ab()
+	_publish_results()
+
 func _refresh_preview_options(preferred_lap := "") -> void:
 	_preview_picker.clear()
 	_preview_options.clear()
@@ -386,12 +425,7 @@ func _refresh_preview_options(preferred_lap := "") -> void:
 		var rec: Dictionary = cand["rec"]
 		var idx := _preview_options.size()
 		_preview_options.append(str(lap["lap_id"]))
-		var label := "第%d圈 · %s · %s" % [int(lap.get("lap_number", 0)) + 1,
-			_car_label(str(rec.get("car_id", ""))),
-			RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
-		if bool(lap.get("is_start_lap", false)):
-			label += " · 起步圈"
-		_preview_picker.add_item(label, idx)
+		_preview_picker.add_item(_preview_lap_label(lap, rec), idx)
 	if candidates.is_empty():
 		_retire_pending()
 		_no_preview = true
@@ -420,11 +454,13 @@ func _refresh_preview_options(preferred_lap := "") -> void:
 		_map.b_point = Vector2.INF
 		_map.queue_redraw()
 		_ab_label.text = "A/B 未设定"
+		_ab_label.tooltip_text = ""
 		_all_passages = []
 		_publish_results()
 		_status.text = "暂无可预览的圈：先去单人计时录一圈，或换一条有记录的赛道。"
 		_set_controls_enabled(false)
 		_preview_picker.add_item("暂无可预览的圈")
+		_preview_picker.tooltip_text = "暂无可预览的圈"
 		_preview_picker.disabled = true
 		return
 	_no_preview = false
@@ -442,6 +478,7 @@ func _refresh_preview_options(preferred_lap := "") -> void:
 			break
 	_set_preview_lap(str(_preview_options[chosen]))
 	_preview_picker.select(chosen)
+	_preview_picker.tooltip_text = _preview_picker.get_item_text(chosen)
 	_set_controls_enabled(true)
 	_refresh_selection_bar()
 
@@ -513,7 +550,27 @@ func _set_preview_lap(lap_id: String) -> void:
 	_set_controls_enabled(true)
 	_refresh_ab()
 	_refresh_selection_bar()
+	if _preview_picker and _preview_picker.selected >= 0 \
+			and _preview_picker.selected < _preview_picker.item_count:
+		_preview_picker.tooltip_text = _preview_picker.get_item_text(_preview_picker.selected)
 	_run_query()
+
+func _fit_text(text: String, font_size: int, max_width: float) -> String:
+	var font := RaceUI.body_font()
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+		return text
+	var ell := "…"
+	var ell_w := font.get_string_size(ell, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var lo := 0
+	var hi := text.length()
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		var w := font.get_string_size(text.substr(0, mid), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		if w + ell_w <= max_width:
+			lo = mid
+		else:
+			hi = mid - 1
+	return text.substr(0, lo).strip_edges() + ell
 
 func _live_route_points(track_id: String) -> Array:
 	var spec := TrackCatalog.find_track(track_id)
@@ -595,6 +652,7 @@ func _refresh_ab() -> void:
 		_map.b_point = Vector2.INF
 		_map.queue_redraw()
 		_ab_too_close = false
+		_ab_label.tooltip_text = ""
 		if _save_btn:
 			_save_btn.disabled = true
 		return
@@ -603,6 +661,12 @@ func _refresh_ab() -> void:
 	_map.a_point = Vector2(ca.x, ca.z)
 	_map.b_point = Vector2(cb.x, cb.z)
 	_map.queue_redraw()
+	var prefix := "A→B"
+	if not _preview_lap_id.is_empty():
+		var preview_lap := _store.lap(_preview_lap_id)
+		var saved := _store.saved_lap_name(preview_lap)
+		if not saved.is_empty():
+			prefix = saved
 	var dur := ""
 	_ab_too_close = false
 	if _preview_track:
@@ -617,9 +681,23 @@ func _refresh_ab() -> void:
 			if span_m < 5.0:
 				_ab_too_close = true
 				dur += " · 过近 %.2f m" % span_m
-	_ab_label.text = "A→B%s" % dur
+	var full_text := "%s%s" % [prefix, dur]
+	var shown := full_text
+	if not dur.is_empty():
+		var max_width := 380.0
+		var font := RaceUI.body_font()
+		var dur_w := font.get_string_size(dur, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		if dur_w >= max_width:
+			shown = _fit_text(full_text, 15, max_width)
+		elif prefix != "A→B":
+			shown = _fit_text(prefix, 15, max_width - dur_w) + dur
+		else:
+			shown = _fit_text(full_text, 15, max_width)
+	_ab_label.text = shown
+	_ab_label.tooltip_text = full_text
 	if _save_btn:
 		_save_btn.disabled = _ab_too_close
+		_save_btn.tooltip_text = "A/B 沿赛道相距不足 5 m，请拉开后再保存。" if _ab_too_close else ""
 
 func _set_point_from_playhead(which: String) -> void:
 	var plane := _plane_at_us(_clock_us)
@@ -945,6 +1023,7 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 		var lap_txt := "第%d圈" % (int(laps[0]) + 1) if not laps.is_empty() else "通过"
 		if laps.size() > 1:
 			lap_txt = "跨圈 第%d→%d圈" % [int(laps[0]) + 1, int(laps.back()) + 1]
+		var passage_name := _store.passage_display_name(p)
 		var gap_txt := ""
 		if best_us > 0 and int(p["duration_us"]) > best_us:
 			var diff := float(int(p["duration_us"]) - best_us) / 1000000.0
@@ -957,22 +1036,29 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_theme_constant_override("separation", 1)
 		line.add_child(info)
-		var main_text := "%.3f s%s  ·  %s" % [float(p["duration_us"]) / 1000000.0, gap_txt, lap_txt]
+		var main_text := ""
+		if passage_name.is_empty():
+			main_text = "%.3f s%s  ·  %s" % [float(p["duration_us"]) / 1000000.0, gap_txt, lap_txt]
+		else:
+			main_text = "%.3f s  ·  %s%s" % [float(p["duration_us"]) / 1000000.0, passage_name, gap_txt]
 		if bool(p.get("is_start_lap", false)):
 			main_text += " · 起步圈"
-		var sub_text := "整圈 %s · %.0f → %.0f km/h\n%s · %02d-%02d" % [
+		var lap_meta := (lap_txt + " · ") if not passage_name.is_empty() else ""
+		var sub_text := "整圈 %s · %.0f → %.0f km/h\n%s%s · %02d-%02d" % [
 			lap_time_txt, float(p.get("speed_in_kph", 0.0)), float(p.get("speed_out_kph", 0.0)),
-			_car_label(str(p.get("car_id", ""))), int(dt["month"]), int(dt["day"])]
+			lap_meta, _car_label(str(p.get("car_id", ""))), int(dt["month"]), int(dt["day"])]
 		if not bool(p.get("driver_is_local", true)):
 			sub_text += " · " + str(p.get("driver_name", ""))
 		var main_lbl := RaceUI.label(main_text, 16)
 		main_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		main_lbl.clip_text = true
+		main_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		main_lbl.tooltip_text = main_text
 		info.add_child(main_lbl)
 		var sub_lbl := RaceUI.label(sub_text, 13, RaceUI.SUBTLE)
 		sub_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sub_lbl.clip_text = true
+		sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		sub_lbl.tooltip_text = sub_text
 		info.add_child(sub_lbl)
 		var play := RaceUI.tab("回放")
@@ -1212,6 +1298,16 @@ func _open_curve_compare() -> void:
 	# Time gap vs reference (fastest = series 0).
 	var gap_plot := CurvePlot.new()
 	gap_plot.y_label = "落后参考车 (s)"
+	var base_labels: Array = []
+	for p in plotted:
+		var saved_name := _store.passage_display_name(p)
+		if saved_name.is_empty():
+			var lap_numbers: Array = p.get("lap_numbers", [])
+			saved_name = "通过" if lap_numbers.is_empty() else "第%d圈" % (int(lap_numbers[0]) + 1)
+		base_labels.append(saved_name)
+	var label_counts := {}
+	for base in base_labels:
+		label_counts[base] = int(label_counts.get(base, 0)) + 1
 	var gap_series: Array = []
 	for i in plotted.size():
 		var pts := PackedVector2Array()
@@ -1223,9 +1319,12 @@ func _open_curve_compare() -> void:
 				var other := _time_at_prog(all_samples[i], float(s["prog_m"]))
 				if other >= 0.0:
 					pts.append(Vector2(float(s["prog_m"]), other - float(s["t_rel_s"])))
-		var lap_numbers: Array = plotted[i].get("lap_numbers", [])
-		gap_series.append({"points": pts, "color": ReplayPlayer.COLORS[i],
-			"label": "通过" if lap_numbers.is_empty() else "第%d圈" % (int(lap_numbers[0]) + 1)})
+		var label := str(base_labels[i])
+		if int(label_counts.get(label, 0)) > 1:
+			var laps: Array = plotted[i].get("lap_numbers", [])
+			if not laps.is_empty():
+				label += " · 第%d圈" % (int(laps[0]) + 1)
+		gap_series.append({"points": pts, "color": ReplayPlayer.COLORS[i], "label": label})
 	gap_plot.series = gap_series
 	box.add_child(gap_plot)
 	var picked_label := RaceUI.label("点曲线选择弯心位置，然后在回放中定位。", 16, RaceUI.SUBTLE)

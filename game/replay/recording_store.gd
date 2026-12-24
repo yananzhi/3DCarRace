@@ -1100,6 +1100,70 @@ func practice_group(practice_id: String) -> Array:
 		return int(a.get("first_lap_number", 0)) < int(b.get("first_lap_number", 0)))
 	return out
 
+# ---- display names -----------------------------------------------------------
+
+## Player-saved name for a lap/recording result. A lap's own name wins; then
+## its parent recording's name; empty means callers use lap position fallback.
+func saved_lap_name(lap: Dictionary) -> String:
+	if lap.is_empty():
+		return ""
+	var own := str(lap.get("name_local", "")).strip_edges()
+	if not own.is_empty():
+		return own
+	var rec_id := str(lap.get("recording_id", ""))
+	if rec_id.is_empty():
+		return ""
+	return str(recording(rec_id).get("name_local", "")).strip_edges()
+
+## Display title for a lap row / preview option. The lap name wins, then a
+## named parent recording (with lap position kept), then "第 N 圈".
+func lap_title(lap: Dictionary) -> String:
+	if lap.is_empty():
+		return ""
+	var lap_no := int(lap.get("lap_number", 0)) + 1
+	var own := str(lap.get("name_local", "")).strip_edges()
+	if not own.is_empty():
+		return own
+	var rec_name := saved_lap_name(lap)
+	if not rec_name.is_empty():
+		return "%s · 第 %d 圈" % [rec_name, lap_no]
+	return "第 %d 圈" % lap_no
+
+## Saved display name for a segment passage (empty when nothing was named).
+## Cross-lap passages join the named side and the fallback side with "→".
+func passage_display_name(passage: Dictionary) -> String:
+	var lap_ids: Array = passage.get("lap_ids", [])
+	var lap_numbers: Array = passage.get("lap_numbers", [])
+	var pieces: Array = []
+	var has_saved := false
+	for i in lap_ids.size():
+		var lap := lap(str(lap_ids[i]))
+		var custom := saved_lap_name(lap) if not lap.is_empty() else ""
+		var lap_no := 0
+		if i < lap_numbers.size():
+			lap_no = int(lap_numbers[i]) + 1
+		elif not lap.is_empty():
+			lap_no = int(lap.get("lap_number", 0)) + 1
+		var piece := custom
+		if piece.is_empty():
+			piece = "第%d圈" % lap_no if lap_no > 0 else "通过"
+		else:
+			has_saved = true
+		if pieces.is_empty() or str(pieces.back()) != piece:
+			pieces.append(piece)
+	if has_saved:
+		return " → ".join(pieces)
+	if lap_ids.is_empty():
+		var rec_ids: Array = passage.get("recording_ids", [])
+		if not rec_ids.is_empty():
+			return str(recording(str(rec_ids[0])).get("name_local", "")).strip_edges()
+	return ""
+
+## Recording title with fallback for callers that already have a default.
+func recording_title(rec: Dictionary, fallback: String) -> String:
+	var saved := str(rec.get("name_local", "")).strip_edges()
+	return saved if not saved.is_empty() else fallback
+
 func segments() -> Array:
 	_ensure()
 	var out: Array = []

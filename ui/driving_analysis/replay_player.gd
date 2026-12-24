@@ -113,13 +113,16 @@ func _build_ui() -> void:
 	top.add_child(_back_button)
 	_title = RaceUI.label("", 20)
 	_title.clip_text = true
+	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_title)
 	_status = RaceUI.label("", 15, RaceUI.AMBER)
 	top.add_child(_status)
 	_follow_picker = RaceUI.picker("跟随车手", 190)
+	_follow_picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_follow_picker.item_selected.connect(func(i: int) -> void:
 		_follow_idx = i
+		_update_follow_tooltip()
 		_rebuild_input_plot()
 		_apply_clock(true))
 	_follow_picker.hide()
@@ -278,6 +281,7 @@ func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary,
 	if _cam_btn:
 		_cam_btn.set_pressed_no_signal(false)
 	_title.text = "正在准备回放…"
+	_title.tooltip_text = ""
 	_status.text = ""
 	_next_gap_btn.hide()
 	_input_samples.clear()
@@ -290,6 +294,18 @@ func open(store: ReplayStore, profile: DriverProfile, spec: Dictionary,
 	elif not _build_queued:
 		_build_queued = true
 		_build.call_deferred()
+
+func _set_title(text: String) -> void:
+	_title.text = text
+	_title.tooltip_text = text
+
+func _update_follow_tooltip() -> void:
+	if _follow_picker == null:
+		return
+	if _follow_picker.selected >= 0 and _follow_picker.selected < _follow_picker.item_count:
+		_follow_picker.tooltip_text = _follow_picker.get_item_text(_follow_picker.selected)
+	else:
+		_follow_picker.tooltip_text = ""
 
 func close() -> void:
 	if not _open:
@@ -346,7 +362,7 @@ func _build() -> void:
 		_:
 			_build_single()
 	if _tracks.is_empty():
-		_title.text = str(_spec.get("title", "回放"))
+		_set_title(str(_spec.get("title", "回放")))
 		_status.text = "没有可回放的轨迹"
 		return
 	if course and course.music:
@@ -399,6 +415,7 @@ func _build() -> void:
 	for entry in _tracks:
 		_follow_picker.add_item(str(entry["label"]))
 	_follow_picker.select(_follow_idx)
+	_update_follow_tooltip()
 	_follow_picker.visible = _tracks.size() > 1
 	_legend_scroll.visible = _tracks.size() > 1
 	_rebuild_jump_row()
@@ -410,7 +427,7 @@ func _build() -> void:
 	_slider.max_value = _clock_max
 	_slider.value = _clock_us
 	_syncing_slider = false
-	_title.text = str(_spec.get("title", "回放"))
+	_set_title(str(_spec.get("title", "回放")))
 	if _movie_options.is_empty():
 		_rebuild_input_plot()
 		_video_button.visible = OS.has_feature("pc") and DisplayServer.get_name() != "headless"
@@ -613,11 +630,11 @@ func _build_single() -> void:
 		origin = int(lap.get("lap_start_us", 0))
 		cmin = float(track.start_us() - origin) if bool(lap.get("has_prefix", false)) else 0.0
 		cmax = float(int(lap.get("lap_end_us", 0)) - origin)
-		label = "第 %d 圈" % (int(lap.get("lap_number", 0)) + 1)
+		label = _store.lap_title(lap)
 		if bool(lap.get("is_start_lap", false)):
 			label += " · 起步圈"
 	elif str(_spec.get("mode", "")) == "race":
-		label = "整场 · " + str(rec.get("driver_name", ""))
+		label = _store.recording_title(rec, "整场 · " + str(rec.get("driver_name", "")))
 		for lap in _store.laps_of_recording(rec_id):
 			_boundaries.append(float(int(lap.get("lap_start_us", 0))))
 	_tracks.append({"label": label, "color": COLORS[0], "chains": chain,
@@ -635,7 +652,9 @@ func _build_segment() -> void:
 		var chain := _chain(p.get("recording_ids", []))
 		var end_us := int(p["duration_us"])
 		var laps: Array = p.get("lap_numbers", [])
-		var label := "第 %d 圈" % (int(laps[0]) + 1) if not laps.is_empty() else "通过"
+		var passage_name := _store.passage_display_name(p)
+		var label := passage_name if not passage_name.is_empty() \
+			else ("第 %d 圈" % (int(laps[0]) + 1) if not laps.is_empty() else "通过")
 		label += " · " + _car_label(str(p.get("car_id", "")))
 		var local := false
 		for rid in p.get("recording_ids", []):
@@ -703,7 +722,7 @@ func _build_laps_multi() -> void:
 		var origin := int(lap.get("lap_start_us", 0))
 		var dur := float(int(lap.get("lap_end_us", 0)) - origin)
 		_clock_max = maxf(_clock_max, dur)
-		_tracks.append({"label": "第 %d 圈" % (int(lap.get("lap_number", 0)) + 1),
+		_tracks.append({"label": _store.lap_title(lap),
 			"color": COLORS[i % COLORS.size()], "chains": chain, "origin_us": origin,
 			"end_us": dur, "finished": false, "visible_on": true,
 			"car_id": str(_store.recording(str(lap["recording_id"])).get("car_id", "")),
@@ -769,11 +788,13 @@ func _rebuild_legend() -> void:
 		var lbl := RaceUI.label(str(entry["label"]), 16)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lbl.clip_text = true
+		lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		lbl.tooltip_text = str(entry["label"])
 		chip.add_child(lbl)
 		var status := RaceUI.label("", 15, RaceUI.AMBER)
 		status.name = "Status"
 		status.clip_text = true
+		status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		chip.add_child(status)
 		var eye := RaceUI.button("◉", false, 32)
 		var idx := i

@@ -64,13 +64,36 @@ func _draw() -> void:
 		var x := r.position.x + clampf(_picked_x, 0.0, 1.0) * r.size.x
 		draw_line(Vector2(x, r.position.y), Vector2(x, r.position.y + r.size.y), RaceUI.TEXT, 1.5, true)
 	var legend_y := r.position.y + r.size.y + 30.0
-	var lx := r.position.x
-	for s in series:
-		draw_rect(Rect2(lx, legend_y - 10, 12, 4), s["color"], true)
-		var w := font.get_string_size(str(s.get("label", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
-		draw_string(font, Vector2(lx + 16, legend_y), str(s.get("label", "")),
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 14, RaceUI.SUBTLE)
-		lx += w + 30.0
+	var count := series.size()
+	if count > 0:
+		var avail_w := maxf(size.x - r.position.x - 14.0, 40.0)
+		var gap := 14.0
+		var slot_w := maxf(30.0, (avail_w - gap * float(count - 1)) / float(count))
+		var lx := r.position.x
+		for s in series:
+			draw_rect(Rect2(lx, legend_y - 10, 12, 4), s["color"], true)
+			var label := _fit_label(font, str(s.get("label", "")), 14, slot_w - 16.0)
+			draw_string(font, Vector2(lx + 16, legend_y), label,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, RaceUI.SUBTLE)
+			lx += slot_w + gap
+
+func _fit_label(font: Font, text: String, font_size: int, max_width: float) -> String:
+	if max_width <= 0.0:
+		return "…"
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+		return text
+	var ell := "…"
+	var ell_w := font.get_string_size(ell, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var lo := 0
+	var hi := text.length()
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		var w := font.get_string_size(text.substr(0, mid), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		if w + ell_w <= max_width:
+			lo = mid
+		else:
+			hi = mid - 1
+	return (text.substr(0, lo) + ell) if lo > 0 else ell
 
 func _gui_input(event: InputEvent) -> void:
 	var pos := Vector2.ZERO
