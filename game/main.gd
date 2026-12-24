@@ -22,7 +22,7 @@ var _paused_before_tutorial := false
 var replay_store := ReplayStore.new()
 var replay_settings := ReplaySettings.new()
 var analysis_ui: DrivingAnalysis
-var pending_record_practice := false
+var pending_record_practice := true
 var pending_record_room := false
 var shadow_lap_id := ""
 var challenge_recent_id := ""
@@ -154,6 +154,7 @@ func _show_page(where: String) -> void:
 		"replay_store": replay_store,
 		"replay_settings": replay_settings,
 		"record_practice": pending_record_practice,
+		"practice_track_id": profile.practice_track_id,
 		"record_room": pending_record_room,
 		"shadow_lap_id": shadow_lap_id,
 		"challenge_recent_id": challenge_recent_id,
@@ -172,7 +173,6 @@ func choose(event: String, value: Variant = null) -> void:
 			network.open_room(profile.car_id, profile.paint_for(profile.car_id), profile.body_damage)
 		"practice":
 			message = ""
-			pending_record_practice = false
 			_validate_shadow()
 			_show_page("practice_tracks")
 		"challenge_tracks":
@@ -186,6 +186,15 @@ func choose(event: String, value: Variant = null) -> void:
 			_launch_challenge(TrackCatalog.find_track(str(value)))
 		"practice_record_toggle":
 			pending_record_practice = bool(value)
+		"practice_select_track":
+			profile.practice_track_id = str(value)
+			profile.save_local()
+			_show_page("practice_tracks")
+		"practice_car":
+			if CarCatalog.has_car(str(value)):
+				profile.car_id = str(value)
+				profile.save_local()
+				_show_page("practice_tracks")
 		"practice_shadow":
 			shadow_lap_id = str(value)
 			replay_settings.shadow_lap_id = shadow_lap_id

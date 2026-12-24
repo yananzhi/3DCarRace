@@ -13,8 +13,10 @@ const SURFACE := Color("#1c1b24")
 const FIELD := Color("#22212b")
 const EDGE := Color("#393642")
 const ACTIVE := Color("#393039")
+const TOGGLE_ON := Color("#36a9ff")
 const DISPLAY_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
 static var _body: Font
+static var _check_theme: Theme
 
 static func body_font() -> Font:
 	if _body == null:
@@ -82,6 +84,57 @@ static func tab(content: String, height := 40) -> Button:
 	item.add_theme_stylebox_override("pressed", flat(ACTIVE, Color("#6d5157"), 8))
 	return item
 
+static func style_toggle(item: Button) -> void:
+	item.toggle_mode = true
+	item.add_theme_color_override("font_pressed_color", INK)
+	item.add_theme_color_override("font_hover_pressed_color", INK)
+	item.add_theme_color_override("icon_pressed_color", INK)
+	item.add_theme_color_override("icon_hover_pressed_color", INK)
+	item.add_theme_stylebox_override("pressed", flat(TOGGLE_ON, Color.TRANSPARENT, 8))
+	item.add_theme_stylebox_override("hover_pressed", flat(TOGGLE_ON.lightened(0.15), Color.TRANSPARENT, 8))
+	var focus := flat(Color.TRANSPARENT, TOGGLE_ON, 8)
+	focus.set_border_width_all(2)
+	item.add_theme_stylebox_override("focus", focus)
+
+static func check_button() -> CheckButton:
+	var item := CheckButton.new()
+	item.theme = _toggle_theme()
+	item.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	return item
+
+static func _toggle_theme() -> Theme:
+	if _check_theme == null:
+		_check_theme = Theme.new()
+		_check_theme.set_color("button_checked_color", "CheckButton", Color.WHITE)
+		_check_theme.set_color("button_unchecked_color", "CheckButton", Color.WHITE)
+		_check_theme.set_color("font_color", "CheckButton", TEXT)
+		_check_theme.set_color("font_hover_color", "CheckButton", Color.WHITE)
+		_check_theme.set_color("font_pressed_color", "CheckButton", TEXT)
+		_check_theme.set_color("font_hover_pressed_color", "CheckButton", Color.WHITE)
+		_check_theme.set_color("font_disabled_color", "CheckButton", MUTED)
+		for on in [false, true]:
+			for disabled in [false, true]:
+				for mirrored in [false, true]:
+					var key := ("checked" if on else "unchecked") + ("_disabled" if disabled else "")
+					if mirrored:
+						key += "_mirrored"
+					_check_theme.set_icon(key, "CheckButton", _toggle_icon(on, disabled, mirrored))
+	return _check_theme
+
+static func _toggle_icon(on: bool, disabled: bool, mirrored: bool) -> Texture2D:
+	var fill := TOGGLE_ON if on else Color("#575360")
+	var knob := Color.WHITE if on else Color("#ddd9e1")
+	if disabled:
+		fill = Color("#345e7a") if on else EDGE
+		knob = Color("#8e9caa") if on else Color("#797380")
+	var right := on != mirrored
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="20" viewBox="0 0 36 20">'
+	svg += '<rect x="1" y="1" width="34" height="18" rx="9" fill="#%s"/>' % fill.to_html(false)
+	svg += '<circle cx="%d" cy="10" r="7" fill="#%s"/></svg>' % [26 if right else 10, knob.to_html(false)]
+	var image := Image.new()
+	image.load_svg_from_string(svg)
+	return ImageTexture.create_from_image(image)
+
 static func surface(fill := SURFACE, inset := 14, edge := EDGE) -> PanelContainer:
 	var panel := PanelContainer.new()
 	var style := flat(fill, edge, 10)
@@ -136,7 +189,7 @@ static func flow(gap := 8) -> HFlowContainer:
 static func disclosure(parent: Container, title: String) -> VBoxContainer:
 	var toggle := tab("▸  " + title)
 	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	toggle.toggle_mode = true
+	style_toggle(toggle)
 	parent.add_child(toggle)
 	var content := box_vertical(8)
 	parent.add_child(content)
@@ -175,7 +228,7 @@ static func steering_slider(value: float, on_change: Callable) -> VBoxContainer:
 	return percent_slider("转向灵敏度", value, on_change, DriverProfile.STEERING_MIN, DriverProfile.STEERING_MAX)
 
 static func damage_toggle(enabled: bool, on_change: Callable) -> CheckButton:
-	var toggle := CheckButton.new()
+	var toggle := check_button()
 	toggle.text = "车身伤害" if on_change.is_valid() else "车身伤害（房主设置）"
 	toggle.button_pressed = enabled
 	toggle.disabled = not on_change.is_valid()

@@ -517,7 +517,7 @@ func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_
 	clear_overlay()
 	var content := _overlay_base("设置")
 	settings_open = true
-	var music := CheckButton.new()
+	var music := RaceUI.check_button()
 	music.text = "背景音乐"
 	music.button_pressed = profile.music_enabled
 	music.custom_minimum_size.y = 42

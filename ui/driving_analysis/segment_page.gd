@@ -105,7 +105,7 @@ func _build() -> void:
 	_save_btn = _btn(row1, "保存赛段")
 	_save_btn.pressed.connect(_toggle_name_row)
 	var filter := RaceUI.tab("筛选")
-	filter.toggle_mode = true
+	RaceUI.style_toggle(filter)
 	row1.add_child(filter)
 	var name_row := RaceUI.box_horizontal(7)
 	add_child(name_row)
@@ -173,7 +173,7 @@ func _build() -> void:
 	var transport := RaceUI.flow(6)
 	left.add_child(transport)
 	_play_btn = _btn(transport, "▶ 预览播放")
-	_play_btn.toggle_mode = true
+	RaceUI.style_toggle(_play_btn)
 	_play_btn.toggled.connect(func(on: bool) -> void:
 		_playing_preview = on
 		_play_btn.text = "⏸ 预览暂停" if on else "▶ 预览播放")
@@ -263,7 +263,7 @@ func _build() -> void:
 	curve_btn.pressed.connect(_open_curve_compare)
 
 func _check(parent: Container, text: String) -> CheckButton:
-	var c := CheckButton.new()
+	var c := RaceUI.check_button()
 	c.text = text
 	c.custom_minimum_size.y = 40
 	c.add_theme_font_override("font", RaceUI.body_font())
@@ -924,7 +924,7 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 	for p in rows:
 		var pid := str(p["passage_id"])
 		var line := RaceUI.box_horizontal(6)
-		var check := CheckButton.new()
+		var check := RaceUI.check_button()
 		check.custom_minimum_size = Vector2(40, 40)
 		check.button_pressed = _selected.has(pid)
 		check.accessibility_name = "选择通过 " + pid

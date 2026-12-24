@@ -16,6 +16,7 @@ var _toast_panel: Control
 var _shown_page := ""
 var _page_generation := 0
 var _room_roster_scroll: ScrollContainer
+var _practice_track_id := ""
 
 func show_page(page: String, data: Dictionary) -> void:
 	options = data
@@ -226,40 +227,61 @@ func _practice_tracks() -> void:
 	_small_button(header, "←   返回", "back", null, false, 44)
 	header.add_child(RaceUI.label("选择计时赛道", 30))
 	RaceUI.space(header, 0, true, true)
-	var record_toggle := CheckButton.new()
+	var record_toggle := RaceUI.check_button()
 	record_toggle.text = "记录本次驾驶"
 	record_toggle.button_pressed = bool(options.get("record_practice", false))
 	record_toggle.custom_minimum_size.y = 40
 	record_toggle.add_theme_font_override("font", RaceUI.body_font())
 	record_toggle.add_theme_font_size_override("font_size", 16)
-	record_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	record_toggle.toggled.connect(func(on: bool) -> void: action.emit("practice_record_toggle", on))
 	header.add_child(record_toggle)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.follow_focus = true
-	content.add_child(scroll)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.add_theme_constant_override("v_separation", 16)
-	scroll.add_child(grid)
 	var driver: DriverProfile = options["profile"]
+	_practice_track_id = str(options.get("practice_track_id", driver.practice_track_id))
+	var columns := RaceUI.box_horizontal(12)
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(columns)
+	var sidebar := RaceUI.surface(Color("#17161e"), 10)
+	sidebar.custom_minimum_size.x = 205
+	sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	columns.add_child(sidebar)
+	var list_box := RaceUI.box_vertical(5)
+	sidebar.add_child(list_box)
+	list_box.add_child(RaceUI.label("赛道 · %d 条" % TrackCatalog.TRACKS.size(), 13, RaceUI.MUTED))
+	var list_scroll := ScrollContainer.new()
+	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_box.add_child(list_scroll)
+	var list := RaceUI.box_vertical(4)
+	list_scroll.add_child(list)
 	for course in TrackCatalog.TRACKS:
-		grid.add_child(_practice_course(course, driver))
+		var track_button := RaceUI.button(course.display_name, false, 42)
+		track_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		track_button.add_theme_font_size_override("font_size", 15)
+		track_button.add_theme_color_override("font_color", RaceUI.AMBER if course.id == _practice_track_id else RaceUI.TEXT)
+		track_button.add_theme_stylebox_override("normal", RaceUI.flat(Color("#302923") if course.id == _practice_track_id else Color.TRANSPARENT, Color("#665043") if course.id == _practice_track_id else Color.TRANSPARENT, 7))
+		track_button.pressed.connect(func() -> void: action.emit("practice_select_track", course.id))
+		list.add_child(track_button)
+	var detail_panel := RaceUI.box_vertical(8)
+	detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	columns.add_child(detail_panel)
+	var detail_scroll := ScrollContainer.new()
+	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_panel.add_child(detail_scroll)
+	var detail := _practice_detail(driver)
+	detail.custom_minimum_size.x = 500
+	detail_scroll.add_child(detail)
+	_add_practice_actions(detail_panel, TrackCatalog.find_track(_practice_track_id), driver)
 
-func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContainer:
-	var panel := RaceUI.surface()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var content := RaceUI.box_vertical(8)
-	panel.add_child(content)
+func _practice_detail(driver: DriverProfile) -> VBoxContainer:
+	var course := TrackCatalog.find_track(_practice_track_id)
+	var detail := RaceUI.box_vertical(12)
 	var visual := Control.new()
-	visual.custom_minimum_size.y = 180
+	visual.custom_minimum_size.y = 205
 	visual.clip_contents = true
 	visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_child(visual)
+	detail.add_child(visual)
 	var cover := TextureRect.new()
 	cover.texture = course.preview
 	cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -267,62 +289,77 @@ func _practice_course(course: TrackSpec, driver: DriverProfile) -> PanelContaine
 	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visual.add_child(cover)
 	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var map_overlay := RaceUI.card(visual, Rect2(1, 0, 0, 0), Vector4(-132, 10, -10, 0), 0.88, 4)
 	var route := RaceMap.new()
-	route.custom_minimum_size = Vector2(100, 68)
+	route.custom_minimum_size = Vector2(132, 88)
 	route.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var track := course.course.instantiate() as RaceTrack
-	var distance := track.length * 0.001
-	route.set_route(track)
-	track.free()
-	map_overlay.add_child(route)
-	var title := RaceUI.box_horizontal(10)
-	content.add_child(title)
-	title.add_child(RaceUI.label(course.display_name, 26))
-	RaceUI.space(title, 1, true, true)
-	title.add_child(RaceUI.label("%.2f km" % distance, 21, RaceUI.AMBER, true))
-	var description := RaceUI.label(course.description, 16, RaceUI.SUBTLE)
+	var track_scene := course.course.instantiate() as RaceTrack
+	var distance := track_scene.length * 0.001
+	route.set_route(track_scene)
+	track_scene.free()
+	var overlay := RaceUI.card(visual, Rect2(1, 0, 0, 0), Vector4(-164, 10, -10, 0), 0.9, 4)
+	overlay.add_child(route)
+	var heading := RaceUI.box_horizontal(10)
+	detail.add_child(heading)
+	heading.add_child(RaceUI.label(course.display_name, 27))
+	RaceUI.space(heading, 1, true, true)
+	heading.add_child(RaceUI.label("%.2f km" % distance, 22, RaceUI.AMBER, true))
+	var description := RaceUI.label(course.description, 15, RaceUI.SUBTLE)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	content.add_child(description)
+	detail.add_child(description)
+	var car_row := RaceUI.box_horizontal(10)
+	detail.add_child(car_row)
+	car_row.add_child(RaceUI.label("当前车辆", 14, RaceUI.SUBTLE))
+	var car_picker := _option_picker(true, 280)
+	car_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for car in CarCatalog.CARS:
+		car_picker.add_item(_car_label(car.id))
+		car_picker.set_item_metadata(car_picker.item_count - 1, car.id)
+	var car_index := 0
+	for i in range(car_picker.item_count):
+		if str(car_picker.get_item_metadata(i)) == driver.car_id:
+			car_index = i
+	car_picker.select(car_index)
+	car_picker.item_selected.connect(func(index: int) -> void: action.emit("practice_car", str(car_picker.get_item_metadata(index))))
+	car_row.add_child(car_picker)
 	var record := driver.best_lap(course.record_id(), driver.car_id)
-	content.add_child(RaceUI.label("本车最快圈  " + (RaceUI.clock_label(record) if record > 0.0 else "—"), 15, RaceUI.MUTED))
-	var actions := RaceUI.box_horizontal(6)
-	content.add_child(actions)
-	_small_button(actions, "进入计时赛", "practice_start", course.id, course.id == driver.practice_track_id).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var best := RaceUI.box_vertical(2)
+	RaceUI.line(best, Color("#393642"))
+	best.add_child(RaceUI.label("本车最快圈  " + (RaceUI.clock_label(record) if record > 0.0 else "—"), 20))
+	best.add_child(RaceUI.label("当前车辆 · " + _car_label(driver.car_id) if record > 0.0 else "尚未完成过这一赛道", 12, RaceUI.MUTED))
+	detail.add_child(best)
+	var shadow_laps := _shadow_candidates(options.get("replay_store"), course, driver.car_id, str(options.get("shadow_lap_id", "")))
+	var shadow_box := RaceUI.box_vertical(5)
+	shadow_box.add_child(RaceUI.label("影子对手", 15))
+	var shadow_picker := _option_picker(true, 210)
+	shadow_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shadow_picker.accessibility_name = "影子对手"
+	var shadow_ids: Array = [""]
+	shadow_picker.add_item("影子：关闭")
+	for lap in shadow_laps:
+		shadow_ids.append(str(lap["lap_id"]))
+		shadow_picker.add_item("第%d圈 · %s" % [int(lap.get("lap_number", 0)) + 1, RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)])
+	var wanted := str(options.get("shadow_lap_id", ""))
+	shadow_picker.select(shadow_ids.find(wanted) if shadow_ids.has(wanted) else 0)
+	shadow_picker.disabled = shadow_laps.is_empty()
+	shadow_picker.item_selected.connect(func(index: int) -> void: action.emit("practice_shadow", shadow_ids[index]))
+	shadow_box.add_child(shadow_picker)
+	var reason := "选择已保存的完整回放，和过去的自己同场。" if not shadow_laps.is_empty() else ("已有最快圈，但未保存完整回放。开启记录本次驾驶并完成一圈后可用。" if record > 0.0 else "开启记录本次驾驶并完成一圈后，即可选择影子。")
+	var reason_label := RaceUI.label(reason, 12, RaceUI.MUTED)
+	reason_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shadow_box.add_child(reason_label)
+	detail.add_child(shadow_box)
+	return detail
+
+func _add_practice_actions(parent: Container, course: TrackSpec, driver: DriverProfile) -> void:
+	RaceUI.line(parent, Color("#393642"))
+	var actions := RaceUI.box_horizontal(8)
+	parent.add_child(actions)
+	_small_button(actions, "进入计时赛", "practice_start", course.id, true).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if course.free_flight:
 		var can_fly := CarCatalog.get_car(driver.car_id).aero
 		var flight := _small_button(actions, "自由飞行练习" if can_fly else "请先选飞翼版", "free_flight", course.id)
 		flight.disabled = not can_fly
 		flight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var store: ReplayStore = options.get("replay_store")
-	var wanted := str(options.get("shadow_lap_id", ""))
-	var shadow_laps := _shadow_candidates(store, course, driver.car_id, wanted)
-	if shadow_laps.is_empty():
-		return panel
-	var shadow_picker := _option_picker(true, 210)
-	shadow_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	shadow_picker.accessibility_name = "影子对手"
-	var shadow_ids: Array = [""]
-	shadow_picker.add_item("影子：关闭", 0)
-	for lap in shadow_laps:
-		var idx := shadow_ids.size()
-		shadow_ids.append(str(lap["lap_id"]))
-		var label := "第%d圈 %s" % [int(lap.get("lap_number", 0)) + 1,
-			RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
-		if bool(lap.get("is_start_lap", false)):
-			label += " · 起步圈"
-		if str(lap.get("car_id", "")) != driver.car_id:
-			label += " · " + _car_label(str(lap.get("car_id", "")))
-		shadow_picker.add_item(label, idx)
-	if shadow_ids.has(wanted):
-		shadow_picker.select(shadow_ids.find(wanted))
-	else:
-		shadow_picker.select(0)
-	shadow_picker.item_selected.connect(func(index: int) -> void:
-		action.emit("practice_shadow", shadow_ids[index]))
-	_shadow_pickers.append({"picker": shadow_picker, "ids": shadow_ids})
-	content.add_child(shadow_picker)
-	return panel
 
 func refresh_shadow(wanted: String) -> void:
 	for row: Dictionary in _shadow_pickers:
@@ -422,7 +459,7 @@ func _garage() -> void:
 	if car.aero:
 		var wings := RaceUI.button("展开机翼", false, 47)
 		wings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wings.toggle_mode = true
+		RaceUI.style_toggle(wings)
 		wings.toggled.connect(func(open: bool) -> void:
 			wings.text = "收起机翼" if open else "展开机翼"
 			action.emit("garage_wings", open))
@@ -600,7 +637,7 @@ func _room(finding: bool) -> void:
 		ai_options.add_child(all_bots)
 	else:
 		pane.add_child(RaceUI.label("等房主发车", 16, RaceUI.SUBTLE))
-	var record_room := CheckButton.new()
+	var record_room := RaceUI.check_button()
 	record_room.text = "记录我的驾驶"
 	record_room.button_pressed = bool(options.get("record_room", false))
 	record_room.custom_minimum_size.y = 40

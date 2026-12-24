@@ -125,11 +125,11 @@ func _build_ui() -> void:
 	_follow_picker.hide()
 	top.add_child(_follow_picker)
 	_cam_btn = RaceUI.tab("俯视")
-	_cam_btn.toggle_mode = true
+	RaceUI.style_toggle(_cam_btn)
 	_cam_btn.toggled.connect(_set_cam_top)
 	top.add_child(_cam_btn)
 	_music_button = RaceUI.tab("背景音乐")
-	_music_button.toggle_mode = true
+	RaceUI.style_toggle(_music_button)
 	_music_button.tooltip_text = "播放当前赛道的背景音乐"
 	_music_button.toggled.connect(func(on: bool) -> void:
 		if _settings:
@@ -143,7 +143,7 @@ func _build_ui() -> void:
 	_video_button.hide()
 	top.add_child(_video_button)
 	_data_toggle = RaceUI.tab("驾驶操作")
-	_data_toggle.toggle_mode = true
+	RaceUI.style_toggle(_data_toggle)
 	_data_toggle.tooltip_text = "显示转向、油门、刹车和操作曲线"
 	_data_toggle.toggled.connect(_show_driving_data)
 	top.add_child(_data_toggle)

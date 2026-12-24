@@ -353,7 +353,7 @@ func _build_library(root: VBoxContainer) -> void:
 		_refresh_library())
 	filters.add_child(_search_edit)
 	_filters_toggle = RaceUI.tab("筛选")
-	_filters_toggle.toggle_mode = true
+	RaceUI.style_toggle(_filters_toggle)
 	filters.add_child(_filters_toggle)
 	var imp := RaceUI.tab("导入")
 	filters.add_child(imp)
@@ -515,7 +515,7 @@ func _refresh_sort_picker() -> void:
 			break
 
 func _check(parent: Container, text: String) -> CheckButton:
-	var c := CheckButton.new()
+	var c := RaceUI.check_button()
 	c.text = text
 	c.custom_minimum_size.y = 40
 	c.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -828,7 +828,7 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 		Color("#75595d") if current else RaceUI.EDGE)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_child(line)
-	var check := CheckButton.new()
+	var check := RaceUI.check_button()
 	check.custom_minimum_size = Vector2(34, 40)
 	check.button_pressed = _selected_laps.has(str(lap["lap_id"]))
 	check.accessibility_name = "勾选本圈"
@@ -1083,7 +1083,7 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 	var session_name := title
 	var line := RaceUI.box_horizontal(6)
 	outer.add_child(line)
-	var group_check := CheckButton.new()
+	var group_check := RaceUI.check_button()
 	group_check.custom_minimum_size = Vector2(40, 44)
 	group_check.accessibility_name = "选择整场"
 	var all_checked := true
@@ -1155,7 +1155,7 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 			dlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			dline.add_child(dlbl)
 			var rec_id := str(rec["recording_id"])
-			var rec_check := CheckButton.new()
+			var rec_check := RaceUI.check_button()
 			rec_check.custom_minimum_size = Vector2(40, 40)
 			rec_check.accessibility_name = "选择车手轨迹"
 			rec_check.button_pressed = _checked_recs.has(rec_id)
