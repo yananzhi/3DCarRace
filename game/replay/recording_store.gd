@@ -1023,6 +1023,33 @@ func chunk_bytes(recording_id: String, chunk_no: int) -> PackedByteArray:
 		_close_db(db)
 	return out
 
+## All chunk blobs of one recording in chunk_no order, keyed by chunk_no.
+## Uses the shared bulk-read connection when active, so lap-rank workers can
+## fetch a whole lap's blocks with one query instead of one query per block.
+func chunk_blobs_map(recording_id: String) -> Dictionary:
+	_ensure()
+	var db: Variant = _bulk_read_db
+	var owned := false
+	if db == null:
+		db = _open_db(false)
+		owned = true
+	if db == null:
+		return {}
+	var ok: bool = db.query_with_bindings(
+		"SELECT chunk_no, data FROM chunks WHERE recording_id=? ORDER BY chunk_no;",
+		[recording_id])
+	var out := {}
+	if ok:
+		for row: Dictionary in db.query_result:
+			var data: Variant = row["data"]
+			if data is PackedByteArray:
+				out[int(row["chunk_no"])] = data
+	elif str(last_error).is_empty():
+		last_error = str(db.error_message)
+	if owned:
+		_close_db(db)
+	return out
+
 ## Query/playback batches may read many blocks. Hold one query-only connection
 ## for the duration instead of opening SQLite once per block.
 func begin_bulk_read() -> void:

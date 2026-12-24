@@ -1,0 +1,2055 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圈速轮轴 · 实时版 · Dusk Ridge 交互原型</title>
+<style>
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("../../art/fonts/BarlowCondensed-BoldItalic.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Interface SC";
+  src: url("../../art/fonts/InterfaceSC.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --ink: #121118;
+  --text: #fcf1e6;
+  --subtle: #c9bdc3;
+  --muted: #9d929d;
+  --hot: #ef634a;
+  --amber: #ffc680;
+  --ice: #80e2fc;
+  --page: #131219;
+  --surface: #1c1b24;
+  --field: #22212b;
+  --edge: #393642;
+  --active: #393039;
+  --green: #8fceb0;
+  --font-ui: "Interface SC", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Hiragino Sans GB", sans-serif;
+  --font-display: "Barlow Condensed", "Interface SC", "Microsoft YaHei UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html { background: #0e0d14; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.55;
+  background:
+    radial-gradient(900px 500px at 8% -8%, rgba(239, 99, 74, .13), transparent 65%),
+    radial-gradient(800px 500px at 96% 2%, rgba(128, 226, 252, .08), transparent 62%),
+    linear-gradient(180deg, #15131d 0%, #0f0e15 48%, #0c0b12 100%);
+  -webkit-font-smoothing: antialiased;
+}
+button, select, input { font-family: inherit; }
+button { color: inherit; }
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.page {
+  width: min(1520px, 100%);
+  margin: 0 auto;
+  padding: 26px 28px 42px;
+}
+
+/* ---------- page header ---------- */
+.hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  margin-bottom: 20px;
+}
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 8px;
+  color: var(--amber);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+}
+.kicker::before {
+  content: "";
+  width: 22px;
+  height: 2px;
+  background: var(--hot);
+  border-radius: 2px;
+}
+.hero h1 {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 0;
+  font-size: clamp(34px, 3.7vw, 48px);
+  line-height: 1.08;
+  font-weight: 800;
+  letter-spacing: .01em;
+}
+.h1-en {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: .62em;
+  letter-spacing: .06em;
+  color: var(--amber);
+}
+.hero-desc {
+  max-width: 800px;
+  margin: 9px 0 0;
+  color: var(--subtle);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+.hero-desc span { display: inline; }
+.hero-desc strong { color: var(--text); font-weight: 700; }
+@media (min-width: 1100px) {
+  .hero-desc span { display: block; }
+}
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 3px;
+}
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 29px;
+  padding: 0 11px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: rgba(28, 27, 36, .7);
+  color: var(--subtle);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.meta-version {
+  height: 29px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px 0 6px;
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 13px;
+  letter-spacing: .1em;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.dot.amber { background: var(--amber); box-shadow: 0 0 8px rgba(255, 198, 128, .55); }
+.dot.ice { background: var(--ice); }
+.dot.hot { background: var(--hot); }
+.dot.warm { background: #d59a70; }
+
+/* ---------- workspace ---------- */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 20px;
+  align-items: start;
+}
+.stage-col { min-width: 0; }
+.stage-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid #3d3948;
+  border-radius: 18px;
+  background: #0b0a11;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .025) inset;
+}
+.stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1280px;
+  height: 720px;
+  overflow: hidden;
+  transform-origin: top left;
+  isolation: isolate;
+  user-select: none;
+}
+.stage-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+  padding: 11px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; color: var(--subtle); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.disclaimer { color: #83798b; }
+
+/* ---------- in-stage driving scene ---------- */
+.scene { position: absolute; inset: 0; z-index: 0; background: #100f1c; }
+.scene-art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.scene-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 52% 46%, transparent 42%, rgba(5, 4, 10, .46) 100%),
+    linear-gradient(180deg, rgba(8, 7, 14, .22) 0%, transparent 22%, transparent 76%, rgba(6, 5, 11, .38) 100%);
+}
+.scene-speed-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: .5;
+  background:
+    linear-gradient(105deg, transparent 0 8%, rgba(255, 224, 196, .05) 8.1% 8.3%, transparent 8.4% 100%),
+    linear-gradient(75deg, transparent 0 91%, rgba(255, 224, 196, .045) 91.1% 91.3%, transparent 91.4% 100%);
+}
+
+.dash { fill: none; stroke: #ffe2c4; stroke-linecap: round; }
+.d1 { stroke-width: 1.4; stroke-opacity: .55; stroke-dasharray: 4 10; animation: dash1 .36s linear infinite; }
+.d2 { stroke-width: 2.2; stroke-opacity: .6; stroke-dasharray: 8 14; animation: dash2 .42s linear infinite; }
+.d3 { stroke-width: 3.4; stroke-opacity: .68; stroke-dasharray: 14 20; animation: dash3 .5s linear infinite; }
+.d4 { stroke-width: 5; stroke-opacity: .76; stroke-dasharray: 24 30; animation: dash4 .56s linear infinite; }
+.d5 { stroke-width: 7; stroke-opacity: .84; stroke-dasharray: 36 42; animation: dash5 .62s linear infinite; }
+@keyframes dash1 { to { stroke-dashoffset: -14; } }
+@keyframes dash2 { to { stroke-dashoffset: -22; } }
+@keyframes dash3 { to { stroke-dashoffset: -34; } }
+@keyframes dash4 { to { stroke-dashoffset: -54; } }
+@keyframes dash5 { to { stroke-dashoffset: -78; } }
+
+.hud { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+.hud-card {
+  position: absolute;
+  background: rgba(28, 27, 36, .86);
+  border: 1px solid rgba(76, 71, 89, .9);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+/* timing card (top-left) */
+.timing-card { left: 36px; top: 32px; width: 304px; padding: 14px 16px 13px; }
+.timing-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; gap: 8px; }
+.timing-mode { color: var(--amber); font-size: 18px; font-weight: 700; white-space: nowrap; }
+.timing-clock {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 47px;
+  line-height: .94;
+  letter-spacing: .02em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.timing-best {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 7px;
+  color: var(--subtle);
+  font-size: 14px;
+}
+.timing-best b {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: .04em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* right column: route card top, live rank reel middle, speed card bottom */
+.route-card { right: 36px; top: 32px; width: 300px; padding: 12px 15px 10px; background: rgba(28, 27, 36, .78); }
+.route-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--amber); font-size: 15px; font-weight: 700; }
+.route-title span:last-child { color: var(--muted); font-family: var(--font-display); font-style: italic; font-size: 12px; letter-spacing: .12em; font-weight: 700; }
+.route-map { display: block; width: 100%; height: 96px; margin: 2px 0 0; }
+.route-fps { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.route-fps b { color: var(--text); font-weight: 700; }
+
+/* durability card (bottom-left) */
+.durability-card { left: 36px; bottom: 32px; width: 244px; padding: 12px 15px 13px; }
+.dur-row { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.dur-row span:first-child { font-size: 14.5px; color: var(--text); }
+.dur-row b { font-family: var(--font-display); font-style: italic; font-size: 20px; line-height: 1; color: var(--text); }
+.dur-bar { height: 6px; border-radius: 5px; background: #483953; overflow: hidden; }
+.dur-bar i { display: block; width: 100%; height: 100%; background: var(--green); border-radius: inherit; }
+
+/* speed card (bottom-right) */
+.speed-card { right: 36px; bottom: 32px; width: 300px; padding: 10px 16px 13px; }
+.speed-row { display: flex; align-items: flex-end; gap: 10px; }
+.speed-num {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 60px;
+  line-height: .84;
+  letter-spacing: .01em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.speed-unit {
+  padding-bottom: 5px;
+  color: var(--subtle);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: .05em;
+}
+.nitro-head { display: flex; align-items: baseline; justify-content: space-between; margin: 8px 0 5px; color: var(--ice); font-size: 13px; font-weight: 600; }
+.nitro-head span:last-child { font-family: var(--font-display); font-style: italic; font-size: 16px; }
+.nitro-bars { display: flex; gap: 5px; }
+.nitro-bars i { flex: 1; height: 6px; border-radius: 3px; background: #483953; }
+.nitro-bars i.on { background: linear-gradient(90deg, #5fd4f4, #a9efff); }
+.nitro-bars i.partial { background: linear-gradient(90deg, #5fd4f4 0 58%, #483953 58%); }
+
+/* ---------- live lap rank reel (right column) ---------- */
+.rank-card {
+  position: absolute;
+  right: 36px;
+  top: 200px;
+  width: 300px;
+  z-index: 10;
+  overflow: hidden;
+  padding: 13px 13px 10px 15px;
+  border: 1px solid rgba(95, 85, 106, .88);
+  border-radius: 15px;
+  background: linear-gradient(165deg, rgba(33, 31, 44, .965) 0%, rgba(22, 21, 30, .95) 100%);
+  box-shadow: 0 24px 54px rgba(0, 0, 0, .5), 0 1px 0 rgba(255, 255, 255, .045) inset;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  opacity: 0;
+  transform: translateY(12px) scale(.975);
+  transform-origin: 80% 0%;
+  transition: opacity .2s ease, transform .32s cubic-bezier(.2, .8, .2, 1);
+  pointer-events: none;
+}
+.rank-card.visible { opacity: 1; transform: translateY(0) scale(1); }
+.rank-card.is-out { border-color: rgba(255, 198, 128, .42); }
+.rank-accent-track {
+  position: absolute;
+  left: 0; top: 0; right: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, .055);
+}
+.rank-progress {
+  position: absolute;
+  left: 0; top: 0;
+  height: 3px;
+  width: 0;
+  background: linear-gradient(90deg, var(--amber) 0%, var(--hot) 100%);
+  border-radius: 0 3px 3px 0;
+  z-index: 1;
+  transition: width .12s linear;
+}
+
+.rank-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 21px; margin-bottom: 4px; }
+.rank-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  white-space: nowrap;
+}
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hot);
+  box-shadow: 0 0 0 0 rgba(239, 99, 74, .55);
+  animation: livePulse 1.5s ease-out infinite;
+  flex-shrink: 0;
+}
+.rank-card.is-paused .live-dot { animation: none; background: #8a7b83; box-shadow: none; }
+@keyframes livePulse {
+  0% { box-shadow: 0 0 0 0 rgba(239, 99, 74, .55); }
+  70% { box-shadow: 0 0 0 5px rgba(239, 99, 74, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 99, 74, 0); }
+}
+.rank-eyebrow em {
+  padding: 1px 5px 2px;
+  border: 1px solid rgba(255, 255, 255, .075);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .028);
+  color: var(--subtle);
+  font-style: normal;
+  font-weight: 600;
+  font-size: 10.5px;
+  letter-spacing: .01em;
+  font-variant-numeric: tabular-nums;
+}
+.pool-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pool-chip.first { color: var(--amber); background: rgba(255, 198, 128, .1); border: 1px solid rgba(255, 198, 128, .38); }
+.pool-chip.nonfirst { color: var(--ice); background: rgba(128, 226, 252, .08); border: 1px solid rgba(128, 226, 252, .3); }
+
+.rank-headline { display: flex; align-items: baseline; gap: 8px; min-height: 31px; }
+.rank-pos {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.rank-pos b {
+  color: var(--amber);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 34px;
+  line-height: .8;
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+}
+.rank-pos.is-out { gap: 2px; font-size: 19px; color: var(--text); }
+.rank-pos.is-out em {
+  margin-left: 3px;
+  color: var(--amber);
+  font-style: normal;
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: .01em;
+  line-height: 1;
+}
+.rank-total { margin-left: auto; color: var(--subtle); font-size: 12.5px; white-space: nowrap; }
+.rank-total.gone { display: none; }
+.rank-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; margin-bottom: 8px; }
+.rank-time {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: .025em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rank-gap { max-width: 148px; color: var(--subtle); font-size: 11.5px; line-height: 1.25; text-align: right; }
+
+.rank-board {
+  position: relative;
+  margin: 0 -3px;
+  padding: 1px 0;
+}
+.rank-board::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  bottom: 9px;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(255, 198, 128, .04), rgba(255, 198, 128, .34) 30%, rgba(255, 198, 128, .34) 70%, rgba(255, 198, 128, .04));
+  pointer-events: none;
+}
+.rank-board.fade-top { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 13px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 13px, #000 100%); }
+.rank-board.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 13px), transparent 100%); mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 13px), transparent 100%); }
+.rank-board.fade-top.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 13px, #000 calc(100% - 13px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 13px, #000 calc(100% - 13px), transparent 100%); }
+
+.rank-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 27px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  height: 33px;
+  margin: 1px 0;
+  padding: 0 8px 0 22px;
+  border-radius: 8px;
+  color: var(--subtle);
+}
+.rank-row::before {
+  content: "";
+  position: absolute;
+  left: 5.5px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: #575064;
+  box-shadow: 0 0 0 3px #201e2a;
+  z-index: 1;
+}
+.rank-row.current {
+  height: 35px;
+  color: var(--text);
+  background: linear-gradient(90deg, rgba(255, 198, 128, .2) 0%, rgba(255, 198, 128, .055) 66%, rgba(255, 198, 128, 0) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 198, 128, .44), 0 8px 22px rgba(0, 0, 0, .18);
+}
+.rank-row.current::before {
+  left: 3.5px;
+  width: 11px;
+  height: 11px;
+  margin-top: -5.5px;
+  background: var(--amber);
+  box-shadow: 0 0 0 3px #252230, 0 0 14px rgba(255, 198, 128, .8);
+}
+.rank-card.entering .rank-row {
+  animation: rowRoll .38s cubic-bezier(.2, .85, .25, 1) both;
+  animation-delay: calc(var(--i, 0) * 34ms + 65ms);
+}
+@keyframes rowRoll {
+  from { opacity: 0; transform: translateY(10px); filter: blur(1.2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+.r-rank {
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rank-row.current .r-rank { color: var(--amber); font-size: 19px; }
+.r-rank .out-mark {
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.r-time {
+  color: #d8ccd2;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: .03em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rank-row.current .r-time { color: var(--text); font-size: 21px; }
+.r-delta {
+  justify-self: end;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.r-delta.faster { color: var(--ice); }
+.r-delta.slower { color: #e2ad7f; }
+.r-delta.tie { color: var(--muted); }
+.r-now {
+  justify-self: end;
+  padding: 2px 7px 3px;
+  border-radius: 5px;
+  background: var(--amber);
+  color: #1a1110;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: .05em;
+  white-space: nowrap;
+}
+
+.rank-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, .065);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.foot-left.faster { color: var(--ice); }
+.foot-right.slower { color: #e2ad7f; }
+.foot-left.accented { color: var(--amber); }
+.foot-right.warn { color: var(--amber); }
+.foot-right.muted { color: var(--muted); }
+.rank-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  color: #a89ca8;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.rank-scope span:last-child { color: #7e7386; }
+
+/* ---------- right control panel (prototype only) ---------- */
+.panel {
+  padding: 15px 18px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(30, 29, 40, .96), rgba(22, 21, 30, .97));
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .32);
+}
+.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.panel-kicker { margin: 0 0 2px; color: var(--amber); font-family: var(--font-display); font-style: italic; font-size: 12px; letter-spacing: .16em; }
+.panel-head h2 { margin: 0; font-size: 20px; line-height: 1.25; font-weight: 800; }
+.icon-btn {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--subtle);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.icon-btn:hover { border-color: #645060; background: var(--active); color: var(--text); }
+.icon-btn svg { width: 15px; height: 15px; display: block; }
+
+.panel-left, .panel-right { min-width: 0; }
+.scope-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.field > span, .panel-label > span, .range-head > span { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .05em; }
+.field select {
+  width: 100%;
+  height: 32px;
+  padding: 0 26px 0 9px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background-color: var(--field);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9bdc3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+}
+.field select:hover { border-color: #5c5166; }
+
+.panel-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
+.panel-label em { color: var(--muted); font-style: normal; font-size: 10.5px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+.seg.three { grid-template-columns: repeat(3, 1fr); }
+.seg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: rgba(34, 33, 43, .78);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .1s ease;
+}
+.seg-btn b { color: var(--text); font-size: 12.5px; line-height: 1.25; font-weight: 700; white-space: nowrap; }
+.seg-btn span { color: var(--muted); font-size: 10px; line-height: 1.3; white-space: nowrap; }
+.seg-btn:hover { border-color: #5e5168; background: var(--active); }
+.seg-btn:active { transform: translateY(1px); }
+.seg-btn.active {
+  border-color: rgba(255, 198, 128, .66);
+  background: linear-gradient(180deg, rgba(255, 198, 128, .12), rgba(255, 198, 128, .035));
+}
+.seg-btn.active b { color: var(--amber); }
+.seg.three .seg-btn { align-items: center; padding: 6px 3px; text-align: center; }
+.seg.three .seg-btn b { font-size: 11.5px; }
+
+.range-block { margin-bottom: 8px; }
+.range-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 2px; gap: 8px; }
+.range-head b { color: var(--amber); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+input[type="range"] {
+  display: block;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+.range-scale { display: flex; justify-content: space-between; color: #776d80; font-size: 10px; line-height: 1; margin-top: -1px; }
+
+.scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 8px; }
+.scenario-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  min-height: 39px;
+  padding: 4px 9px 4px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: rgba(34, 33, 43, .78);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .1s ease;
+}
+.scenario-btn b { color: var(--text); font-size: 12.5px; line-height: 1.3; font-weight: 700; white-space: nowrap; }
+.scenario-btn span { color: var(--muted); font-size: 10px; line-height: 1.35; white-space: nowrap; }
+.scenario-btn:hover { border-color: #5e5168; background: var(--active); }
+.scenario-btn:active { transform: translateY(1px); }
+.scenario-btn.active {
+  border-color: rgba(255, 198, 128, .66);
+  background: linear-gradient(180deg, rgba(255, 198, 128, .12), rgba(255, 198, 128, .035));
+}
+.scenario-btn.active b { color: var(--amber); }
+
+.play-block { margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .065); }
+.play-block .range-block { margin-bottom: 6px; }
+.play-row { display: flex; align-items: stretch; gap: 7px; }
+.play-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 45px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(100deg, var(--hot), #ff8a62);
+  color: #1b1113;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(239, 99, 74, .22);
+  transition: filter .15s ease, transform .1s ease;
+}
+.play-btn:hover { filter: brightness(1.06); }
+.play-btn:active { transform: translateY(1px); }
+.play-key {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: rgba(18, 17, 24, .16);
+  color: #1b1113;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  flex-shrink: 0;
+}
+.play-copy { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; line-height: 1.2; text-align: right; }
+.play-copy b { font-size: 15px; font-weight: 800; white-space: nowrap; }
+.play-copy small { margin-top: 2px; font-size: 10px; font-weight: 600; opacity: .72; white-space: nowrap; }
+.speed-group { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; width: 108px; flex-shrink: 0; }
+.speed-btn {
+  padding: 0 2px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: .02em;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.speed-btn:hover { border-color: #5e5168; color: var(--text); }
+.speed-btn.active { border-color: var(--amber); background: var(--amber); color: #1b1113; }
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, .065);
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--subtle);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+.switch-row input { position: absolute; opacity: 0; pointer-events: none; }
+.switch-ui {
+  position: relative;
+  flex-shrink: 0;
+  width: 33px;
+  height: 19px;
+  border-radius: 999px;
+  background: #575360;
+  transition: background .16s ease;
+}
+.switch-ui::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ddd9e1;
+  transition: transform .16s ease;
+}
+.switch-row input:checked + .switch-ui { background: #36a9ff; }
+.switch-row input:checked + .switch-ui::after { transform: translateX(14px); background: #fff; }
+.switch-row input:focus-visible + .switch-ui { outline: 2px solid var(--amber); outline-offset: 2px; }
+.scope-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.scope-stats b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700; }
+.scope-stats b.time { font-family: var(--font-display); font-style: italic; font-size: 14px; letter-spacing: .04em; }
+
+/* ---------- rules below the fold ---------- */
+.rules { margin-top: 30px; }
+.rules-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 13px; }
+.rules-head .kicker { margin: 0; }
+.rules-head h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: .01em; }
+.rules-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.rule-card {
+  position: relative;
+  padding: 15px 16px 15px;
+  border: 1px solid rgba(57, 54, 66, .9);
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(28, 27, 36, .82), rgba(21, 20, 29, .82));
+}
+.rule-no {
+  display: inline-block;
+  margin-bottom: 7px;
+  color: var(--amber);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: .04em;
+}
+.rule-card h3 { margin: 0 0 6px; font-size: 15.5px; font-weight: 800; }
+.rule-card p { margin: 0; color: var(--subtle); font-size: 12.5px; line-height: 1.65; }
+.rule-card code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .055);
+  color: var(--amber);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+.rules-foot {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-left: 2px solid rgba(239, 99, 74, .65);
+  border-radius: 0 8px 8px 0;
+  background: rgba(239, 99, 74, .055);
+  color: var(--subtle);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.rules-foot b { color: var(--text); }
+.page-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 26px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+  color: #746b7c;
+  font-size: 11.5px;
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 1180px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .panel { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); column-gap: 20px; align-items: start; }
+  .panel-head { grid-column: 1 / -1; }
+  .panel-right { padding-top: 0; }
+  .rules-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1020px) {
+  .hero { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .hero-meta { justify-content: flex-start; }
+}
+@media (max-width: 820px) {
+  .page { padding: 20px 16px 32px; }
+  .panel { display: block; }
+  .rules-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .hero-desc { font-size: 13.5px; }
+  .scenario-grid { gap: 5px; }
+  .stage-caption { font-size: 11px; }
+  .settings-row { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash, .live-dot, .rank-card.entering .rank-row { animation: none !important; }
+  .rank-card, .rank-progress, .switch-ui, .switch-ui::after { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="hero">
+    <div class="hero-copy">
+      <p class="kicker">Dusk Ridge · Live HUD Prototype</p>
+      <h1>圈速轮轴 <span class="h1-en">LIVE LAP RANK</span></h1>
+      <p class="hero-desc"><span>跑一圈的每一秒，都拿你到当前路段的累计用时，去和<strong>同车、同图录制库里的前 50 条</strong>比：</span><span>上面是此刻更快的，下面是此刻更慢的；首圈只和首圈比，第 2 圈起才和飞驰圈比。</span></p>
+    </div>
+    <div class="hero-meta" aria-label="原型特征">
+      <span class="meta-chip"><i class="dot amber"></i>右侧实时</span>
+      <span class="meta-chip"><i class="dot ice"></i>同车同图 · 前 50</span>
+      <span class="meta-chip"><i class="dot hot"></i>首圈独立榜</span>
+      <span class="meta-version">PROTOTYPE v0.2</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="stage-col" aria-label="游戏 HUD 预览">
+      <div class="stage-frame">
+        <div class="stage" id="stage">
+          <div class="scene" aria-hidden="true">
+            <svg class="scene-art" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#100f1c"/>
+                  <stop offset=".24" stop-color="#1c1632"/>
+                  <stop offset=".44" stop-color="#482646"/>
+                  <stop offset=".57" stop-color="#96434f"/>
+                  <stop offset=".64" stop-color="#de7658"/>
+                  <stop offset=".69" stop-color="#ffc17d"/>
+                  <stop offset=".705" stop-color="#1a1425"/>
+                  <stop offset="1" stop-color="#0b0a11"/>
+                </linearGradient>
+                <radialGradient id="sunGlow" cx=".5" cy=".5" r=".5">
+                  <stop offset="0" stop-color="#ffe6b8" stop-opacity=".96"/>
+                  <stop offset=".26" stop-color="#ffb16c" stop-opacity=".62"/>
+                  <stop offset="1" stop-color="#ff7a55" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="sunBall" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#fff2d2"/>
+                  <stop offset="1" stop-color="#ffad66"/>
+                </linearGradient>
+                <linearGradient id="mountFar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#402b4b"/>
+                  <stop offset="1" stop-color="#241a32"/>
+                </linearGradient>
+                <linearGradient id="mountNear" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#1e172d"/>
+                  <stop offset="1" stop-color="#120e1b"/>
+                </linearGradient>
+                <linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#241a2c"/>
+                  <stop offset="1" stop-color="#0b0a11"/>
+                </linearGradient>
+                <linearGradient id="roadGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#4b3441"/>
+                  <stop offset=".22" stop-color="#2e2736"/>
+                  <stop offset="1" stop-color="#121119"/>
+                </linearGradient>
+                <linearGradient id="hoodGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#292333"/>
+                  <stop offset=".32" stop-color="#181521"/>
+                  <stop offset="1" stop-color="#0b0a11"/>
+                </linearGradient>
+              </defs>
+
+              <rect width="1280" height="720" fill="url(#skyGrad)"/>
+              <g fill="#fff" opacity=".5">
+                <circle cx="184" cy="86" r="1.4"/><circle cx="342" cy="52" r="1.1"/><circle cx="528" cy="108" r="1.2"/>
+                <circle cx="826" cy="60" r="1.5"/><circle cx="1018" cy="120" r="1"/><circle cx="1150" cy="72" r="1.2"/>
+                <circle cx="1176" cy="164" r=".9"/><circle cx="88" cy="148" r="1"/><circle cx="448" cy="164" r=".8"/>
+              </g>
+              <circle cx="765" cy="462" r="238" fill="url(#sunGlow)"/>
+              <circle cx="765" cy="462" r="56" fill="url(#sunBall)" opacity=".97"/>
+
+              <g fill="#ffb47b" opacity=".2">
+                <rect x="118" y="386" width="316" height="9" rx="4.5"/>
+                <rect x="70" y="410" width="190" height="6" rx="3"/>
+                <rect x="486" y="350" width="176" height="6" rx="3"/>
+                <rect x="892" y="376" width="272" height="8" rx="4"/>
+                <rect x="1030" y="406" width="150" height="5" rx="2.5"/>
+              </g>
+
+              <path d="M0 496 L72 456 146 476 238 426 330 468 412 438 488 478 548 460 612 492 712 470 804 436 880 474 958 444 1048 480 1128 448 1218 472 1280 452 1280 524 0 524 Z" fill="url(#mountFar)"/>
+              <path d="M0 508 L120 474 214 496 318 462 430 498 534 476 640 500 736 466 842 496 964 472 1084 502 1182 474 1280 496 1280 548 0 548 Z" fill="url(#mountNear)"/>
+              <rect x="0" y="499" width="1280" height="2" fill="#ffb56f" opacity=".24"/>
+
+              <rect x="0" y="501" width="1280" height="219" fill="url(#groundGrad)"/>
+              <path d="M0 538 L606 500 L52 720 L0 720 Z" fill="#2a1b26" opacity=".64"/>
+              <path d="M1280 538 L674 500 L1228 720 L1280 720 Z" fill="#2a1b26" opacity=".64"/>
+
+              <g opacity=".42" fill="none" stroke="#8a6470" stroke-linecap="round">
+                <line x1="600" y1="500" x2="-28" y2="710" stroke-width="3"/>
+                <line x1="680" y1="500" x2="1308" y2="710" stroke-width="3"/>
+                <g stroke-width="3">
+                  <line x1="515" y1="544" x2="515" y2="554"/>
+                  <line x1="419" y1="600" x2="419" y2="614"/>
+                  <line x1="286" y1="674" x2="286" y2="696"/>
+                  <line x1="765" y1="544" x2="765" y2="554"/>
+                  <line x1="861" y1="600" x2="861" y2="614"/>
+                  <line x1="994" y1="674" x2="994" y2="696"/>
+                </g>
+              </g>
+
+              <path d="M606 500 L674 500 L1228 720 L52 720 Z" fill="url(#roadGrad)"/>
+              <path d="M606 500 L674 500 L1228 720 L52 720 Z" fill="none" stroke="#654956" stroke-opacity=".44" stroke-width="2"/>
+              <path d="M616 500 L664 500 L1020 720 L260 720 Z" fill="#ffb98d" opacity=".035"/>
+              <line x1="610" y1="500" x2="84" y2="720" stroke="#ffe1c2" stroke-opacity=".3" stroke-width="4"/>
+              <line x1="670" y1="500" x2="1196" y2="720" stroke="#ffe1c2" stroke-opacity=".3" stroke-width="4"/>
+
+              <line class="dash d1" x1="628.7" y1="500" x2="605.2" y2="528"/>
+              <line class="dash d1" x1="651.3" y1="500" x2="674.8" y2="528"/>
+              <line class="dash d2" x1="605.2" y1="528" x2="573.3" y2="566"/>
+              <line class="dash d2" x1="674.8" y1="528" x2="706.7" y2="566"/>
+              <line class="dash d3" x1="573.3" y1="566" x2="533.0" y2="614"/>
+              <line class="dash d3" x1="706.7" y1="566" x2="747.0" y2="614"/>
+              <line class="dash d4" x1="533.0" y1="614" x2="477.6" y2="680"/>
+              <line class="dash d4" x1="747.0" y1="614" x2="802.4" y2="680"/>
+              <line class="dash d5" x1="477.6" y1="680" x2="444" y2="720"/>
+              <line class="dash d5" x1="802.4" y1="680" x2="836" y2="720"/>
+
+              <path d="M 232 724 C 316 650 482 606 640 604 C 798 606 964 650 1048 724 Z" fill="url(#hoodGrad)" stroke="#4d3f53" stroke-width="2"/>
+              <path d="M 322 700 C 404 644 516 620 640 618 C 764 620 876 644 958 700" fill="none" stroke="#ffb373" stroke-opacity=".23" stroke-width="2"/>
+              <path d="M 520 720 C 566 662 610 638 640 620 C 670 638 714 662 760 720" fill="none" stroke="#ffcf9f" stroke-opacity=".07" stroke-width="2"/>
+            </svg>
+            <div class="scene-speed-lines"></div>
+            <div class="scene-vignette"></div>
+          </div>
+
+          <div class="hud">
+            <div class="hud-card timing-card">
+              <div class="timing-head">
+                <span class="timing-mode" id="hudLapLabel">计时赛 · 第 2 圈</span>
+              </div>
+              <div class="timing-clock" id="hudLapClock">00:00.00</div>
+              <div class="timing-best">最快圈 <b id="hudBest">—</b></div>
+            </div>
+
+            <div class="hud-card route-card">
+              <div class="route-title"><span id="routeName">暮光公路</span><span>ROUTE</span></div>
+              <svg class="route-map" viewBox="0 0 188 112" aria-hidden="true">
+                <path id="mapBase" d="" fill="none" stroke="#544d63" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+                <path id="mapLine" d="" fill="none" stroke="#d8b494" stroke-opacity=".78" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle id="mapStart" cx="26" cy="82" r="4.5" fill="#ef634a" stroke="#1c1b24" stroke-width="2"/>
+              </svg>
+              <div class="route-fps"><span>LAP <b id="routeLap">2</b></span><span>60 FPS</span></div>
+            </div>
+
+            <!-- realtime lap rank reel: right-middle, between route card and speed card -->
+            <div class="rank-card" id="rankCard" role="status" aria-live="polite" aria-hidden="true">
+              <div class="rank-accent-track"></div>
+              <div class="rank-progress" id="rankProgress"></div>
+              <div class="rank-top">
+                <span class="rank-eyebrow"><i class="live-dot"></i>圈速排名<em id="rankPct">1% 路段</em></span>
+                <span class="pool-chip nonfirst" id="rankPoolChip">非首圈榜</span>
+              </div>
+              <div class="rank-headline">
+                <span class="rank-pos" id="rankPos">第 <b>8</b> 名</span>
+                <span class="rank-total" id="rankTotal">/ 共 51 条</span>
+              </div>
+              <div class="rank-sub">
+                <span class="rank-time" id="rankTime">00:00.00</span>
+                <span class="rank-gap" id="rankGap">—</span>
+              </div>
+              <div class="rank-board" id="rankBoard"></div>
+              <div class="rank-foot">
+                <span class="foot-left faster" id="rankFaster">▲ 7 条更快</span>
+                <span class="foot-right slower" id="rankSlower">▼ 43 条更慢</span>
+              </div>
+              <div class="rank-scope">
+                <span id="rankScopeLeft">Luce Spider · 暮光公路</span>
+                <span id="rankScopeRight">非首圈池 · 同车同图</span>
+              </div>
+            </div>
+
+            <div class="hud-card durability-card">
+              <div class="dur-row"><span>车况完好</span><b>100</b></div>
+              <div class="dur-bar"><i></i></div>
+            </div>
+
+            <div class="hud-card speed-card">
+              <div class="speed-row">
+                <span class="speed-num" id="hudSpeed">247</span>
+                <span class="speed-unit">km/h</span>
+              </div>
+              <div class="nitro-head"><span>氮气</span><span>2.6 格</span></div>
+              <div class="nitro-bars"><i class="on"></i><i class="on"></i><i class="partial"></i></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="stage-caption">
+        <div class="legend">
+          <span><i class="dot amber"></i>本次实时累计用时</span>
+          <span><i class="dot ice"></i>此刻比你快</span>
+          <span><i class="dot warm"></i>此刻比你慢</span>
+        </div>
+        <span class="disclaimer">1280×720 HUD 示意 · 右侧实时轮轴为新增组件 · 场景为 SVG 模拟</span>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="原型控制台">
+      <div class="panel-head">
+        <div>
+          <p class="panel-kicker">PLAYGROUND · REALTIME</p>
+          <h2>演示控制台</h2>
+        </div>
+        <button class="icon-btn" id="resetBtn" type="button" title="重置为默认场景" aria-label="重置为默认场景">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 1 0 1.7-4"/><path d="M2.5 2.5V5H5"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="panel-left">
+        <div class="scope-grid">
+          <label class="field"><span>车辆</span>
+            <select id="carSelect" aria-label="选择车辆">
+              <option value="luce_spider">Luce Spider</option>
+              <option value="toyota_ae86">Toyota AE86</option>
+              <option value="lamborghini_countach">Countach</option>
+              <option value="ford_mustang_boss_429">Mustang 429</option>
+            </select>
+          </label>
+          <label class="field"><span>赛道</span>
+            <select id="trackSelect" aria-label="选择赛道">
+              <option value="twilight_ridge">暮光公路</option>
+              <option value="harbor_city">海港市街</option>
+              <option value="moonlit_pass">月影山道</option>
+              <option value="dawn_coast">晨曦海岸</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="panel-label"><span>本圈属于哪一池</span><em>两个池完全分开排名</em></div>
+        <div class="seg" role="group" aria-label="本圈类型">
+          <button class="seg-btn" type="button" data-lapkind="first"><b>首圈</b><span>只和首圈记录比</span></button>
+          <button class="seg-btn" type="button" data-lapkind="nonfirst"><b>非首圈</b><span>第 2 圈起，和飞驰圈比</span></button>
+        </div>
+
+        <div class="range-block">
+          <div class="range-head"><span>当前池的录制条数（截取前 N 条）</span><b id="countValue">50 条</b></div>
+          <input type="range" id="countRange" min="0" max="50" step="1" value="50" aria-label="当前池的录制条数">
+          <div class="range-scale"><span>0 · 空池</span><span>50 · 前 50 满榜</span></div>
+        </div>
+
+        <div class="panel-label"><span>本圈目标成绩</span><em>决定到线时的名次</em></div>
+        <div class="scenario-grid" role="group" aria-label="本圈目标成绩">
+          <button class="scenario-btn" type="button" data-scenario="top1"><b>刷新榜首</b><span>到线 第 1 名</span></button>
+          <button class="scenario-btn" type="button" data-scenario="top8"><b>前排</b><span>到线 第 8 名</span></button>
+          <button class="scenario-btn" type="button" data-scenario="top25"><b>中游</b><span>到线 第 25 名</span></button>
+          <button class="scenario-btn" type="button" data-scenario="top42"><b>后排</b><span>到线 第 42 名</span></button>
+          <button class="scenario-btn" type="button" data-scenario="top50"><b>卡线进榜</b><span>到线 第 50 名</span></button>
+          <button class="scenario-btn" type="button" data-scenario="out"><b>未进前 50</b><span>到线慢于第 50 名</span></button>
+        </div>
+
+        <div class="panel-label"><span>跑法节奏</span><em>成绩相同，途中名次会变</em></div>
+        <div class="seg three" role="group" aria-label="跑法节奏">
+          <button class="seg-btn" type="button" data-shape="steady"><b>全程稳</b></button>
+          <button class="seg-btn" type="button" data-shape="faststart"><b>前快后慢</b></button>
+          <button class="seg-btn" type="button" data-shape="latecharge"><b>后程发力</b></button>
+        </div>
+      </div>
+
+      <div class="panel-right">
+        <div class="play-block">
+          <div class="range-block">
+            <div class="range-head"><span>本圈路段进度（可拖动）</span><b id="progressLabel">1% · 00:00.00</b></div>
+            <input type="range" id="progressRange" min="10" max="1000" step="1" value="10" aria-label="本圈路段进度">
+          </div>
+          <div class="play-row">
+            <button class="play-btn" id="playBtn" type="button">
+              <span class="play-key">空格</span>
+              <span class="play-copy"><b id="playTitle">暂停</b><small id="playSub">演示快进 4×</small></span>
+            </button>
+            <div class="speed-group" role="group" aria-label="演示快进倍率">
+              <button class="speed-btn" type="button" data-speed="1">1×</button>
+              <button class="speed-btn" type="button" data-speed="2">2×</button>
+              <button class="speed-btn" type="button" data-speed="4">4×</button>
+              <button class="speed-btn" type="button" data-speed="8">8×</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <label class="switch-row" for="showRank">
+            <input type="checkbox" id="showRank" checked>
+            <span class="switch-ui"></span>
+            <span>显示圈速排名</span>
+          </label>
+          <div class="scope-stats">
+            <span>池内 <b id="statPool">50</b> 条</span>
+            <span>最快 <b class="time" id="statBest">—</b></span>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="rules" aria-labelledby="rulesTitle">
+    <div class="rules-head">
+      <p class="kicker">Rules of the Reel</p>
+      <h2 id="rulesTitle">这版实时原型遵守的四条规则</h2>
+    </div>
+    <div class="rules-grid">
+      <article class="rule-card">
+        <span class="rule-no">01</span>
+        <h3>录制库取数，首圈分池</h3>
+        <p>从回放录制库筛同车 + 同图（同布局版本）的完整录制圈，按官方圈速取前 50。首圈（<code>is_start_lap=true</code>）单独取前 50，非首圈（<code>is_start_lap=false</code>，第 2 圈起）另取前 50；两个池绝不混排。未完成、隐藏、无轨迹可还原分段的圈不参与。</p>
+      </article>
+      <article class="rule-card">
+        <span class="rule-no">02</span>
+        <h3>每条记录切成 100 段</h3>
+        <p>每条录制圈按路程均分 100 段，存 101 个累计用时点（含 0% 与 100%）。50 条 × 100 段只有约 5,000 个整数，约 <b>20 KB</b>；每秒只做 50 次同位置比较，计算量可以忽略。新记录在录制轨迹里插值得到分段用时，进入地图时预计算并缓存。</p>
+      </article>
+      <article class="rule-card">
+        <span class="rule-no">03</span>
+        <h3>每秒按路段重算名次</h3>
+        <p>当前是首圈就只比首圈池，非首圈只比非首圈池。实时名次 = 此刻严格更快的记录数 + 1。池满 50 条且此刻慢于全部 50 条，显示「<b>还未进前 50</b>」；池不足 50 条不会出现未进前 50，慢于全部也只是第 N+1 名。过线那一秒的名次就是最终圈速排名。</p>
+      </article>
+      <article class="rule-card">
+        <span class="rule-no">04</span>
+        <h3>每行显示同一路段的用时</h3>
+        <p>轮轴每行显示该记录<b>到达当前路段时的累计用时</b>，当前行是这一圈此刻的累计用时；差值都相对本次。这样名次和行内时间永远一致，到 100% 时自动变成最终圈速。未进前 50 时当前行钉在最底，上面 4 行是第 47–50 名门槛；窗口规则仍是居中、贴顶、贴底。</p>
+      </article>
+    </div>
+    <p class="rules-foot"><b>位置与设置：</b>轮轴固定在右侧，位于路线卡下方、速度表上方；设置里的「显示圈速排名」可整体隐藏并停止实时计算，状态会存入本地配置。<br><b>数据来源说明：</b>只有开启回放录制并成功写入录制库的完整圈才会进入后续榜单；关闭录制时仍可用库里已有的前 50 条实时比较，但不会产生新历史。</p>
+  </section>
+
+  <footer class="page-foot">
+    <span>Dusk Ridge · 圈速轮轴实时版 v0.2</span>
+    <span>快捷操作：空格 = 暂停 / 继续 / 重跑 · 拖动进度条可手动检查任意路段的排名</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  var CARS = {
+    luce_spider: { name: 'Luce Spider', base: 72.4 },
+    toyota_ae86: { name: 'Toyota AE86', base: 77.9 },
+    lamborghini_countach: { name: 'Countach', base: 65.1 },
+    ford_mustang_boss_429: { name: 'Mustang Boss 429', base: 67.6 }
+  };
+
+  var TRACKS = {
+    twilight_ridge: {
+      name: '暮光公路', base: 1.0, start: [26, 82],
+      path: 'M 26 82 C 12 58 26 24 58 20 C 84 16 96 40 118 34 C 142 28 162 44 156 64 C 150 84 124 78 112 92 C 100 106 72 102 56 92 C 44 84 36 92 26 82 Z'
+    },
+    harbor_city: {
+      name: '海港市街', base: 1.14, start: [31, 88],
+      path: 'M 31 88 L 31 30 Q 31 18 43 18 L 146 18 Q 158 18 158 30 L 158 70 Q 158 82 146 82 L 70 82 Q 58 82 58 94 L 43 94 Q 31 94 31 88 Z'
+    },
+    moonlit_pass: {
+      name: '月影山道', base: 1.31, start: [27, 86],
+      path: 'M 27 86 C 18 64 44 54 60 70 C 76 86 104 92 112 72 C 120 52 92 40 98 24 C 104 10 136 12 148 28 C 162 46 150 70 160 88 C 165 100 144 102 130 92 C 110 78 86 98 64 98 C 46 98 35 98 27 86 Z'
+    },
+    dawn_coast: {
+      name: '晨曦海岸', base: 1.22, start: [24, 66],
+      path: 'M 24 66 C 26 32 68 14 112 22 C 154 30 172 58 152 82 C 134 102 88 102 58 94 C 34 88 22 82 24 66 Z'
+    }
+  };
+
+  var LAP_KIND_FIRST = 'first';
+  var LAP_KIND_NONFIRST = 'nonfirst';
+  var SHAPES = ['steady', 'faststart', 'latecharge'];
+  var SCENARIOS = ['top1', 'top8', 'top25', 'top42', 'top50', 'out'];
+  var SPEEDS = [1, 2, 4, 8];
+  var BINS = 100;
+  var WINDOW_SIZE = 5;
+  var START_PROGRESS = 0.01;
+  var DEFAULTS = {
+    car: 'luce_spider', track: 'twilight_ridge', lapKind: LAP_KIND_NONFIRST,
+    poolCount: 50, scenario: 'top8', shape: 'faststart', speed: 4, showRank: true
+  };
+
+  var state = {
+    car: DEFAULTS.car,
+    track: DEFAULTS.track,
+    lapKind: DEFAULTS.lapKind,
+    poolCount: DEFAULTS.poolCount,
+    scenario: DEFAULTS.scenario,
+    shape: DEFAULTS.shape,
+    speed: DEFAULTS.speed,
+    showRank: DEFAULTS.showRank,
+    playing: false,
+    finished: false,
+    progress: START_PROGRESS,
+    simTime: 0,
+    lastSimSecond: -1,
+    pool: [],
+    current: null,
+    view: null,
+    entranceTimer: 0
+  };
+
+  var poolCache = {};
+  var els = {};
+
+  // ---------- generic helpers ----------
+  function clamp(value, lo, hi) { return Math.max(lo, Math.min(hi, value)); }
+  function pad2(value) { return String(value).padStart(2, '0'); }
+  function formatLapTime(ms) {
+    var totalCentis = Math.floor(Math.max(0, ms) / 10);
+    var centis = totalCentis % 100;
+    var totalSeconds = Math.floor(totalCentis / 100);
+    return pad2(Math.floor(totalSeconds / 60)) + ':' + pad2(totalSeconds % 60) + '.' + pad2(centis);
+  }
+  function formatDelta(ms) {
+    var value = Math.max(0, ms) / 1000;
+    if (value > 0 && value < 0.01) return '<0.01';
+    return value.toFixed(2);
+  }
+  function hashSeed(text) {
+    var h = 2166136261;
+    for (var i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function baseMs(car, track) {
+    return Math.round(CARS[car].base * TRACKS[track].base * 1000);
+  }
+
+  // ---------- 100-bin cumulative split data (mock of the recorded database) ----------
+  function makeSplitsFromTimeWeights(finalMs, timeWeights) {
+    var n = timeWeights.length;
+    var total = 0;
+    for (var i = 0; i < n; i++) total += timeWeights[i];
+    var splits = new Array(n + 1);
+    splits[0] = 0;
+    var acc = 0;
+    for (var k = 1; k <= n; k++) {
+      acc += timeWeights[k - 1];
+      splits[k] = Math.round(finalMs * acc / total);
+    }
+    splits[n] = finalMs;
+    for (var j = 1; j < n; j++) if (splits[j] <= splits[j - 1]) splits[j] = splits[j - 1] + 1;
+    for (var m = n - 1; m >= 1; m--) {
+      if (splits[m] >= finalMs) splits[m] = finalMs - (n - m);
+      else break;
+    }
+    return splits;
+  }
+
+  /** One full "database" of 50 fastest recorded laps for car + track + lap pool. */
+  function buildFullPool(car, track, lapKind) {
+    var key = car + '|' + track + '|' + lapKind;
+    if (poolCache[key]) return poolCache[key];
+    var rng = mulberry32(hashSeed(key + '|pool-v4'));
+    var base = baseMs(car, track);
+    var fastestOffset = lapKind === LAP_KIND_FIRST ? -450 : -3050;
+    var fastest = base + fastestOffset + Math.round((rng() - 0.5) * 340);
+    var spread = (lapKind === LAP_KIND_FIRST ? 3950 : 4300) + Math.round((rng() - 0.5) * 520);
+    var N = 50;
+    var gapWeights = [];
+    var sumW = 0;
+    for (var i = 0; i < N - 1; i++) {
+      var w = (1.26 - 0.52 * (i / (N - 2))) * (0.86 + rng() * 0.28);
+      gapWeights.push(w);
+      sumW += w;
+    }
+    var times = [fastest];
+    var t = fastest;
+    for (var g = 0; g < gapWeights.length; g++) {
+      t += Math.max(30, Math.round(spread * gapWeights[g] / sumW));
+      times.push(t);
+    }
+    var trackPhase = (hashSeed(car + '|' + track) % 1000) / 1000 * Math.PI * 2;
+    var records = [];
+    for (var idx = 0; idx < N; idx++) {
+      var amp = 0.11 + rng() * 0.15;
+      var cycles = 1 + Math.floor(rng() * 3);
+      var phase = rng() * Math.PI * 2;
+      var weights = [];
+      for (var k = 0; k < BINS; k++) {
+        var p = (k + 0.5) / BINS;
+        var v = 1 + amp * Math.sin(2 * Math.PI * cycles * p + phase) + 0.055 * Math.cos(2 * Math.PI * 2 * p + trackPhase);
+        weights.push(Math.max(0.56, v));
+      }
+      records.push({ finalMs: times[idx], splits: makeSplitsFromTimeWeights(times[idx], weights) });
+    }
+    poolCache[key] = records;
+    return records;
+  }
+
+  function buildCurrentSplits(targetMs, shape, rng) {
+    // time weights: faststart spends less time early and more late ("前快后慢")
+    var tilt = shape === 'faststart' ? -0.14 : (shape === 'latecharge' ? 0.14 : 0);
+    var phase = rng() * Math.PI * 2;
+    var wobble = shape === 'steady' ? 0.052 : 0.026;
+    var weights = [];
+    for (var k = 0; k < BINS; k++) {
+      var p = (k + 0.5) / BINS;
+      var v = 1 + tilt * (1 - 2 * p) + wobble * Math.sin(2 * Math.PI * 2 * p + phase) + 0.024 * Math.cos(2 * Math.PI * 3 * p + phase * 0.6);
+      weights.push(Math.max(0.55, v));
+    }
+    return makeSplitsFromTimeWeights(targetMs, weights);
+  }
+
+  function interpSplits(splits, p) {
+    var x = clamp(p, 0, 1) * BINS;
+    var k = Math.floor(x);
+    if (k >= BINS) return splits[BINS];
+    var f = x - k;
+    return splits[k] + (splits[k + 1] - splits[k]) * f;
+  }
+  function splitAt(splits, p) { return Math.round(interpSplits(splits, p)); }
+  function timeToProgress(splits, ms) {
+    if (ms <= splits[0]) return 0;
+    if (ms >= splits[BINS]) return 1;
+    var lo = 0, hi = BINS;
+    while (lo + 1 < hi) {
+      var mid = (lo + hi) >> 1;
+      if (splits[mid] <= ms) lo = mid; else hi = mid;
+    }
+    var span = splits[lo + 1] - splits[lo];
+    return (lo + (span > 0 ? (ms - splits[lo]) / span : 0)) / BINS;
+  }
+
+  function buildCurrentLap() {
+    var full = buildFullPool(state.car, state.track, state.lapKind);
+    state.pool = full.slice(0, state.poolCount);
+    var pool = state.pool;
+    var n = pool.length;
+    var base = baseMs(state.car, state.track);
+    var rng = mulberry32(hashSeed([
+      state.car, state.track, state.lapKind, String(state.poolCount), state.scenario, state.shape, 'cur-v4'
+    ].join('|')));
+    var targetMs;
+    if (n === 0) {
+      targetMs = base - (state.lapKind === LAP_KIND_FIRST ? 250 : 850) + Math.round((rng() - 0.5) * 320);
+    } else if (state.scenario === 'out') {
+      targetMs = pool[n - 1].finalMs + 430 + Math.floor(rng() * 780);
+    } else {
+      var desired = { top1: 1, top8: 8, top25: 25, top42: 42, top50: 50 }[state.scenario] || 25;
+      var r = clamp(desired, 1, n);
+      if (r === 1) {
+        targetMs = pool[0].finalMs - (110 + Math.floor(rng() * 260));
+      } else {
+        var a = pool[r - 2].finalMs;
+        var b = pool[r - 1].finalMs;
+        var span = b - a;
+        targetMs = a + clamp(Math.floor(span * (0.32 + rng() * 0.36)), 1, Math.max(1, span - 1));
+        if (targetMs <= a) targetMs = a + 1;
+        if (targetMs >= b) targetMs = b - 1;
+      }
+    }
+    state.current = {
+      targetMs: Math.round(targetMs),
+      splits: buildCurrentSplits(Math.round(targetMs), state.shape, rng)
+    };
+    state.lastSimSecond = -1;
+  }
+
+  function scrollWindow(entries, currentIndex, size) {
+    var w = Math.max(1, size || WINDOW_SIZE);
+    var total = entries.length;
+    if (total <= w) return { rows: entries.slice(), start: 0, hiddenAbove: 0, hiddenBelow: 0 };
+    var half = Math.floor(w / 2);
+    var start = currentIndex - half;
+    if (start < 0) start = 0;
+    if (start > total - w) start = total - w;
+    return {
+      rows: entries.slice(start, start + w),
+      start: start,
+      hiddenAbove: start,
+      hiddenBelow: total - (start + w)
+    };
+  }
+
+  /** The live comparison at a given distance progress (0..1). */
+  function buildLiveView(progress) {
+    var p = clamp(progress, START_PROGRESS, 1);
+    var pool = state.pool;
+    var n = pool.length;
+    var curMs = splitAt(state.current.splits, p);
+    var poolTimes = [];
+    var faster = 0, slower = 0, equal = 0;
+    for (var i = 0; i < n; i++) {
+      var t = splitAt(pool[i].splits, p);
+      poolTimes.push(t);
+      if (t < curMs) faster++;
+      else if (t > curMs) slower++;
+      else equal++;
+    }
+    var emptyPool = n === 0;
+    var outOfTop50 = n >= 50 && faster >= 50;
+
+    var entries = [];
+    for (var j = 0; j < n; j++) entries.push({ ms: poolTimes[j], current: false, order: j });
+    entries.push({ ms: curMs, current: true, order: n });
+    entries.sort(function (a, b) {
+      if (a.ms !== b.ms) return a.ms - b.ms;
+      if (a.current !== b.current) return a.current ? -1 : 1;
+      return a.order - b.order;
+    });
+    var rankNow = 1;
+    var currentIndex = 0;
+    for (var k = 0; k < entries.length; k++) {
+      if (k === 0) rankNow = 1;
+      else if (entries[k].ms > entries[k - 1].ms) rankNow = k + 1;
+      entries[k].rank = rankNow;
+      if (entries[k].current) currentIndex = k;
+    }
+
+    var total = n + 1;
+    var rank = faster + 1;
+    var win = scrollWindow(entries, currentIndex, WINDOW_SIZE);
+
+    var gapText;
+    if (emptyPool) {
+      gapText = '该范围暂无录制记录';
+    } else if (outOfTop50) {
+      var cutGap = curMs - entries[n - 1].ms;
+      gapText = cutGap < 10 ? '距前 50 门槛不到 0.01 秒' : '距前 50 门槛 +' + formatDelta(cutGap) + ' 秒';
+    } else if (currentIndex === 0) {
+      var next = entries[1];
+      if (!next) gapText = '本圈为首条记录';
+      else if (next.ms === curMs) gapText = '并列第 ' + next.rank + ' 名';
+      else if (next.ms - curMs < 10) gapText = '与第 ' + next.rank + ' 名几乎持平';
+      else gapText = '领先第 ' + next.rank + ' 名 ' + formatDelta(next.ms - curMs) + ' 秒';
+    } else {
+      var prev = entries[currentIndex - 1];
+      if (prev.ms === curMs) gapText = '与第 ' + prev.rank + ' 名持平';
+      else if (curMs - prev.ms < 10) gapText = '与第 ' + prev.rank + ' 名几乎持平';
+      else gapText = '落后第 ' + prev.rank + ' 名 ' + formatDelta(curMs - prev.ms) + ' 秒';
+    }
+
+    return {
+      p: p, curMs: curMs, entries: entries, currentIndex: currentIndex,
+      rank: rank, total: total, faster: faster, slower: slower, equal: equal,
+      emptyPool: emptyPool, outOfTop50: outOfTop50, window: win, gapText: gapText, poolSize: n
+    };
+  }
+
+  // ---------- DOM rendering ----------
+  function cacheEls() {
+    [
+      'stage', 'hudLapLabel', 'hudLapClock', 'hudBest', 'hudSpeed', 'routeName', 'routeLap',
+      'mapBase', 'mapLine', 'mapStart', 'rankCard', 'rankPct', 'rankProgress', 'rankPoolChip',
+      'rankPos', 'rankTotal', 'rankTime', 'rankGap', 'rankBoard', 'rankFaster', 'rankSlower',
+      'rankScopeLeft', 'rankScopeRight', 'carSelect', 'trackSelect', 'countRange', 'countValue',
+      'showRank', 'statPool', 'statBest', 'resetBtn', 'playBtn', 'playTitle', 'playSub',
+      'progressRange', 'progressLabel'
+    ].forEach(function (id) { els[id] = $(id); });
+  }
+
+  function fitStage() {
+    var frame = els.stage.parentElement;
+    els.stage.style.transform = 'scale(' + (frame.clientWidth / 1280) + ')';
+  }
+
+  function enterRankCard() {
+    if (!state.showRank) return;
+    clearTimeout(state.entranceTimer);
+    var card = els.rankCard;
+    card.classList.remove('visible', 'entering');
+    void card.offsetWidth;
+    card.setAttribute('aria-hidden', 'false');
+    card.classList.add('entering', 'visible');
+    state.entranceTimer = setTimeout(function () { card.classList.remove('entering'); }, 760);
+  }
+
+  function hideRankCard() {
+    clearTimeout(state.entranceTimer);
+    els.rankCard.classList.remove('visible', 'entering');
+    els.rankCard.setAttribute('aria-hidden', 'true');
+  }
+
+  function renderRank(view, enter) {
+    if (!state.showRank) return;
+    var card = els.rankCard;
+    state.view = view;
+    card.classList.toggle('is-out', view.outOfTop50);
+
+    els.rankPoolChip.textContent = state.lapKind === LAP_KIND_FIRST ? '首圈榜' : '非首圈榜';
+    els.rankPoolChip.className = 'pool-chip ' + (state.lapKind === LAP_KIND_FIRST ? 'first' : 'nonfirst');
+
+    if (view.emptyPool) {
+      els.rankPos.className = 'rank-pos';
+      els.rankPos.innerHTML = '第 <b>1</b> 名';
+      els.rankTotal.textContent = '/ 共 1 条';
+      els.rankTotal.classList.remove('gone');
+    } else if (view.outOfTop50) {
+      els.rankPos.className = 'rank-pos is-out';
+      els.rankPos.innerHTML = '还未进<em>前 50</em>';
+      els.rankTotal.textContent = '';
+      els.rankTotal.classList.add('gone');
+    } else {
+      els.rankPos.className = 'rank-pos';
+      els.rankPos.innerHTML = '第 <b>' + view.rank + '</b> 名';
+      els.rankTotal.textContent = '/ 共 ' + view.total + ' 条';
+      els.rankTotal.classList.remove('gone');
+    }
+    els.rankTime.textContent = formatLapTime(view.curMs);
+    els.rankGap.textContent = view.gapText;
+
+    var rowsHtml = '';
+    for (var i = 0; i < view.window.rows.length; i++) {
+      var entry = view.window.rows[i];
+      var isCurrent = entry.current;
+      var rankLabel = (isCurrent && view.outOfTop50)
+        ? '<span class="out-mark">50+</span>'
+        : pad2(entry.rank);
+      var deltaHtml;
+      if (isCurrent) {
+        deltaHtml = '<span class="r-now">本次</span>';
+      } else {
+        var diff = entry.ms - view.curMs;
+        if (diff === 0) deltaHtml = '<span class="r-delta tie">持平</span>';
+        else if (diff < 0) deltaHtml = '<span class="r-delta faster">−' + formatDelta(-diff) + '</span>';
+        else deltaHtml = '<span class="r-delta slower">+' + formatDelta(diff) + '</span>';
+      }
+      rowsHtml += '<div class="rank-row' + (isCurrent ? ' current' : '') + '" style="--i:' + i + '">' +
+        '<span class="r-rank">' + rankLabel + '</span>' +
+        '<span class="r-time">' + formatLapTime(entry.ms) + '</span>' +
+        deltaHtml +
+        '</div>';
+    }
+    els.rankBoard.innerHTML = rowsHtml;
+    els.rankBoard.classList.toggle('fade-top', view.window.hiddenAbove > 0);
+    els.rankBoard.classList.toggle('fade-bottom', view.window.hiddenBelow > 0);
+
+    if (view.emptyPool) {
+      els.rankFaster.textContent = '暂无录制记录';
+      els.rankFaster.className = 'foot-left accented';
+      els.rankSlower.textContent = '本圈完成后入库';
+      els.rankSlower.className = 'foot-right muted';
+    } else if (view.outOfTop50) {
+      els.rankFaster.textContent = '▲ ' + view.faster + ' 条更快';
+      els.rankFaster.className = 'foot-left faster';
+      els.rankSlower.textContent = '暂未进前 50';
+      els.rankSlower.className = 'foot-right warn';
+    } else {
+      if (view.faster === 0) {
+        els.rankFaster.textContent = '✦ 当前最快';
+        els.rankFaster.className = 'foot-left accented';
+      } else {
+        els.rankFaster.textContent = '▲ ' + view.faster + ' 条更快';
+        els.rankFaster.className = 'foot-left faster';
+      }
+      if (view.slower === 0) {
+        els.rankSlower.textContent = '身后暂无记录';
+        els.rankSlower.className = 'foot-right muted';
+      } else {
+        els.rankSlower.textContent = '▼ ' + view.slower + ' 条更慢';
+        els.rankSlower.className = 'foot-right slower';
+      }
+    }
+
+    els.rankScopeLeft.textContent = CARS[state.car].name + ' · ' + TRACKS[state.track].name;
+    els.rankScopeRight.textContent = (state.lapKind === LAP_KIND_FIRST ? '首圈池' : '非首圈池') + ' · 同车同图';
+
+    if (enter) enterRankCard();
+    else {
+      card.classList.add('visible');
+      card.setAttribute('aria-hidden', 'false');
+    }
+    syncRankPausedClass();
+    syncTopProgress();
+  }
+
+  function syncTopProgress() {
+    var p = clamp(state.progress, 0, 1);
+    var pct = Math.round(p * 100);
+    els.rankPct.textContent = state.finished ? '已过线' : pct + '% 路段';
+    els.rankProgress.style.width = (p * 100).toFixed(1) + '%';
+  }
+
+  function syncRankPausedClass() {
+    els.rankCard.classList.toggle('is-paused', !state.playing || state.finished);
+  }
+
+  function syncProgressUI() {
+    var p = clamp(state.progress, START_PROGRESS, 1);
+    var pct = Math.round(p * 100);
+    els.progressRange.value = String(Math.round(p * 1000));
+    els.progressLabel.textContent = pct + '% · ' + formatLapTime(state.simTime);
+    els.hudLapClock.textContent = formatLapTime(state.simTime);
+
+    var lapNo = state.lapKind === LAP_KIND_FIRST ? 1 : 2;
+    els.hudLapLabel.textContent = '计时赛 · 第 ' + lapNo + ' 圈' + (state.lapKind === LAP_KIND_FIRST ? ' · 首圈' : '');
+    els.routeLap.textContent = String(lapNo);
+
+    var best = 0;
+    if (state.pool.length) best = state.pool[0].finalMs;
+    if (state.finished && state.current && (!best || state.current.targetMs < best)) best = state.current.targetMs;
+    els.hudBest.textContent = best ? formatLapTime(best) : '—';
+
+    syncTopProgress();
+  }
+
+  function syncPoolStats() {
+    els.statPool.textContent = String(state.pool.length);
+    els.statBest.textContent = state.pool.length ? formatLapTime(state.pool[0].finalMs) : '—';
+  }
+
+  function syncRouteCard() {
+    var track = TRACKS[state.track];
+    els.routeName.textContent = track.name;
+    els.mapBase.setAttribute('d', track.path);
+    els.mapLine.setAttribute('d', track.path);
+    els.mapStart.setAttribute('cx', String(track.start[0]));
+    els.mapStart.setAttribute('cy', String(track.start[1]));
+  }
+
+  function syncPlayButton() {
+    if (state.finished) els.playTitle.textContent = '再跑一圈';
+    else if (state.playing) els.playTitle.textContent = '暂停';
+    else els.playTitle.textContent = '继续';
+    els.playSub.textContent = '演示快进 ' + state.speed + '×';
+    syncRankPausedClass();
+  }
+
+  function syncControls() {
+    els.carSelect.value = state.car;
+    els.trackSelect.value = state.track;
+    document.querySelectorAll('[data-lapkind]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.lapkind === state.lapKind);
+    });
+    els.countRange.value = String(state.poolCount);
+    els.countValue.textContent = state.poolCount + ' 条';
+    document.querySelectorAll('.scenario-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.scenario === state.scenario);
+    });
+    document.querySelectorAll('[data-shape]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.shape === state.shape);
+    });
+    document.querySelectorAll('[data-speed]').forEach(function (btn) {
+      btn.classList.toggle('active', Number(btn.dataset.speed) === state.speed);
+    });
+    els.showRank.checked = state.showRank;
+    syncRouteCard();
+    syncPoolStats();
+    syncPlayButton();
+  }
+
+  // ---------- lap lifecycle ----------
+  function computeAndRender(enter) {
+    if (!state.current) return;
+    if (!state.showRank) return;
+    renderRank(buildLiveView(state.progress), !!enter);
+  }
+
+  function restartLap(autoPlay) {
+    buildCurrentLap();
+    state.progress = START_PROGRESS;
+    state.simTime = interpSplits(state.current.splits, START_PROGRESS);
+    state.lastSimSecond = Math.floor(state.simTime);
+    state.finished = false;
+    state.playing = !!autoPlay;
+    if (state.showRank) computeAndRender(true);
+    else hideRankCard();
+    syncControls();
+    syncProgressUI();
+  }
+
+  function togglePlay() {
+    if (state.finished) {
+      restartLap(true);
+      return;
+    }
+    state.playing = !state.playing;
+    state.lastSimSecond = Math.floor(state.simTime);
+    syncPlayButton();
+  }
+
+  function finishLap() {
+    state.simTime = state.current.targetMs;
+    state.progress = 1;
+    state.finished = true;
+    state.playing = false;
+    if (state.showRank) computeAndRender(false);
+    syncPlayButton();
+    syncProgressUI();
+  }
+
+  function handleScrub(rawValue) {
+    var p = clamp(rawValue / 1000, START_PROGRESS, 1);
+    state.playing = false;
+    state.progress = p;
+    state.simTime = interpSplits(state.current.splits, p);
+    state.finished = p >= 1;
+    state.lastSimSecond = Math.floor(state.simTime);
+    if (state.showRank) computeAndRender(false);
+    syncPlayButton();
+    syncProgressUI();
+  }
+
+  function resetDemo() {
+    state.car = DEFAULTS.car;
+    state.track = DEFAULTS.track;
+    state.lapKind = DEFAULTS.lapKind;
+    state.poolCount = DEFAULTS.poolCount;
+    state.scenario = DEFAULTS.scenario;
+    state.shape = DEFAULTS.shape;
+    state.speed = DEFAULTS.speed;
+    state.showRank = DEFAULTS.showRank;
+    restartLap(true);
+  }
+
+  // ---------- events ----------
+  function bindEvents() {
+    els.carSelect.addEventListener('change', function () {
+      state.car = CARS[els.carSelect.value] ? els.carSelect.value : DEFAULTS.car;
+      restartLap(true);
+    });
+    els.trackSelect.addEventListener('change', function () {
+      state.track = TRACKS[els.trackSelect.value] ? els.trackSelect.value : DEFAULTS.track;
+      restartLap(true);
+    });
+
+    document.querySelectorAll('[data-lapkind]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.lapKind = btn.dataset.lapkind === LAP_KIND_FIRST ? LAP_KIND_FIRST : LAP_KIND_NONFIRST;
+        restartLap(true);
+        btn.blur();
+      });
+    });
+
+    els.countRange.addEventListener('input', function () {
+      els.countValue.textContent = clamp(Math.round(Number(els.countRange.value) || 0), 0, 50) + ' 条';
+    });
+    els.countRange.addEventListener('change', function () {
+      state.poolCount = clamp(Math.round(Number(els.countRange.value) || 0), 0, 50);
+      restartLap(true);
+    });
+
+    document.querySelectorAll('.scenario-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.scenario = SCENARIOS.indexOf(btn.dataset.scenario) >= 0 ? btn.dataset.scenario : 'top8';
+        restartLap(true);
+        btn.blur();
+      });
+    });
+
+    document.querySelectorAll('[data-shape]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.shape = SHAPES.indexOf(btn.dataset.shape) >= 0 ? btn.dataset.shape : 'steady';
+        restartLap(true);
+        btn.blur();
+      });
+    });
+
+    document.querySelectorAll('[data-speed]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.speed = Number(btn.dataset.speed);
+        document.querySelectorAll('[data-speed]').forEach(function (b) {
+          b.classList.toggle('active', Number(b.dataset.speed) === state.speed);
+        });
+        syncPlayButton();
+        btn.blur();
+      });
+    });
+
+    els.playBtn.addEventListener('click', function () {
+      togglePlay();
+      els.playBtn.blur();
+    });
+
+    els.progressRange.addEventListener('input', function () {
+      handleScrub(Number(els.progressRange.value) || 0);
+    });
+
+    els.showRank.addEventListener('change', function () {
+      state.showRank = els.showRank.checked;
+      if (state.showRank) computeAndRender(true);
+      else hideRankCard();
+    });
+
+    els.resetBtn.addEventListener('click', function () {
+      resetDemo();
+      els.resetBtn.blur();
+    });
+
+    window.addEventListener('keydown', function (ev) {
+      if (ev.code !== 'Space' && ev.key !== ' ') return;
+      var tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'button' || tag === 'textarea') return;
+      ev.preventDefault();
+      togglePlay();
+    });
+
+    window.addEventListener('resize', fitStage);
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(fitStage).observe(els.stage.parentElement);
+    }
+  }
+
+  // ---------- simulated live driving loop ----------
+  function startDriveLoop() {
+    var last = performance.now();
+    function frame(now) {
+      var dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+      last = now;
+      if (state.playing && !state.finished && state.current) {
+        state.simTime = Math.min(state.current.targetMs, state.simTime + dt * 1000 * state.speed);
+        state.progress = state.finished ? 1 : timeToProgress(state.current.splits, state.simTime);
+        if (state.simTime >= state.current.targetMs - 1e-6) {
+          finishLap();
+        } else {
+          var sec = Math.floor(state.simTime);
+          if (sec !== state.lastSimSecond) {
+            state.lastSimSecond = sec;
+            if (state.showRank) computeAndRender(false);
+          }
+          syncProgressUI();
+        }
+      }
+      var t = now / 1000;
+      var speed = Math.round(247 + Math.sin(t * 1.6) * 7 + Math.sin(t * 3.3 + 0.8) * 3);
+      var speedText = String(speed).padStart(3, '0');
+      if (els.hudSpeed.textContent !== speedText) els.hudSpeed.textContent = speedText;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- boot ----------
+  function readInitialConfig() {
+    var params = new URLSearchParams(window.location.search);
+    var cfg = {
+      car: DEFAULTS.car, track: DEFAULTS.track, lapKind: DEFAULTS.lapKind,
+      poolCount: DEFAULTS.poolCount, scenario: DEFAULTS.scenario, shape: DEFAULTS.shape,
+      speed: DEFAULTS.speed, showRank: DEFAULTS.showRank, progress: START_PROGRESS, playing: true
+    };
+    var car = params.get('car');
+    if (car && CARS[car]) cfg.car = car;
+    var track = params.get('track');
+    if (track && TRACKS[track]) cfg.track = track;
+    var lapKind = params.get('lapKind');
+    if (lapKind === LAP_KIND_FIRST || lapKind === LAP_KIND_NONFIRST) cfg.lapKind = lapKind;
+    var countRaw = params.get('count');
+    if (countRaw !== null && countRaw !== '') {
+      var count = Math.round(Number(countRaw));
+      if (Number.isFinite(count)) cfg.poolCount = clamp(count, 0, 50);
+    }
+    var scenario = params.get('scenario');
+    if (SCENARIOS.indexOf(scenario) >= 0) cfg.scenario = scenario;
+    var shape = params.get('shape');
+    if (SHAPES.indexOf(shape) >= 0) cfg.shape = shape;
+    var speedRaw = params.get('speed');
+    if (speedRaw !== null && speedRaw !== '') {
+      var speed = Number(speedRaw);
+      if (SPEEDS.indexOf(speed) >= 0) cfg.speed = speed;
+    }
+    var show = params.get('show');
+    if (show === '0' || show === 'false') cfg.showRank = false;
+    else if (show === '1' || show === 'true') cfg.showRank = true;
+
+    var paused = params.get('paused');
+    var progressRaw = params.get('progress');
+    if (progressRaw !== null && progressRaw !== '') {
+      var progress = Number(progressRaw);
+      if (Number.isFinite(progress)) {
+        if (progress > 1.5) progress /= 100; // allow ?progress=45 as 45%
+        cfg.progress = clamp(progress, START_PROGRESS, 1);
+        cfg.playing = paused === '0' || paused === 'false';
+      }
+    } else {
+      cfg.playing = !(paused === '1' || paused === 'true');
+    }
+    return cfg;
+  }
+
+  function init() {
+    cacheEls();
+    var cfg = readInitialConfig();
+    state.car = cfg.car;
+    state.track = cfg.track;
+    state.lapKind = cfg.lapKind;
+    state.poolCount = cfg.poolCount;
+    state.scenario = cfg.scenario;
+    state.shape = cfg.shape;
+    state.speed = cfg.speed;
+    state.showRank = cfg.showRank;
+
+    bindEvents();
+    fitStage();
+
+    buildCurrentLap();
+    state.progress = cfg.progress;
+    state.simTime = interpSplits(state.current.splits, state.progress);
+    state.finished = state.progress >= 1;
+    state.playing = cfg.playing && !state.finished;
+    state.lastSimSecond = Math.floor(state.simTime);
+
+    syncControls();
+    syncProgressUI();
+    if (state.showRank) computeAndRender(true);
+    else hideRankCard();
+    startDriveLoop();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>

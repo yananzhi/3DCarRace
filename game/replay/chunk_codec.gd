@@ -449,6 +449,102 @@ static func decode_query(block: PackedByteArray) -> Dictionary:
 		return bad
 	return {"ok": true, "frames": frames, "first_tick": first_tick, "frame_count": frame_count}
 
+## Query-only progress decode for the live lap-rank reel. Validates the header
+## and payload bounds, then walks the delta stream for the progress column only.
+## CRC stays checked by the normal decode path; this workers-thread fast path
+## trusts locally committed blocks, like decode_query().
+static func decode_progress(block: PackedByteArray) -> Dictionary:
+	var bad := {"ok": false, "first_tick": 0, "frame_count": 0, "progress": PackedInt32Array()}
+	if block.size() < HEADER_BYTES:
+		return bad
+	if block[0] != 0x44 or block[1] != 0x52 or block[2] != 0x42 or block[3] != 0x31:
+		return bad
+	if block.decode_u8(4) != VERSION or block.decode_u16(6) != STRIDE:
+		return bad
+	var codec := block.decode_u8(5)
+	var first_tick := int(block.decode_u64(8))
+	var frame_count := block.decode_u16(16)
+	var decoded_bytes := block.decode_u32(18)
+	var payload_bytes := block.decode_u32(22)
+	if frame_count < 1 or frame_count > MAX_FRAMES or decoded_bytes != frame_count * STRIDE:
+		return bad
+	if payload_bytes > MAX_PAYLOAD or HEADER_BYTES + payload_bytes > block.size():
+		return bad
+	var payload := block.slice(HEADER_BYTES, HEADER_BYTES + payload_bytes)
+	var progress := PackedInt32Array()
+	if codec == 0:
+		if payload_bytes != decoded_bytes:
+			return bad
+		progress.resize(frame_count)
+		for i in frame_count:
+			progress[i] = payload.decode_s32(i * STRIDE + 26)
+	elif codec == 1:
+		progress = _decode_progress_delta(payload, frame_count)
+	elif codec == 2:
+		var delta := payload.decompress(MAX_DELTA_STREAM, FileAccess.COMPRESSION_ZSTD)
+		if delta.is_empty() or delta.size() > MAX_DELTA_STREAM:
+			return bad
+		progress = _decode_progress_delta(delta, frame_count)
+	else:
+		return bad
+	if progress.size() != frame_count:
+		return bad
+	return {"ok": true, "first_tick": first_tick, "frame_count": frame_count, "progress": progress}
+
+static func _decode_progress_delta(stream: PackedByteArray, frame_count: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if stream.size() < STRIDE or frame_count < 1:
+		return out
+	out.resize(frame_count)
+	var pg := stream.decode_s32(26)
+	out[0] = pg
+	var pos := STRIDE
+	var ssize := stream.size()
+	for i in range(1, frame_count):
+		for k in 11:
+			var u := 0
+			var shift := 0
+			var terminated := false
+			while pos < ssize:
+				var byte := stream[pos]
+				pos += 1
+				u |= (byte & 0x7F) << shift
+				if byte & 0x80 == 0:
+					terminated = true
+					break
+				shift += 7
+				if shift > 63:
+					out.resize(0)
+					return out
+			if not terminated:
+				out.resize(0)
+				return out
+			if k == 10:
+				pg = clampi(pg + ((u >> 1) ^ -(u & 1)), -2147483648, 2147483647)
+		# steer, throttle, brake, status, rpm, appearance
+		for _skip in 6:
+			var su := 0
+			var sshift := 0
+			var done := false
+			while pos < ssize:
+				var skip_byte := stream[pos]
+				pos += 1
+				su |= (skip_byte & 0x7F) << sshift
+				if skip_byte & 0x80 == 0:
+					done = true
+					break
+				sshift += 7
+				if sshift > 63:
+					out.resize(0)
+					return out
+			if not done:
+				out.resize(0)
+				return out
+		out[i] = pg
+	if pos != ssize:
+		out.resize(0)
+	return out
+
 static func _decode_query_delta(stream: PackedByteArray, first_tick: int,
 		frame_count: int) -> Array:
 	if stream.size() < STRIDE or frame_count < 1:
