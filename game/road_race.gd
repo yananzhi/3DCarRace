@@ -149,6 +149,9 @@ var _shadow_lap: Dictionary = {}
 var _shadow_track: PlaybackTrack
 var _shadow_rig: RoadCarVisual
 var _shadow_mats: Array = []
+var _shadow_arrival_s := PackedFloat32Array()
+var _shadow_arrival_t := PackedFloat32Array()
+var _shadow_alpha := -1.0
 var _shadow_hidden := false
 var _shadow_active := false
 var _shadow_player_lap_start_us := 0
@@ -274,7 +277,7 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
 	if not challenge_mode:
-		_init_recording(has_graphics)
+		await _init_recording(has_graphics)
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
 	if has_graphics:
 		await _warm_race_graphics()
@@ -611,6 +614,8 @@ func _init_recording(has_graphics: bool) -> void:
 	_prev_penalty = cars[id].penalty
 	if _shadow_wanted_lap_id != "":
 		_init_ghost(has_graphics)
+	if has_graphics and _shadow_rig != null:
+		await _warm_shadow_ghost()
 
 func _recording_context() -> Dictionary:
 	var rec_mode := "free_flight" if track.free_flight else ("practice" if is_practice else "race")
@@ -824,10 +829,12 @@ func _init_ghost(has_graphics: bool) -> void:
 	_shadow_track = PlaybackTrack.new(_rec_store, str(rec["recording_id"]))
 	var start_us := int(lap["lap_start_us"])
 	var end_us := int(lap["lap_end_us"])
-	for f in _shadow_track.all_frames():
+	var range_frames := _shadow_track.cache_time_range(start_us, end_us)
+	for f in range_frames:
 		var t := ReplayChunkCodec.tick_to_us(int(f["tick"]))
 		if t >= start_us and t <= end_us:
 			_shadow_frames.append(f)
+	_build_shadow_arrival_index(start_us)
 	if has_graphics:
 		_spawn_ghost_rig(CarCatalog.get_car(str(rec["car_id"])),
 			CarCatalog.paint_color(CarCatalog.get_car(str(rec["car_id"])), str(rec.get("paint_id", ""))))
@@ -836,7 +843,7 @@ func _spawn_ghost_rig(spec: CarSpec, paint: Color) -> void:
 	var rig := RoadCarVisual.new()
 	rig.name = "ShadowGhost"
 	add_child(rig)
-	rig.configure(spec, paint, true, false, false)
+	rig.configure(spec, paint, profile.quality > 0, false, false)
 	rig.visible = false
 	for node in rig.find_children("*", "MeshInstance3D", true, false):
 		var mesh := node as MeshInstance3D
@@ -854,6 +861,65 @@ func _spawn_ghost_rig(spec: CarSpec, paint: Color) -> void:
 			mesh.material_override = ghost
 			_shadow_mats.append(ghost)
 	_shadow_rig = rig
+	_shadow_alpha = 0.38
+
+func _set_shadow_alpha(alpha: float) -> void:
+	if is_equal_approx(alpha, _shadow_alpha):
+		return
+	for mat in _shadow_mats:
+		var material := mat as StandardMaterial3D
+		var color := material.albedo_color
+		color.a = alpha
+		material.albedo_color = color
+	_shadow_alpha = alpha
+
+func _warm_shadow_ghost() -> void:
+	# The ordinary race warm-up only visits `visuals`; this separate, translucent
+	# rig needs its own light/material variants compiled under the loading cover.
+	var initial_pose := _shadow_track.pose_at(int(_shadow_lap.get("lap_start_us", 0)))
+	if not bool(initial_pose.get("ok", false)):
+		return
+	var player_rig: RoadCarVisual = visuals[id]
+	var appearances := [Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1)]
+	for appearance in appearances:
+		_shadow_rig.apply_lights(bool(appearance.x), bool(appearance.y), true)
+		_shadow_rig.set_jets(false)
+		for distance: float in [6.0, 18.0, 42.0]:
+			_set_shadow_alpha(0.14 if distance < 7.0 else 0.38)
+			for angle: float in [0.0, PI * 0.5, PI]:
+				_shadow_rig.global_transform = player_rig.global_transform.translated_local(
+					Vector3(0.0, 0.0, -distance))
+				_shadow_rig.rotate_y(angle)
+				_shadow_rig.visible = true
+				await RenderingServer.frame_post_draw
+				if not is_inside_tree():
+					return
+	_shadow_rig.position = initial_pose["pos"]
+	_shadow_rig.basis = initial_pose["basis"]
+	_shadow_rig.apply_lights(bool(int(initial_pose.get("appear", 0)) & 1),
+		bool(int(initial_pose.get("appear", 0)) & 2), true)
+	_shadow_rig.set_jets(bool(int(initial_pose.get("status", 0)) & 4))
+	_set_shadow_alpha(0.38)
+	_shadow_rig.visible = false
+
+func _build_shadow_arrival_index(start_us: int) -> void:
+	_shadow_arrival_s = PackedFloat32Array()
+	_shadow_arrival_t = PackedFloat32Array()
+	var points: Array[Vector2] = []
+	for frame in _shadow_frames:
+		var pc := int(frame.get("prog_cm", ReplayChunkCodec.PROGRESS_UNKNOWN))
+		if pc == ReplayChunkCodec.PROGRESS_UNKNOWN:
+			continue
+		var progress := fposmod(float(pc) * 0.01, track.length)
+		var arrival := float(ReplayChunkCodec.tick_to_us(int(frame["tick"])) - start_us) / 1000000.0
+		points.append(Vector2(progress, arrival))
+	points.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		if is_equal_approx(a.x, b.x):
+			return a.y < b.y
+		return a.x < b.x)
+	for point in points:
+		_shadow_arrival_s.append(point.x)
+		_shadow_arrival_t.append(point.y)
 
 func _on_player_lap_crossed(anchor: Dictionary) -> void:
 	if _shadow_lap.is_empty():
@@ -863,21 +929,35 @@ func _on_player_lap_crossed(anchor: Dictionary) -> void:
 
 func _shadow_arrival_us(at_s_m: float) -> float:
 	# Ghost lap time (s within the lap) at which the ghost was at route s.
+	if _shadow_arrival_s.is_empty() or track.length <= 0.0:
+		return -1.0
+	var at := fposmod(at_s_m, track.length)
+	var next := _shadow_progress_lower_bound(at)
+	var next_index := next % _shadow_arrival_s.size()
+	var previous_index := (next_index - 1 + _shadow_arrival_s.size()) % _shadow_arrival_s.size()
 	var best := -1.0
 	var best_err := INF
-	var start_us := int(_shadow_lap.get("lap_start_us", 0))
-	for f in _shadow_frames:
-		var pc := int(f.get("prog_cm", ReplayChunkCodec.PROGRESS_UNKNOWN))
-		if pc == ReplayChunkCodec.PROGRESS_UNKNOWN:
-			continue
-		var prog_s := fposmod(float(pc) * 0.01, track.length)
-		var err := absf(wrapf(prog_s - at_s_m, -track.length * 0.5, track.length * 0.5))
-		if err < best_err:
+	for index in [previous_index, next_index]:
+		var err := absf(wrapf(_shadow_arrival_s[index] - at,
+			-track.length * 0.5, track.length * 0.5))
+		var arrival := _shadow_arrival_t[index]
+		if err < best_err or (is_equal_approx(err, best_err) and arrival < best):
 			best_err = err
-			best = float(ReplayChunkCodec.tick_to_us(int(f["tick"])) - start_us) / 1000000.0
+			best = arrival
 	if best_err > 25.0:
 		return -1.0
 	return best
+
+func _shadow_progress_lower_bound(progress: float) -> int:
+	var lo := 0
+	var hi := _shadow_arrival_s.size()
+	while lo < hi:
+		var mid := (lo + hi) >> 1
+		if _shadow_arrival_s[mid] < progress:
+			lo = mid + 1
+		else:
+			hi = mid
+	return lo
 
 func _update_ghost(delta: float) -> void:
 	if _shadow_lap.is_empty() or _shadow_rig == null:
@@ -919,11 +999,7 @@ func _update_ghost(delta: float) -> void:
 	var alpha := 0.38
 	if _shadow_rig.position.distance_to(me_pos) < 7.0:
 		alpha = 0.14
-	for mat in _shadow_mats:
-		var m := mat as StandardMaterial3D
-		var col := m.albedo_color
-		col.a = alpha
-		m.albedo_color = col
+	_set_shadow_alpha(alpha)
 	# Gap readout only once both cars have passed the same route position.
 	if cars[id].started_lap:
 		var ghost_arrival := _shadow_arrival_us(cars[id].track_s)

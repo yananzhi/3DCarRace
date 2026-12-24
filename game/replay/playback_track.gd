@@ -13,6 +13,7 @@ var recording: Dictionary = {}
 var _metas: Array = []
 var _cache: Dictionary = {}  # chunk_no -> frames Array
 var _cache_order: Array = []
+var _cache_capacity := 6
 
 func _init(p_store: ReplayStore, recording_id: String) -> void:
 	store = p_store
@@ -90,19 +91,53 @@ func chunk_frames(chunk_no: int) -> Array:
 	var frames: Array = decoded.get("frames", []) if bool(decoded.get("ok", false)) else []
 	_cache[chunk_no] = frames
 	_cache_order.append(chunk_no)
-	while _cache_order.size() > 6:
+	while _cache_order.size() > _cache_capacity:
 		var old: int = _cache_order.pop_front()
 		_cache.erase(old)
 	return frames
+
+## Pin the chunks spanning a lap so its regular ghost playback never reopens
+## and decodes a recording block on the render thread.
+func cache_time_range(a_us: int, b_us: int, padding_us := FRAME_TOLERANCE_US) -> Array:
+	var selected: Array = []
+	for meta in _metas:
+		if int(meta["t1_us"]) >= a_us - padding_us \
+				and int(meta["t0_us"]) <= b_us + padding_us:
+			selected.append(meta)
+	if selected.is_empty():
+		return []
+	_cache_capacity = maxi(_cache_capacity, selected.size())
+	var out: Array = []
+	for meta in selected:
+		out.append_array(chunk_frames(int(meta["chunk_no"])))
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["tick"]) < int(b["tick"]))
+	var deduped: Array = []
+	var previous_tick := -1
+	for frame in out:
+		var tick := int(frame["tick"])
+		if tick == previous_tick:
+			continue
+		deduped.append(frame)
+		previous_tick = tick
+	return deduped
 
 func _touch(chunk_no: int) -> void:
 	_cache_order.erase(chunk_no)
 	_cache_order.append(chunk_no)
 
 func _meta_at_tick(tick: int) -> Dictionary:
-	for meta in _metas:
+	var lo := 0
+	var hi := _metas.size()
+	while lo < hi:
+		var mid := (lo + hi) >> 1
+		var meta: Dictionary = _metas[mid]
 		var first := int(meta["first_tick"])
-		if tick >= first and tick < first + int(meta["frame_count"]):
+		if tick < first:
+			hi = mid
+		elif tick >= first + int(meta["frame_count"]):
+			lo = mid + 1
+		else:
 			return meta
 	return {}
 
