@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode diffuse_burley;
 
 uniform bool fine_detail = true;
-uniform bool shoulder = false;
+uniform sampler2D sky_map : source_color, filter_linear, repeat_enable;
 uniform bool saltern = false;
 uniform vec4 brine_tint : source_color = vec4(0.08, 0.32, 0.34, 1.0);
 uniform vec3 sun_direction = vec3(-0.41, 0.46, -0.79);
@@ -57,11 +57,11 @@ void fragment() {
 	float dust = hash21(floor(p * 6.4)) - 0.5;
 	float grit = (dust * 0.11 + (noise2(p * 1.68) - 0.5) * 0.085)
 		* (1.0 - smoothstep(0.04, 0.62, footprint));
-	vec3 ochre = mix(vec3(0.16, 0.055, 0.032), vec3(0.33, 0.148, 0.081), wash);
+	vec3 ochre = mix(vec3(0.135, 0.065, 0.05), vec3(0.34, 0.22, 0.154), wash);
 	ochre *= 1.0 + grit * 0.74;
 	vec3 surface = ochre;
 	float wet = 0.0;
-	if (!shoulder) {
+	{
 		vec2 q = p + (vec2(noise2(p * 0.012), noise2(p * 0.014 + 7.0)) - 0.5) * 46.0;
 		float shoreline = basin(q, vec2(564.0, -58.0), vec2(524.0, 166.0));
 		shoreline = min(shoreline, basin(q, vec2(335.0, 291.0), vec2(249.0, 155.0)));
@@ -71,7 +71,7 @@ void fragment() {
 		float edge = max(0.46, footprint * 0.48);
 		float crust = (1.0 - smoothstep(13.0, 57.0, shoreline + (wash - 0.52) * 26.0))
 			* smoothstep(-1.0, 6.0, shoreline);
-		vec3 gypsum = mix(vec3(0.46, 0.53, 0.48), vec3(0.66, 0.68, 0.59), wash);
+		vec3 gypsum = mix(vec3(0.43, 0.44, 0.44), vec3(0.67, 0.63, 0.59), wash);
 		if (fine_detail && crust > 0.08 && footprint < 0.9) {
 			float cracks = saline_cells(p * 0.66 + vec2(wash) * 0.25);
 			gypsum *= 1.0 - cracks * 0.17 * (1.0 - smoothstep(0.10, 0.88, footprint));
@@ -81,7 +81,7 @@ void fragment() {
 		surface = mix(ochre, gypsum, crust);
 		wet = saltern ? 1.0 : 1.0 - smoothstep(-edge, edge, shoreline);
 		if (wet > 0.0) {
-			float depths = saltern ? 0.74 : smoothstep(-2.0, -42.0, shoreline);
+			float depths = saltern ? 0.74 : 1.0 - smoothstep(-42.0, -2.0, shoreline);
 			float streak = noise2(p * vec2(0.175, 0.062)) * 0.54 + noise2(p * vec2(0.035, 0.015)) * 0.62;
 			float ripples = sin(dot(p, vec2(1.95, 0.71)) + noise2(p * 0.12) * 6.4);
 			ripples *= 1.0 - smoothstep(0.12, 1.35, footprint);
@@ -90,13 +90,17 @@ void fragment() {
 			vec3 eye = normalize(CAMERA_POSITION_WORLD - world_position);
 			float sky_glaze = pow(1.0 - clamp(eye.y, 0.0, 1.0), 4.4);
 			float gleam = pow(max(0.0, dot(reflect(-sun_direction, vec3(0.0, 1.0, 0.0)), eye)), 24.0);
-			water = mix(water, vec3(0.53, 0.66, 0.71), sky_glaze * 0.28);
+			vec3 ray = reflect(-eye, vec3(0.0, 1.0, 0.0));
+			float u = (atan(ray.z, ray.x) - atan(sun_direction.z, sun_direction.x)) / TAU + 0.60;
+			float v = 0.933 - asin(clamp(ray.y, 0.0, 1.0)) * (1.866 / PI);
+			vec3 sky = texture(sky_map, vec2(u, clamp(v + ripples * 0.007 + (streak - 0.5) * 0.024, 0.01, 0.99))).rgb;
+			water = mix(water, sky * vec3(0.70, 0.87, 0.97), sky_glaze * 0.43);
 			water += vec3(0.10, 0.09, 0.06) * gleam * (0.76 + ripples * 0.24);
 			water *= 1.0 + ripples * 0.022;
 			surface = mix(surface, water, wet);
 		}
 	}
 	ALBEDO = surface;
-	ROUGHNESS = mix(0.96, 0.49, wet);
-	SPECULAR = mix(0.11, 0.18, wet);
+	ROUGHNESS = mix(0.96, 0.38, wet);
+	SPECULAR = 0.11;
 }

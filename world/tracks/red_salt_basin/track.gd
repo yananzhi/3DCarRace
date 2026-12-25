@@ -3,6 +3,7 @@ extends "res://world/four_lane_track.gd"
 
 func _init() -> void:
 	_configure({
+		"road_colors": {"sand": Color("#845849")},
 		"corners": [
 			Vector4(180, 0, 130, 27.5), Vector4(380, 110, 125, 34),
 			Vector4(570, 22, 110, 34), Vector4(765, 110, 94, 20),

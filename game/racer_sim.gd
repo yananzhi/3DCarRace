@@ -76,6 +76,7 @@ class Car extends RefCounted:
 	var impact_kick := Vector3.ZERO
 	var tire_yaw_rate := 0.0
 	var nitro_pickups_collected := 0
+	var refill_retry_until := 0.0
 	var health := 100.0
 	var wreck_seconds_left := 0.0
 	var wreck_count := 0
@@ -311,6 +312,7 @@ func _place(car: Car, distance: float, lane: float) -> void:
 	car.velocity = Vector3.ZERO
 	car.wheel_speed = 0.0
 	car.track_s = fposmod(distance, track.length)
+	car.refill_retry_until = 0.0
 	car.lateral = lane
 	car.turn = 0.0
 	car.drifting = false
@@ -333,6 +335,7 @@ func _place(car: Car, distance: float, lane: float) -> void:
 func step(car: Car, command: Array, elapsed: float, count_gates := true, nearby: Array[Car] = []) -> void:
 	_step_time = elapsed
 	var previous := car.track_s
+	var previous_lane := car.lateral
 	if not _drive(car, command, elapsed):
 		return
 	for substep in CONTACT_STEPS:
@@ -341,16 +344,16 @@ func step(car: Car, command: Array, elapsed: float, count_gates := true, nearby:
 		for other in nearby:
 			_travel(other, start_time)
 			_contact(car, other)
-	_finish_step(car, previous, elapsed, count_gates)
+	_finish_step(car, previous, elapsed, count_gates, previous_lane)
 
 func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
 	_step_time = elapsed
 	var moving: Array[Car] = []
-	var previous := PackedFloat32Array()
+	var previous := PackedVector2Array()
 	for peer: int in cars:
 		var car: Car = cars[peer]
 		car.in_vortex = false
-		var start := car.track_s
+		var start := Vector2(car.track_s, car.lateral)
 		if _drive(car, commands[peer], elapsed):
 			moving.append(car)
 			previous.append(start)
@@ -361,7 +364,7 @@ func step_field(cars: Dictionary, commands: Dictionary, elapsed: float) -> void:
 		if _solve_contacts(moving):
 			_solve_contacts(moving)
 	for i in moving.size():
-		_finish_step(moving[i], previous[i], elapsed, true)
+		_finish_step(moving[i], previous[i].x, elapsed, true, previous[i].y)
 	if authoritative_damage:
 		_update_vortex(moving)
 
@@ -717,7 +720,7 @@ func _apply_sand_contact(car: Car) -> void:
 		car.boost = false
 		car.drifting = false
 
-func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) -> void:
+func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool, previous_lane: float) -> void:
 	if car.wrecked():
 		return
 	car.wheel_speed = car.velocity.dot(forward(car.yaw))
@@ -748,7 +751,7 @@ func _finish_step(car: Car, previous: float, elapsed: float, count_gates: bool) 
 		car.aero.low_flight(car, track)
 	car.wrong_way = car.velocity.dot(track.forward_at(car.track_s)) < -5.0
 	if count_gates and car.finished_at == 0.0 and not track.free_flight:
-		_update_progress(car, previous, elapsed)
+		_update_progress(car, previous, elapsed, previous_lane)
 
 func _keep_on_course(car: Car, observation := NO_OBSERVATION) -> void:
 	if car.aero and (car.aero.route >= 0 or (track.free_flight and car.flying())):
@@ -864,7 +867,32 @@ func _notify_reset(car: Car, kind: StringName, origin: Vector3, elapsed: float) 
 			"time": elapsed, "kind": kind, "from": origin, "to": car.position,
 		})
 
-func _update_progress(car: Car, previous: float, elapsed: float) -> void:
+# These bottles are personal checkpoint targets. Charge level, other drivers
+# and the respawn timers of ordinary pickups cannot disqualify a crossing.
+func _collect_refill(car: Car, station: float, lateral: float, elapsed: float) -> bool:
+	for lane: float in RaceTrack.REFILL_LANES:
+		if absf(lateral - lane) > NitroPickups.RADIUS:
+			continue
+		if car.aero:
+			car.aero.pressure = 100.0
+		else:
+			car.add_charge(1.0 if car.spec.uses_overdrive() else NITRO_CAPACITY)
+		car.nitro_pickups_collected += 1
+		car.refill_retry_until = 0.0
+		return true
+	var origin := car.position
+	var retry := maxf(car.safe_s, station - 65.0)
+	_place(car, retry, 0.0)
+	car.velocity = track.forward_at(retry) * 16.0
+	car.wheel_speed = 16.0
+	car.penalty += RESPAWN_PENALTY
+	car.refill_retry_until = elapsed + 1.65
+	car.progress = car.laps * track.length + retry
+	_notify_reset(car, &"missed_refill", origin, elapsed)
+	return false
+
+
+func _update_progress(car: Car, previous: float, elapsed: float, previous_lane: float) -> void:
 	var checkpoints := track.checkpoints
 	var gate_s := 0.0
 	if car.started_lap and car.next_gate < checkpoints.size():
@@ -874,6 +902,11 @@ func _update_progress(car: Car, previous: float, elapsed: float) -> void:
 	if advance > 0.0 and advance < 8.0 and to_gate <= advance \
 		and car.velocity.dot(track.forward_at(gate_s)) > 0.0:
 		var crossed_at := maxf(0.0001, elapsed - STEP * (1.0 - to_gate / advance))
+		if gate_s in track.nitro_gates:
+			# Interpolate at the bottle line, so sliding across it at speed counts.
+			var lane := lerpf(previous_lane, car.lateral, to_gate / advance)
+			if not _collect_refill(car, gate_s, lane, elapsed):
+				return
 		if gate_s > 0.0:
 			car.next_gate += 1
 			car.safe_s = gate_s + 4.0

@@ -75,6 +75,9 @@ var _select_all_btn: Button
 var _search_edit: LineEdit
 var _list_box: VBoxContainer
 var _detail_box: VBoxContainer
+var _detail_scroll: ScrollContainer
+var _detail_edit_toggle: Button
+var _detail_name_edit: LineEdit
 var _lib_sel_label: Label
 var _batch_row: HFlowContainer
 var _multi_play_btn: Button
@@ -476,6 +479,7 @@ func _build_library(root: VBoxContainer) -> void:
 	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	detail_scroll.follow_focus = true
+	_detail_scroll = detail_scroll
 	detail_panel.add_child(detail_scroll)
 	_detail_box = VBoxContainer.new()
 	_detail_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -685,8 +689,7 @@ func _date_matches(rec: Dictionary) -> bool:
 	return true
 
 func _local_day_number(unix_seconds: int) -> int:
-	var bias := int(Time.get_time_zone_from_system().get("bias", 0))
-	var d := Time.get_datetime_dict_from_unix_time(unix_seconds + bias * 60)
+	var d := RaceUI.local_datetime_from_unix(unix_seconds)
 	return int(Time.get_unix_time_from_datetime_dict({
 		"year": int(d["year"]), "month": int(d["month"]), "day": int(d["day"]),
 		"hour": 0, "minute": 0, "second": 0}) / 86400)
@@ -763,7 +766,7 @@ func _track_label(rec: Dictionary) -> String:
 	return spec.display_name if spec else track_id
 
 func _datetime_label(rec: Dictionary) -> String:
-	var dt := Time.get_datetime_dict_from_unix_time(int(rec.get("recorded_at_ms", 0)) / 1000)
+	var dt := RaceUI.local_datetime_from_unix(int(rec.get("recorded_at_ms", 0)) / 1000)
 	return "%02d-%02d %02d:%02d" % [int(dt["month"]), int(dt["day"]), int(dt["hour"]), int(dt["minute"])]
 
 func _refresh_lap_rows() -> void:
@@ -827,18 +830,65 @@ func _refresh_lap_rows() -> void:
 		else:
 			_list_box.add_child(_flight_row(entry["rec"]))
 
+func _select_lap(lap_id: String, rec_id: String) -> void:
+	if _detail_lap_id == lap_id and _detail_rec_id == rec_id:
+		return
+	_detail_lap_id = lap_id
+	_detail_rec_id = rec_id
+	_refresh_library()
+
+func _select_recording(rec_id: String) -> void:
+	if _detail_rec_id == rec_id and _detail_lap_id.is_empty():
+		return
+	_detail_lap_id = ""
+	_detail_rec_id = rec_id
+	_refresh_library()
+
+func _edit_record(lap_id: String, rec_id: String) -> void:
+	_detail_lap_id = lap_id
+	_detail_rec_id = rec_id
+	_refresh_library()
+	_focus_detail_editor.call_deferred()
+
+func _focus_detail_editor() -> void:
+	if _detail_edit_toggle != null and is_instance_valid(_detail_edit_toggle):
+		if not _detail_edit_toggle.button_pressed:
+			_detail_edit_toggle.button_pressed = true
+	if _detail_name_edit != null and is_instance_valid(_detail_name_edit):
+		if _detail_scroll != null and is_instance_valid(_detail_scroll):
+			_detail_scroll.ensure_control_visible(_detail_name_edit)
+		_detail_name_edit.grab_focus()
+		_detail_name_edit.select_all()
+
+func _wire_row_click(panel: Control, on_click: Callable) -> void:
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	panel.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed \
+				and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			on_click.call()
+			panel.accept_event())
+
+func _row_edit_button(lap_id: String, rec_id: String) -> Button:
+	var edit_btn := RaceUI.tab("编辑")
+	edit_btn.tooltip_text = "编辑名称与备注"
+	edit_btn.pressed.connect(func() -> void: _edit_record(lap_id, rec_id))
+	return edit_btn
+
 func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	var line := RaceUI.box_horizontal(10)
 	var current := str(lap["lap_id"]) == _detail_lap_id
 	var panel := RaceUI.surface(RaceUI.ACTIVE if current else RaceUI.SURFACE, 10,
 		Color("#75595d") if current else RaceUI.EDGE)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var lap_id := str(lap["lap_id"])
+	var lap_rec_id := str(lap.get("recording_id", ""))
+	_wire_row_click(panel, func() -> void: _select_lap(lap_id, lap_rec_id))
 	panel.add_child(line)
 	var check := RaceUI.check_button()
 	check.custom_minimum_size = Vector2(34, 40)
-	check.button_pressed = _selected_laps.has(str(lap["lap_id"]))
+	check.button_pressed = _selected_laps.has(lap_id)
 	check.accessibility_name = "勾选本圈"
-	var lap_id := str(lap["lap_id"])
 	if _view_laps:
 		_lap_checkboxes[lap_id] = check
 	check.toggled.connect(func(on: bool) -> void:
@@ -869,15 +919,13 @@ func _lap_row(lap: Dictionary, rec: Dictionary) -> Control:
 	main.add_theme_constant_override("separation", 0)
 	line.add_child(main)
 	var name_btn := _row_title(title)
-	name_btn.pressed.connect(func() -> void:
-		_detail_lap_id = lap_id
-		_detail_rec_id = str(lap.get("recording_id", ""))
-		_refresh_library())
+	name_btn.pressed.connect(func() -> void: _select_lap(lap_id, lap_rec_id))
 	main.add_child(name_btn)
 	var meta_lbl := RaceUI.label(meta, 14, RaceUI.MUTED)
 	meta_lbl.clip_text = true
 	meta_lbl.tooltip_text = meta
 	main.add_child(meta_lbl)
+	line.add_child(_row_edit_button(lap_id, lap_rec_id))
 	var fav_btn := RaceUI.tab("★" if bool(lap.get("favorite", false)) else "☆")
 	fav_btn.tooltip_text = "收藏"
 	fav_btn.pressed.connect(func() -> void:
@@ -934,6 +982,7 @@ func _flight_row(rec: Dictionary) -> Control:
 	var current := rec_id == _detail_rec_id and _detail_lap_id.is_empty()
 	var panel := RaceUI.surface(RaceUI.ACTIVE if current else RaceUI.SURFACE, 10)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wire_row_click(panel, func() -> void: _select_recording(rec_id))
 	panel.add_child(line)
 	var indent := Control.new()
 	indent.custom_minimum_size.x = 40
@@ -953,15 +1002,13 @@ func _flight_row(rec: Dictionary) -> Control:
 	line.add_child(main)
 	main.add_theme_constant_override("separation", 0)
 	var name_btn := _row_title(title)
-	name_btn.pressed.connect(func() -> void:
-		_detail_rec_id = rec_id
-		_detail_lap_id = ""
-		_refresh_library())
+	name_btn.pressed.connect(func() -> void: _select_recording(rec_id))
 	main.add_child(name_btn)
 	var meta_lbl := RaceUI.label(meta, 14, RaceUI.MUTED)
 	meta_lbl.clip_text = true
 	meta_lbl.tooltip_text = meta
 	main.add_child(meta_lbl)
+	line.add_child(_row_edit_button("", rec_id))
 	var fav_btn := RaceUI.tab("★" if bool(rec.get("favorite", false)) else "☆")
 	fav_btn.tooltip_text = "收藏"
 	fav_btn.pressed.connect(func() -> void:
@@ -1072,7 +1119,7 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 		if not have_slots.has(int((seat as Dictionary).get("slot", 0))):
 			missing_slots += 1
 	var spec := TrackCatalog.find_track(str(local_rec.get("track_id", "")))
-	var dt := Time.get_datetime_dict_from_unix_time(int(local_rec.get("recorded_at_ms", 0)) / 1000)
+	var dt := RaceUI.local_datetime_from_unix(int(local_rec.get("recorded_at_ms", 0)) / 1000)
 	var title := ""
 	var planned := 0
 	for rec in recs:
@@ -1213,6 +1260,8 @@ func _race_group_row(key: String, recs: Array, roster: Array = []) -> Control:
 # ---- detail pane ---------------------------------------------------------------
 
 func _refresh_detail() -> void:
+	_detail_edit_toggle = null
+	_detail_name_edit = null
 	for child in _detail_box.get_children():
 		_detail_box.remove_child(child)
 		child.queue_free()
@@ -1220,7 +1269,7 @@ func _refresh_detail() -> void:
 	var rec := _store.recording(_detail_rec_id) if not _detail_rec_id.is_empty() else {}
 	if lap.is_empty() and rec.is_empty():
 		_detail_box.add_child(RaceUI.label("选择一条记录", 20))
-		_detail_box.add_child(RaceUI.label("点记录名称查看详情。", 15, RaceUI.MUTED))
+		_detail_box.add_child(RaceUI.label("点任意一条记录查看详情。", 15, RaceUI.MUTED))
 		return
 	if rec.is_empty() and not lap.is_empty():
 		rec = _store.recording(str(lap.get("recording_id", "")))
@@ -1370,12 +1419,16 @@ func _refresh_detail() -> void:
 
 func _build_detail_editor(item: Dictionary, lap_id: String, rec_id: String) -> void:
 	var editor := RaceUI.disclosure(_detail_box, "编辑名称与备注")
+	var toggle_idx := editor.get_index() - 1
+	if toggle_idx >= 0 and toggle_idx < _detail_box.get_child_count():
+		_detail_edit_toggle = _detail_box.get_child(toggle_idx) as Button
 	var name_edit := LineEdit.new()
 	name_edit.text = str(item.get("name_local", ""))
 	name_edit.placeholder_text = "名称"
 	name_edit.custom_minimum_size.y = 42
 	RaceUI.input_field(name_edit)
 	editor.add_child(name_edit)
+	_detail_name_edit = name_edit
 	var note_edit := TextEdit.new()
 	note_edit.text = str(item.get("note_local", ""))
 	note_edit.placeholder_text = "备注"

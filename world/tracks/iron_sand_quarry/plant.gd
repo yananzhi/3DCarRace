@@ -3,7 +3,7 @@ extends RefCounted
 
 const FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
 const PALETTE := [
-	Color("#38464e"), Color("#85949c"), Color("#aa6551"), Color("#cc9d57"),
+	Color("#38464e"), Color("#85949c"), Color("#aa6551"), Color("#c68a29"),
 	Color("#817975"), Color("#293941"), Color("#ffe3a6"),
 ]
 enum { STEEL, ZINC, OXIDE, SAFETY, CONCRETE, GLASS, LAMP }
@@ -15,7 +15,7 @@ var _materials: Array[StandardMaterial3D] = []
 var _boxes: Array[Array] = []
 
 
-func build(yard: Node3D, kind: int, quality: int, earth: ShaderMaterial) -> void:
+func _setup(yard: Node3D, quality: int, earth: ShaderMaterial = null) -> void:
 	_yard = yard
 	_quality = quality
 	_ore = earth
@@ -23,6 +23,10 @@ func build(yard: Node3D, kind: int, quality: int, earth: ShaderMaterial) -> void
 		var material := DuskLighting.material(PALETTE[i], 0.0, 0.38 if i == GLASS else 0.83, i == LAMP)
 		_materials.append(material)
 		_boxes.append([])
+
+
+func build(yard: Node3D, kind: int, quality: int, earth: ShaderMaterial) -> void:
+	_setup(yard, quality, earth)
 	match kind:
 		0:
 			_mill()
@@ -32,7 +36,75 @@ func build(yard: Node3D, kind: int, quality: int, earth: ShaderMaterial) -> void
 			_loadout()
 		3:
 			_scale()
+		4:
+			_hauler()
 	_flush()
+
+
+func gallery(yard: Node3D, quality: int, height: float) -> void:
+	_setup(yard, quality)
+	var start := Vector3(-32, height, 0)
+	var end := Vector3(32, height + 2.5, 0)
+	_conveyor(start, end, 4.8, false)
+	_railing(start + Vector3(0, 2, 2.22), end + Vector3(0, 2, 2.22), 24)
+	for side: float in [-1.0, 1.0]:
+		var p := start if side < 0 else end
+		_box(CONCRETE, Vector3(p.x, -2, 0), Vector3(9, 6, 9))
+		for x: float in [-3, 3]:
+			for z: float in [-3, 3]:
+				var foot := Vector3(p.x + x, 0, z)
+				_beam(STEEL, foot, foot + Vector3.UP * p.y, 0.66)
+				_beam(ZINC, foot, p + Vector3(x, -1, -z), 0.27)
+			_beam(STEEL, Vector3(p.x + x, 0, 3), p + Vector3(-x, -1, 3), 0.34)
+		_box(OXIDE, p + Vector3.UP * 1.4, Vector3(8.5, 5.4, 8.5))
+		_box(STEEL, p + Vector3.UP * 4.32, Vector3(9, 0.5, 9))
+		_box(GLASS, p + Vector3(0, 2.6, 4.3), Vector3(6.5, 1.0, 0.16))
+		_box(SAFETY, p + Vector3(0, -0.97, 0), Vector3(9.2, 0.32, 9.2))
+		_ladder(p + Vector3(1.8, -p.y, 4.35), p.y + 4.4)
+		_silo(Vector3(p.x + side * 7, 0, -1), 3.8, p.y + 3.8)
+		_conveyor(p + Vector3(side * 2, 0, -1), Vector3(p.x + side * 16, 1.2, -31), 3.3)
+	for x: float in [-14, 0, 14]:
+		_work_light(start.lerp(end, (x + 32) / 64) + Vector3(0, -0.37, 1.8), Vector3(2.3, 0.17, 0.6))
+	_flush()
+
+
+func _hauler() -> void:
+	# Local X points down the loading bay; the open box slopes up to a canopy above the cab.
+	_box(CONCRETE, Vector3(0, -0.25, 0), Vector3(24, 0.52, 14))
+	_box(STEEL, Vector3(0, 2.6, 0), Vector3(13.8, 1.8, 6.8))
+	_box(SAFETY, Vector3(5.5, 3.9, 0), Vector3(4.3, 2.35, 7.8))
+	_box(GLASS, Vector3(5.8, 6.0, 1.65), Vector3(3.3, 2.1, 3.6))
+	_box(SAFETY, Vector3(5.8, 7.13, 1.65), Vector3(3.6, 0.24, 3.95))
+	_box(STEEL, Vector3(7.76, 3.82, 0), Vector3(0.24, 1.78, 5.6))
+	_box(SAFETY, Vector3(0, 4.8, 0), Vector3(10.5, 0.48, 8.6))
+	_box(STEEL, Vector3(-1.6, 6.5, 0), Vector3(10.0, 1.5, 7.6))
+	_box(SAFETY, Vector3(3.9, 6.36, 0), Vector3(0.42, 3.45, 8.6), Basis(Vector3.BACK, -0.22))
+	_box(SAFETY, Vector3(6, 7.94, 0), Vector3(4, 0.4, 8.6))
+	var rubber := DuskLighting.material(Color("#171619"), 0, 0.91)
+	for side: float in [-1.0, 1.0]:
+		var z := 4.18 * side
+		_box(SAFETY, Vector3(-1.77, 6.05, z), Vector3(11.5, 2.56, 0.3))
+		_box(STEEL, Vector3(-1.77, 7.35, z), Vector3(12, 0.21, 0.56))
+		for rib in 7:
+			_box(OXIDE, Vector3(-6.96 + 1.61 * rib, 6, z * 1.05), Vector3(0.17, 2.44, 0.18), Basis(Vector3.BACK, -0.32))
+		_box(ZINC, Vector3(6.75, 6.05, 1.65 + side * 1.8), Vector3(0.15, 2.1, 0.12))
+		_work_light(Vector3(7.8, 4.0, side * 3.32), Vector3(0.15, 0.52, 0.82))
+		for x: float in [-4.1, 4.8]:
+			for hub in 2:
+				var wheel := CylinderMesh.new()
+				wheel.radial_segments = 20
+				wheel.rings = 0
+				wheel.top_radius = 2.12 if hub == 0 else 1.12
+				wheel.bottom_radius = wheel.top_radius
+				wheel.height = 1.78 if hub == 0 else 0.19
+				var part := MeshInstance3D.new()
+				part.mesh = wheel
+				part.material_override = rubber if hub == 0 else _materials[SAFETY]
+				part.rotation.x = PI / 2.0
+				part.position = Vector3(x, 2.13, side * (3.44 + 0.90 * hub))
+				_yard.add_child(part)
+	_ladder(Vector3(6.6, 0.5, 4.16), 4.55)
+	_railing(Vector3(4.2, 5.05, 4.1), Vector3(7.37, 5.05, 4.1), 3)
 
 
 func _mill() -> void:
@@ -126,7 +198,7 @@ func _scale() -> void:
 		_light_pole(Vector3(x, 0, 7), 7.0)
 
 
-func _conveyor(start: Vector3, finish: Vector3, width: float) -> void:
+func _conveyor(start: Vector3, finish: Vector3, width: float, support := true) -> void:
 	var lateral := (finish - start).cross(Vector3.UP).normalized() * width * 0.5
 	var panels := maxi(3, roundi(start.distance_to(finish) / 6.0))
 	_beam(STEEL, start, finish, width, 0.50)
@@ -140,7 +212,7 @@ func _conveyor(start: Vector3, finish: Vector3, width: float) -> void:
 			var next := a.lerp(b, float(i + 1) / panels)
 			_beam(STEEL, first, next + Vector3.UP * 1.6, 0.23)
 			_beam(ZINC, first, first + Vector3.UP * 1.65, 0.18)
-	if start.distance_to(finish) > 22.0:
+	if support and start.distance_to(finish) > 22.0:
 		var knee := start.lerp(finish, 0.61)
 		var near := knee - lateral
 		var far := knee + lateral

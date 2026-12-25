@@ -29,6 +29,8 @@ const AILapHistory := preload("res://game/ai_lap_history.gd")
 const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
 const ChallengeRun := preload("res://game/challenge/challenge_run.gd")
 const ChallengeMarkers := preload("res://game/challenge/challenge_markers.gd")
+const LapRankHistory := preload("res://game/lap_rank_history.gd")
+const LAP_RANK_FINISH_HOLD_MS := 1000
 
 var track: RaceTrack
 var track_spec: TrackSpec
@@ -158,6 +160,20 @@ var _shadow_player_lap_start_us := 0
 var _shadow_frames: Array = []
 var _shadow_roll := 0.0
 var _shadow_wanted_lap_id := ""
+# Live lap-rank reel: recorded top-50 pools loaded and split on a worker thread.
+var _lap_rank_available := false
+var _lap_rank_ready := false
+var _lap_rank_first: Array = []
+var _lap_rank_nonfirst: Array = []
+var _lap_rank_task := -1
+var _lap_rank_holder: LapRankHistory.LoadResult
+var _lap_rank_retired: Array = []
+var _lap_rank_force := true
+var _lap_rank_last_lap := -1
+var _lap_rank_last_second := -1
+var _lap_rank_last_started := false
+var _lap_rank_loading_shown := -1
+var _lap_rank_hold_until_ms := 0
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer,
 		course: TrackSpec, free := false, record_enabled := false, shadow_lap_id := "",
@@ -272,12 +288,18 @@ func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: 
 	hud = RaceHUD.new()
 	layer.add_child(hud)
 	RaceUI.fit_android_safe_area(hud)
+	_lap_rank_available = not challenge_mode and not track.free_flight
 	hud.setup(track, track_spec, sim.target_laps, profile.keys, cars[id].spec.uses_overdrive(),
-		cars[id].spec.aero, challenge_mode)
+		cars[id].spec.aero, challenge_mode, profile.show_lap_rank, _lap_rank_available)
 	hud.set_body_damage(sim.body_damage)
 	hud.action.connect(_hud_action)
 	if not challenge_mode:
 		await _init_recording(has_graphics)
+	if _lap_rank_available:
+		var car_spec: CarSpec = cars[id].spec
+		hud.set_lap_rank_scope(car_spec.display_name, track_spec.display_name)
+		if profile.show_lap_rank:
+			_start_lap_rank_load()
 	var warmup_us := Time.get_ticks_usec() if _trace_race else 0
 	if has_graphics:
 		await _warm_race_graphics()
@@ -924,6 +946,18 @@ func _build_shadow_arrival_index(start_us: int) -> void:
 func _on_player_lap_crossed(anchor: Dictionary) -> void:
 	if _shadow_lap.is_empty():
 		return
+	# A flying-lap ghost must not run against the player's standing-start first
+	# lap; a first-lap ghost runs on the first lap as before.
+	var shadow_first := bool(_shadow_lap.get("is_start_lap", false))
+	var player_first := int(cars[id].laps) == 0
+	if player_first and not shadow_first:
+		_shadow_active = false
+		_shadow_player_lap_start_us = 0
+		if _shadow_rig != null:
+			_shadow_rig.visible = false
+		if hud != null:
+			hud.set_shadow_gap("")
+		return
 	_shadow_player_lap_start_us = int(anchor.get("t_us", 0))
 	_shadow_active = true
 
@@ -1408,6 +1442,8 @@ func _update_race_frame(delta: float) -> void:
 		audio.update_music(stage == Stage.RUNNING, profile.music_enabled)
 	_prev_stage = stage
 	_update_ghost(delta)
+	_service_lap_rank()
+	_update_lap_rank(me)
 	_hud_delay -= delta
 	if _hud_delay > 0.0:
 		return
@@ -1688,6 +1724,149 @@ func _set_music_volume(value: float) -> void:
 	if audio:
 		audio.set_music_volume(profile.music_volume)
 
+func _set_show_lap_rank(enabled: bool) -> void:
+	profile.set_show_lap_rank(enabled)
+	if not _lap_rank_available or hud == null:
+		return
+	hud.set_lap_rank_enabled(enabled)
+	_lap_rank_force = true
+	_lap_rank_last_lap = -1
+	_lap_rank_last_started = false
+	_lap_rank_loading_shown = -1
+	_lap_rank_hold_until_ms = 0
+	if enabled:
+		if not _lap_rank_ready:
+			_start_lap_rank_load()
+	elif not _lap_rank_ready:
+		_cancel_lap_rank_load()
+
+func _start_lap_rank_load() -> void:
+	if _lap_rank_ready or _lap_rank_task >= 0 or not _lap_rank_available or _rec_store == null:
+		return
+	var holder := LapRankHistory.LoadResult.new()
+	var root_path := _rec_store.root_path()
+	var track_id := track_spec.id
+	var layout_revision := track_spec.layout_revision
+	var track_length_m := track.length
+	var local_car: RacerSim.Car = cars[id]
+	var car_id := local_car.spec.id
+	var callable := func() -> void:
+		holder.result = LapRankHistory.load_from_root(root_path, track_id, layout_revision,
+			track_length_m, car_id, holder.cancel_token)
+	var task_id := WorkerThreadPool.add_task(callable)
+	if task_id < 0:
+		holder.result = LapRankHistory.load_from_root(root_path, track_id, layout_revision,
+			track_length_m, car_id)
+		_apply_lap_rank_result(holder.result)
+		return
+	_lap_rank_task = task_id
+	_lap_rank_holder = holder
+	_lap_rank_loading_shown = -1
+
+func _apply_lap_rank_result(result: Dictionary) -> void:
+	_lap_rank_first = result.get("first", [])
+	_lap_rank_nonfirst = result.get("nonfirst", [])
+	_lap_rank_ready = true
+	_lap_rank_force = true
+	_lap_rank_last_lap = -1
+	_lap_rank_loading_shown = -1
+	var error := str(result.get("error", ""))
+	if not error.is_empty() and error != "cancelled":
+		push_warning("Lap rank history unavailable: " + error)
+
+func _cancel_lap_rank_load(immediate := false) -> void:
+	if _lap_rank_holder != null:
+		_lap_rank_holder.cancel_token["cancelled"] = true
+	if _lap_rank_task >= 0:
+		if immediate or WorkerThreadPool.is_task_completed(_lap_rank_task):
+			WorkerThreadPool.wait_for_task_completion(_lap_rank_task)
+		else:
+			_lap_rank_retired.append({"id": _lap_rank_task, "holder": _lap_rank_holder})
+		_lap_rank_task = -1
+		_lap_rank_holder = null
+
+func _service_lap_rank() -> void:
+	var i := 0
+	while i < _lap_rank_retired.size():
+		var retired: Dictionary = _lap_rank_retired[i]
+		if WorkerThreadPool.is_task_completed(int(retired["id"])):
+			WorkerThreadPool.wait_for_task_completion(int(retired["id"]))
+			_lap_rank_retired.remove_at(i)
+		else:
+			i += 1
+	if _lap_rank_task >= 0 and WorkerThreadPool.is_task_completed(_lap_rank_task):
+		WorkerThreadPool.wait_for_task_completion(_lap_rank_task)
+		var holder := _lap_rank_holder
+		_lap_rank_task = -1
+		_lap_rank_holder = null
+		if holder != null and not bool(holder.cancel_token.get("cancelled", false)):
+			_apply_lap_rank_result(holder.result)
+
+func _update_lap_rank(me: RacerSim.Car) -> void:
+	if not _lap_rank_available or hud == null:
+		return
+	if not profile.show_lap_rank or not hud.is_lap_rank_enabled():
+		if is_instance_valid(hud) and hud.lap_rank != null and hud.lap_rank.visible:
+			hud.hide_lap_rank()
+		return
+	var live := stage == Stage.RUNNING and me.started_lap and not me.retired and me.finished_at <= 0.0
+	if not live:
+		hud.hide_lap_rank()
+		_lap_rank_last_lap = -1
+		_lap_rank_last_started = false
+		_lap_rank_loading_shown = -1
+		_lap_rank_hold_until_ms = 0
+		return
+	var window_size := 3 if hud.touch != null else 5
+	var now_ms := Time.get_ticks_msec()
+	# The reel was watching the previous lap and the car just crossed the line:
+	# freeze on that lap's final top-50 rank for one second before rolling into
+	# the new lap. The pool and lap kind belong to the lap that just finished.
+	if _lap_rank_last_started and _lap_rank_last_lap >= 0 and me.laps > _lap_rank_last_lap:
+		var completed_first := _lap_rank_last_lap == 0
+		if _lap_rank_ready and me.last_lap > 0.0:
+			var finished_pool: Array = _lap_rank_first if completed_first else _lap_rank_nonfirst
+			var final_view := LapRankHistory.compare_at(finished_pool,
+				roundi(me.last_lap * 1000.0), 1.0, window_size)
+			final_view["finished_lap"] = true
+			hud.update_lap_rank(final_view, completed_first)
+			hud.show_lap_rank_result(final_view, completed_first, _lap_rank_last_lap + 1)
+			_lap_rank_hold_until_ms = now_ms + LAP_RANK_FINISH_HOLD_MS
+		_lap_rank_last_lap = me.laps
+		_lap_rank_last_second = -1
+		_lap_rank_loading_shown = -1
+		_lap_rank_force = false
+	if now_ms < _lap_rank_hold_until_ms:
+		return
+	var first_lap := me.laps == 0
+	if not _lap_rank_ready:
+		if _lap_rank_task < 0:
+			_start_lap_rank_load()
+		var kind := 1 if first_lap else 0
+		if _lap_rank_loading_shown != kind:
+			hud.show_lap_rank_loading(first_lap)
+			_lap_rank_loading_shown = kind
+		return
+	_lap_rank_loading_shown = -1
+	var lap_ms := roundi((maxf(0.0, elapsed - me.lap_started_at) + maxf(0.0, me.penalty)) * 1000.0)
+	var second := int(lap_ms / 1000.0)
+	if not _lap_rank_force and _lap_rank_last_started and _lap_rank_last_lap == me.laps \
+			and _lap_rank_last_second == second:
+		return
+	_lap_rank_force = false
+	_lap_rank_last_started = true
+	_lap_rank_last_lap = me.laps
+	_lap_rank_last_second = second
+	var pool: Array = _lap_rank_first if first_lap else _lap_rank_nonfirst
+	var view := LapRankHistory.compare_at(pool, lap_ms, _lap_rank_progress(me), window_size)
+	hud.update_lap_rank(view, first_lap)
+
+func _lap_rank_progress(me: RacerSim.Car) -> float:
+	if track.length <= 0.0:
+		return LapRankHistory.MIN_PROGRESS
+	var section := me.progress - float(me.laps) * track.length
+	return clampf(section / track.length, LapRankHistory.MIN_PROGRESS, 1.0)
+
 func _set_body_damage(enabled: bool) -> void:
 	if not authority_game or challenge:
 		return
@@ -1735,7 +1914,8 @@ func _hud_action(event: String) -> void:
 			hud.show_keyboard_steering(profile)
 		"settings":
 			hud.show_settings(profile, _set_music_enabled, _set_music_volume, sim.body_damage,
-				_set_body_damage if authority_game and not challenge else Callable(), challenge != null)
+				_set_body_damage if authority_game and not challenge else Callable(), challenge != null,
+				_set_show_lap_rank)
 		"challenge_stop":
 			if challenge and stage == Stage.RUNNING and paused_menu:
 				hud.show_challenge_stop(challenge.snapshot(elapsed))
@@ -1784,6 +1964,10 @@ func _hud_action(event: String) -> void:
 			action.emit(event)
 
 func _exit_tree() -> void:
+	_cancel_lap_rank_load(true)
+	for retired: Dictionary in _lap_rank_retired:
+		WorkerThreadPool.wait_for_task_completion(int(retired["id"]))
+	_lap_rank_retired.clear()
 	if challenge and stage == Stage.RUNNING and challenge.result.is_empty():
 		challenge.stop(elapsed)
 		profile.record_challenge(track_spec, challenge.result)

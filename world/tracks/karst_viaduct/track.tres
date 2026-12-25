@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="TrackSpec" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://world/track_spec.gd" id="1"]
+[ext_resource type="PackedScene" path="res://world/tracks/karst_viaduct/course.tscn" id="2"]
+[ext_resource type="Texture2D" path="res://world/tracks/karst_viaduct/preview.jpg" id="3"]
+
+[resource]
+script = ExtResource("1")
+id = "karst_viaduct"
+race_laps = 2
+display_name = "云江天堑"
+description = "沿高桥飞越三百米深的河谷，出桥直入隧道。蓝门必捡氮气。"
+course = ExtResource("2")
+preview = ExtResource("3")
+nitro_pickups = PackedVector2Array(1112, -2.4, 1792, 2.4, 2438, -2.4, 3141, 2.4, 3835, -2.4, 4557, 2.4, 5300, -2.4)
+graphics_warmup_stations = PackedFloat32Array(360, 792, 1279, 1399, 2623, 2968, 4398, 5234)

@@ -9,44 +9,9 @@ const EDGE_PAINT_WIDTH := 0.17
 const PAVED_MARGIN := 0.8
 const SHOULDER_CURVE_CLEARANCE := 0.45
 const SHOULDER_CAP_START := 13.0
-const SAND_SHADER := preload("res://world/tracks/twilight_ridge/twilight_dirt.gdshader")
-const ASPHALT_SHADER_SOURCE := """
-shader_type spatial;
-render_mode diffuse_burley;
-
-uniform vec4 asphalt_color : source_color;
-varying vec2 world_xz;
-
-float grain(vec2 p) {
-	p = fract(p * vec2(0.1031, 0.11369));
-	p += dot(p, p.yx + 19.19);
-	return fract((p.x + p.y) * p.x);
-}
-
-float noise2(vec2 p) {
-	vec2 grid = floor(p);
-	vec2 at = fract(p);
-	at = at * at * (3.0 - 2.0 * at);
-	return mix(mix(grain(grid), grain(grid + vec2(1.0, 0.0)), at.x),
-		mix(grain(grid + vec2(0.0, 1.0)), grain(grid + vec2(1.0, 1.0)), at.x), at.y);
-}
-
-void vertex() {
-	world_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-}
-
-void fragment() {
-	float cell_width = length(fwidth(world_xz));
-	float aggregate = (noise2(world_xz * 14.0) - 0.5) * (1.0 - smoothstep(0.032, 0.19, cell_width));
-	float fine = (noise2(world_xz * 35.0 + vec2(9.7, 18.5)) - 0.5) * (1.0 - smoothstep(0.015, 0.075, cell_width));
-	float patch = noise2(world_xz * 0.21 + vec2(38.0, 7.0)) - 0.5;
-	float lane = fract(UV.x * 4.0 + 0.5) - 0.5;
-	float wear = exp(-lane * lane * 30.0);
-	ALBEDO = asphalt_color.rgb * (1.0 + 0.18 * aggregate + 0.09 * fine + 0.12 * patch - 0.06 * wear);
-	ROUGHNESS = 0.93 - wear * 0.09;
-	SPECULAR = 0.20;
-}
-"""
+const HIGHWAY := preload("res://world/drylands/highway.gdshader")
+const RAIL := preload("res://world/drylands/guardrail.gdshader")
+const TEXTURES := preload("res://world/tracks/solana_strait/strait_mesh.gd")
 
 var _base_width: float
 var _grid_width: float
@@ -283,20 +248,22 @@ func _build_scenery(_quality: int) -> void:
 
 
 func _build_road() -> void:
-	var asphalt_shader := Shader.new()
-	asphalt_shader.code = ASPHALT_SHADER_SOURCE
 	var asphalt := ShaderMaterial.new()
-	asphalt.shader = asphalt_shader
-	asphalt.set_shader_parameter(&"asphalt_color", _colors.get("asphalt", Color("#474852")))
-	var sand := ShaderMaterial.new()
-	sand.shader = SAND_SHADER
-	var sand_color: Color = _colors.get("sand", Color("#ab7e5a"))
-	var edge_color: Color = _colors.get("line", Color("#eee4d0"))
+	asphalt.shader = HIGHWAY
+	asphalt.set_shader_parameter(&"asphalt", TEXTURES.tiled_texture(preload("res://world/drylands/asphalt_02.jpg")))
+	asphalt.set_shader_parameter(&"gravel", TEXTURES.tiled_texture(preload("res://world/drylands/red_dirt_mud_01.jpg")))
+	asphalt.set_shader_parameter(&"weather", TEXTURES.tiled_texture(preload("res://world/tracks/solana_strait/coast_grain.png")))
+	asphalt.set_shader_parameter(&"paving", _colors.get("asphalt", Color("#38393c")))
+	asphalt.set_shader_parameter(&"dust", _colors.get("sand", Color("#987153")))
+	var sand := asphalt.duplicate() as ShaderMaterial
+	sand.set_shader_parameter(&"shoulder", true)
+	var paint := asphalt.duplicate() as ShaderMaterial
+	paint.set_shader_parameter(&"paint", true)
+	var edge_color: Color = _colors.get("line", Color("#dbd9c9"))
 	var paint_color: Color = _colors.get("marking", edge_color.darkened(0.1))
-	var rail_color: Color = _colors.get("rail", Color("#858692"))
-	var paint := _vertex_material(0.76)
-	var rails := _vertex_material(0.60)
-	rails.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var rail_color: Color = _colors.get("rail", Color("#8f9393"))
+	var rails := ShaderMaterial.new()
+	rails.shader = RAIL
 
 	var chunk_count := floori(ROAD_CHUNK_METERS / _step)
 	for first in range(0, points.size(), chunk_count):
@@ -315,7 +282,7 @@ func _build_road() -> void:
 				var outer_s := absf(edge_offset(s, side, true))
 				var outer_t := absf(edge_offset(t, side, true))
 				_strip(shoulders, s, t, _on_side(width_s, outer_s, side), _on_side(width_t, outer_t, side),
-					0.0, sand_color)
+					0.0, Color.WHITE)
 				_strip(markings, s, t, _on_side(width_s - EDGE_PAINT_WIDTH, width_s, side),
 					_on_side(width_t - EDGE_PAINT_WIDTH, width_t, side), 0.014, edge_color)
 				_rail_section(rail, s, t, side * outer_s, side * outer_t, rail_color)
@@ -329,7 +296,7 @@ func _build_road() -> void:
 		_finish_surface("Asphalt", road, asphalt)
 		_finish_surface("SandShoulder", shoulders, sand)
 		_finish_surface("RoadPaint", markings, paint)
-		_finish_surface("Guardrail", rail, rails)
+		_finish_surface("Guardrail", rail, rails, true)
 
 	var grid := _surface()
 	for row in 2:
@@ -383,14 +350,6 @@ static func _on_side(inner: float, outer: float, side: float) -> Vector2:
 	return Vector2(inner, outer) if side > 0.0 else Vector2(-outer, -inner)
 
 
-static func _vertex_material(roughness: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.vertex_color_is_srgb = true
-	material.roughness = roughness
-	return material
-
-
 static func _surface() -> SurfaceTool:
 	var batch := SurfaceTool.new()
 	batch.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -403,8 +362,10 @@ func _strip(batch: SurfaceTool, s: float, t: float, at_s: Vector2, at_t: Vector2
 
 
 func _rail_section(batch: SurfaceTool, s: float, t: float, first: float, last: float, color: Color) -> void:
+	batch.set_uv2(Vector2.RIGHT)
 	_quad(batch, road_at(s, first, 0.48), road_at(t, last, 0.48),
 		road_at(s, first, 0.81), road_at(t, last, 0.81), color, s, t)
+	batch.set_uv2(Vector2.ZERO)
 	var side := signf(first)
 	_strip(batch, s, t, _on_side(absf(first), absf(first) + 0.095, side),
 		_on_side(absf(last), absf(last) + 0.095, side), 0.81, color.lightened(0.23))
@@ -432,7 +393,7 @@ static func _quad(batch: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vec
 	batch.add_vertex(d)
 
 
-func _finish_surface(label: String, batch: SurfaceTool, material: Material) -> void:
+func _finish_surface(label: String, batch: SurfaceTool, material: Material, shadows := false) -> void:
 	var mesh := batch.commit()
 	if mesh == null or mesh.get_surface_count() == 0:
 		return
@@ -440,5 +401,6 @@ func _finish_surface(label: String, batch: SurfaceTool, material: Material) -> v
 	node.name = label
 	node.mesh = mesh
 	node.material_override = material
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if not shadows:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)

@@ -4,10 +4,13 @@ extends Node3D
 
 const SAMPLE_STEP := 1.45
 const GRID_SIZE := 32.0
+const REFILL_LANES := [-3.2, 0.0, 3.2]
 
 var length: float
 var points := PackedVector3Array()
 var checkpoints := PackedFloat32Array()
+# A mandatory refill is a checkpoint, private to each racer. It never despawns.
+var nitro_gates := PackedFloat32Array()
 var has_elevation := false
 var tire_contact_enabled := false
 # Low flight remains constrained to the road. Air routes have their own gates

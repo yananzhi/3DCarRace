@@ -64,6 +64,11 @@ func command(track: RaceTrack, car: RacerSim.Car, cars: Dictionary, elapsed: flo
 		_choose_lane(track, car, cars, speed, fast, sight, following_record)
 		_next_lane_choice = elapsed + 0.17
 
+	# Stay in reach of a private bottle even when overtaking or following a recorded line.
+	if not track.nitro_gates.is_empty() and car.next_gate < track.checkpoints.size():
+		var gate := track.checkpoints[car.next_gate]
+		if gate in track.nitro_gates and gate - car.track_s < 145.0:
+			_lane_goal = clampf(_lane_goal, -2.7, 2.7)
 	var lane_limit := maxf(0.0, track.half_width_at(car.track_s + sight) - maxf(1.5, car.spec.collision_half_size.x))
 	_lane = move_toward(_lane, clampf(_lane_goal, -lane_limit, lane_limit), (3.5 if fast else 2.65) * RacerSim.STEP)
 	var aim_right := track.forward_at(car.track_s + sight).cross(Vector3.UP)

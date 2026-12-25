@@ -24,6 +24,7 @@ var practice_track_id := TrackCatalog.DEFAULT_ID
 var volume := 0.72
 var music_enabled := true
 var body_damage := true
+var show_lap_rank := true
 var music_volume := MUSIC_VOLUME_DEFAULT
 var steering_sensitivity := STEERING_DEFAULT
 var keyboard_steer_curve := keyboard_steer_preset(1)
@@ -49,6 +50,7 @@ func load_local() -> void:
 	volume = clampf(float(config.get_value("settings", "volume", volume)), 0, 1)
 	music_enabled = bool(config.get_value("settings", "music_enabled", true))
 	body_damage = bool(config.get_value("settings", "body_damage", true))
+	show_lap_rank = bool(config.get_value("settings", "show_lap_rank", true))
 	music_volume = _clamp_music_volume(float(config.get_value("settings", "music_volume", MUSIC_VOLUME_DEFAULT)))
 	steering_sensitivity = _clamp_steering(float(config.get_value("settings", "steering", STEERING_DEFAULT)))
 	var saved_curve: Variant = config.get_value("settings", "keyboard_steer_curve", null)
@@ -73,6 +75,7 @@ func save_local() -> void:
 	config.set_value("settings", "volume", volume)
 	config.set_value("settings", "music_enabled", music_enabled)
 	config.set_value("settings", "body_damage", body_damage)
+	config.set_value("settings", "show_lap_rank", show_lap_rank)
 	config.set_value("settings", "music_volume", music_volume)
 	config.set_value("settings", "steering", steering_sensitivity)
 	config.set_value("settings", "keyboard_steer_curve", keyboard_steer_curve)
@@ -92,6 +95,12 @@ func set_music_volume(value: float) -> void:
 
 func set_body_damage(enabled: bool) -> void:
 	body_damage = enabled
+	save_local()
+
+func set_show_lap_rank(enabled: bool) -> void:
+	if show_lap_rank == enabled:
+		return
+	show_lap_rank = enabled
 	save_local()
 
 static func _clamp_steering(value: float) -> float:

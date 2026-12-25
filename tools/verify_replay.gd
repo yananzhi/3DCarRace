@@ -81,6 +81,17 @@ func _codec_checks() -> void:
 		_expect(absf((got[119]["pos"] as Vector3).x - pos.x) < 0.02, "delta positions survive")
 		_expect(int(got[0]["tick"]) == 0, "first tick")
 		_expect(absf(float(got[50]["thr"]) - 1.0) < 0.01, "throttle survives")
+	# Progress-only fast decode (lap-rank splits) matches the full frame decode.
+	var prog := ReplayChunkCodec.decode_progress(block)
+	_expect(bool(prog["ok"]) and (prog["progress"] as PackedInt32Array).size() == 120,
+		"progress decode ok")
+	if bool(prog["ok"]) and got.size() == 120:
+		var prog_ok := true
+		var prog_values: PackedInt32Array = prog["progress"]
+		for i in 120:
+			if prog_values[i] != int((got[i] as Dictionary)["prog_cm"]):
+				prog_ok = false
+		_expect(prog_ok and int(prog["first_tick"]) == 0, "progress decode matches frame progress")
 	# Corrupting a payload byte must fail CRC, not produce wrong frames.
 	var corrupt := block.duplicate()
 	corrupt[corrupt.size() - 1] ^= 0xFF
@@ -91,8 +102,13 @@ func _codec_checks() -> void:
 	var wild: Array = []
 	for i in 10:
 		wild.append(_frame(1000 + i, Vector3(float(i * i * 37 % 500), float(i), 0.0)))
-	var wdec := ReplayChunkCodec.decode(ReplayChunkCodec.encode(wild))
+	var wblock := ReplayChunkCodec.encode(wild)
+	var wdec := ReplayChunkCodec.decode(wblock)
 	_expect(bool(wdec["ok"]) and (wdec["frames"] as Array).size() == 10, "wild frames round-trip")
+	var wprog := ReplayChunkCodec.decode_progress(wblock)
+	_expect(bool(wprog["ok"]) and (wprog["progress"] as PackedInt32Array).size() == 10
+		and (wprog["progress"] as PackedInt32Array)[9] == int((wdec["frames"][9] as Dictionary)["prog_cm"]),
+		"wild frames progress decode matches")
 	# Identical frames make the delta stream highly compressible; codec 2 must
 	# be the smallest and its payload must be a bare Zstd stream (no length prefix).
 	var same: Array = []

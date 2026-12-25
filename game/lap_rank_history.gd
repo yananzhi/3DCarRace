@@ -16,7 +16,7 @@ const BINS := 100
 const MAX_POOL := 50
 const CURRENT_KEY := "__current__"
 const SPLIT_TOLERANCE_MS := 10
-const MIN_PROGRESS := 0.01
+const MIN_PROGRESS := 0.0
 
 class LoadResult:
 	extends RefCounted
@@ -297,7 +297,7 @@ static func compare_at(pool: Array, current_ms: int, progress: float,
 	return {
 		"progress": p, "current_ms": current_ms, "pool_size": n,
 		"rank": rank, "total": total, "faster": faster, "slower": slower, "equal": equal,
-		"empty_pool": empty_pool, "out_of_top50": out_of_top50,
+		"tied": equal > 0, "empty_pool": empty_pool, "out_of_top50": out_of_top50,
 		"entries": entries, "current_index": current_index,
 		"window": {
 			"rows": rows, "start": start, "hidden_above": start,

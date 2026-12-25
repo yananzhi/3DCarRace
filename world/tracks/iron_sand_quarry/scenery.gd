@@ -1,10 +1,10 @@
 extends RefCounted
 ## Sculpted benches and ore works are visual only. The full road and its runoff stay clear.
 
+const Geology := preload("res://world/drylands/geology.gd")
 const Plant := preload("res://world/tracks/iron_sand_quarry/plant.gd")
 const SurfaceShader := preload("res://world/tracks/iron_sand_quarry/quarry_surface.gdshader")
-const SkyShader := preload("res://world/tracks/iron_sand_quarry/quarry_sky.gdshader")
-const SUN := Vector3(-0.44, 0.51, -0.73)
+const SUN := Vector3(0.64, 0.135, 0.77)
 const GRID_ORIGIN := Vector2(-672, -384)
 const GRID_SIZE := Vector2(2016, 1512)
 const CELL := 44.0
@@ -56,17 +56,19 @@ func _assemble(track: FourLaneTrack, quality: int) -> void:
 	_landscape = Node3D.new()
 	_landscape.name = "Quarry"
 	_track.add_child(_landscape)
-	_earth = ShaderMaterial.new()
-	_earth.shader = SurfaceShader
-	_earth.set_shader_parameter(&"fine_grain", _quality > 0)
+	_earth = Geology.material(SurfaceShader, quality, Geology.GRANITE, Geology.SHALE)
 	_light()
 	_index_road()
 	_yard(&"OreMill", 816.0, -65.0, Vector2(55, 25), 0)
 	_yard(&"TipFloor", 1596.0, 73.0, Vector2(30, 17), 1)
 	_yard(&"Loadout", 2601.0, -65.0, Vector2(37, 17), 2)
 	_yard(&"WeighStation", 43.0, 46.0, Vector2(16, 13), 3)
+	_yard(&"OreHauler", 2028.0, -28.0, Vector2(13, 8), 4)
+	_yard(&"HaulBay", 596.0, 29.0, Vector2(13, 8), 4)
+	_yard(&"WestHaulBay", 3040.0, 29.0, Vector2(13, 8), 4)
 	_terrain()
-	_horizon()
+	_gallery(714.0, 13.5)
+	_gallery(2360.0, 10.5)
 	for yard in _yards:
 		var site := Node3D.new()
 		site.name = yard.name
@@ -77,32 +79,19 @@ func _assemble(track: FourLaneTrack, quality: int) -> void:
 	_scatter()
 
 
+func _gallery(station: float, height: float) -> void:
+	var bridge := Node3D.new()
+	bridge.name = "TransferGallery"
+	bridge.transform = Transform3D(Basis.looking_at(_track.forward_at(station), Vector3.UP),
+		_track.position_at(station))
+	_landscape.add_child(bridge)
+	Plant.new().gallery(bridge, _quality, height)
+
+
 func _light() -> void:
-	var atmosphere := ShaderMaterial.new()
-	atmosphere.shader = SkyShader
-	atmosphere.set_shader_parameter(&"break_in_cloud", SUN.normalized())
-	var runoff := _earth.duplicate() as ShaderMaterial
-	runoff.set_shader_parameter(&"runoff", true)
-	for child in _track.get_children():
-		if child is WorldEnvironment:
-			var air: Environment = child.environment
-			air.sky.sky_material = atmosphere
-			air.ambient_light_color = Color("#c4d0de")
-			air.ambient_light_energy = 0.59
-			air.fog_light_color = Color("#99a7b4")
-			air.fog_density = 0.00076
-			air.fog_sun_scatter = 0.0
-			air.fog_sky_affect = 0.0
-		elif child is DirectionalLight3D:
-			child.basis = Basis.looking_at(-SUN.normalized(), Vector3.UP)
-			child.light_color = Color("#f3ece3")
-			child.light_energy = 0.79
-			child.directional_shadow_max_distance = 140.0
-			child.directional_shadow_blend_splits = true
-		elif child is MeshInstance3D:
-			var surface := child.material_override as ShaderMaterial
-			if surface and surface.shader == FourLaneTrack.SAND_SHADER:
-				child.material_override = runoff
+	const Daylight := preload("res://world/drylands/daylight.gd")
+	const Sky := preload("res://world/tracks/iron_sand_quarry/horizon.jpg")
+	Daylight.light(_track, Sky, SUN, Color("#ffdfba"), 1.04, Color("#becce4"), Color("#b5a595"), 0.00112)
 
 
 func _index_road() -> void:
@@ -164,7 +153,7 @@ func _yard(label: StringName, station: float, offset: float, half: Vector2, kind
 
 
 func _terrain() -> void:
-	_spacing = 7.0 if _quality > 0 else 12.0
+	_spacing = 6.0 if _quality > 0 else 10.5
 	_columns = roundi(GRID_SIZE.x / _spacing) + 1
 	_rows = roundi(GRID_SIZE.y / _spacing) + 1
 	_heights.resize(_columns * _rows)
@@ -191,12 +180,12 @@ func _earth_height(p: Vector2) -> float:
 		if absf(q.x) > 360.0 or absf(q.y) > 360.0:
 			continue
 		var ellipsoid: Vector2 = q.rotated(bench[2]) / bench[1]
-		var cut := ellipsoid.length()
+		var cut := pow(pow(absf(ellipsoid.x), 3.6) + pow(absf(ellipsoid.y), 3.6), 1.0 / 3.6)
 		var angle := ellipsoid.angle()
-		cut += 0.052 * sin(angle * 5.0 + float(bench[0].x)) + 0.027 * sin(angle * 11.0)
+		cut += 0.031 * sin(angle * 5.0 + float(bench[0].x)) + 0.027 * sin(angle * 11.0)
 		var lifts := clampf((1.0 - cut) * 5.7 + relief * 0.075, 0.0, 5.7)
-		var rock_face := floorf(lifts) + smoothstep(0.10, 0.49, fposmod(lifts, 1.0))
-		rock = maxf(rock, lerpf(lifts, rock_face, 0.84) * float(bench[3]) / 5.7)
+		var rock_face := floorf(lifts) + smoothstep(0.16, 0.44, fposmod(lifts, 1.0))
+		rock = maxf(rock, lerpf(lifts, rock_face, 0.98) * float(bench[3]) / 5.7)
 	for pile in SPOIL:
 		var q: Vector2 = (p - pile[0]) / pile[1]
 		if absf(q.x) > 1.1 or absf(q.y) > 1.1:
@@ -269,33 +258,6 @@ func _ground_at(p: Vector2) -> float:
 	if u + v <= 1.0:
 		return _height(x, z) * (1.0 - u - v) + _height(x + 1, z) * u + _height(x, z + 1) * v
 	return _height(x + 1, z + 1) * (u + v - 1.0) + _height(x + 1, z) * (1.0 - v) + _height(x, z + 1) * (1.0 - u)
-
-
-func _horizon() -> void:
-	var count := 114 if _quality > 0 else 76
-	for band in 2:
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var foot := PackedVector3Array()
-		var crest := PackedVector3Array()
-		for i in count + 1:
-			var a := TAU * float(i) / count
-			var radius := 895.0 + float(band) * 390.0 + sin(a * 3.0 + band) * 74.0
-			var y := 55.0 + band * 69.0
-			y += (28.0 + band * 14.0) * sin(a * 4.0 + 0.65 + band)
-			y += 13.0 * sin(a * 9.0 - 0.5) + 4.2 * cos(a * 25.0)
-			var direction := Vector2(cos(a), sin(a))
-			var p := Vector2(270, 243) + direction * radius
-			crest.append(Vector3(p.x, y, p.y))
-			p -= direction * 165.0
-			foot.append(Vector3(p.x, -2.05, p.y))
-		for i in count:
-			surface.set_normal(Vector3.UP)
-			for vertex in [foot[i], crest[i], foot[i + 1], foot[i + 1], crest[i], crest[i + 1]]:
-				surface.add_vertex(vertex)
-		var material := DuskLighting.material(Color("#656a71") if band == 0 else Color("#7e8490"), 0.0, 1.0, true)
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_add_mesh(&"DistantRidge", surface.commit(), material)
 
 
 func _hook_chevrons() -> void:
@@ -385,7 +347,7 @@ func _scatter() -> void:
 		var node := MultiMeshInstance3D.new()
 		node.name = "Scree"
 		node.multimesh = multi
-		node.material_override = DuskLighting.material(Color("#302e33") if i == 0 else Color("#593a34"))
+		node.material_override = _earth
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_landscape.add_child(node)
 

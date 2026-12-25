@@ -1028,7 +1028,7 @@ func _fill_list(box: VBoxContainer, rows: Array, best_us: int) -> void:
 		if best_us > 0 and int(p["duration_us"]) > best_us:
 			var diff := float(int(p["duration_us"]) - best_us) / 1000000.0
 			gap_txt = "（+%0.3f s）" % diff if diff >= 0.010 else "（接近）"
-		var dt := Time.get_datetime_dict_from_unix_time(int(p.get("recorded_at_ms", 0)) / 1000)
+		var dt := RaceUI.local_datetime_from_unix(int(p.get("recorded_at_ms", 0)) / 1000)
 		var lap_time_us := int(p.get("lap_official_us", 0))
 		var lap_time_txt := RaceUI.clock_label(float(lap_time_us) / 1000000.0) \
 			if lap_time_us > 0 else "—"
@@ -1136,7 +1136,7 @@ func _publish_trend(use_trend_source := false) -> void:
 		_trend_box.add_child(day_btn)
 
 func _passage_day(p: Dictionary) -> String:
-	var dt := Time.get_datetime_dict_from_unix_time(int(p.get("recorded_at_ms", 0)) / 1000)
+	var dt := RaceUI.local_datetime_from_unix(int(p.get("recorded_at_ms", 0)) / 1000)
 	return "%04d-%02d-%02d" % [int(dt["year"]), int(dt["month"]), int(dt["day"])]
 
 # ---- saved segments -----------------------------------------------------------

@@ -7,6 +7,8 @@ const NITRO_SEGMENTS := 3
 const EngineMeter := preload("res://ui/engine_meter.gd")
 const ChallengeScore := preload("res://game/challenge/challenge_score.gd")
 const ChallengeResult := preload("res://ui/challenge_result.gd")
+const LapRankReel := preload("res://ui/lap_rank_reel.gd")
+const LapRankResult := preload("res://ui/lap_rank_result.gd")
 
 var map: RaceMap
 var speed: Label
@@ -49,6 +51,7 @@ var _drift_help_button: Button
 var touch: RaceTouchDrive
 var _rec_status: Label
 var _shadow_gap: Label
+var _refill_track: RaceTrack
 var _flight_track: RaceTrack
 var _flight_hint: Label
 var _flight_key := ""
@@ -58,11 +61,18 @@ var _road_controls := ""
 var _challenge_score: Label
 var _challenge_targets: Label
 var _challenge_upcoming: Label
+var lap_rank: LapRankReel
+var lap_rank_result: LapRankResult
+var _lap_rank_available := false
+var _lap_rank_enabled := false
 
 func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBindings,
-		overdrive := false, aero := false, challenge := false) -> void:
+		overdrive := false, aero := false, challenge := false, show_lap_rank := true,
+		lap_rank_available := true) -> void:
 	_practice = lap_count == 0
 	_lap_count = lap_count
+	_lap_rank_available = lap_rank_available
+	_lap_rank_enabled = show_lap_rank and lap_rank_available
 	var mobile := OS.has_feature("android")
 	_glare = ColorRect.new()
 	_glare.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -111,6 +121,8 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	map.custom_minimum_size = Vector2(125, 84 if mobile else 115)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map.set_route(track)
+	if not track.nitro_gates.is_empty():
+		_refill_track = track
 	route.add_child(map)
 	fps = RaceUI.label("", 14, RaceUI.SUBTLE, true)
 	route.add_child(fps)
@@ -222,7 +234,51 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 		add_child(touch)
 		touch.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 		touch.action.connect(action.emit)
+	if _lap_rank_available:
+		lap_rank = LapRankReel.new()
+		lap_rank.name = "LapRankReel"
+		add_child(lap_rank)
+		lap_rank.setup(mobile, _practice)
+		lap_rank_result = LapRankResult.new()
+		lap_rank_result.name = "LapRankResult"
+		add_child(lap_rank_result)
+		lap_rank_result.setup(mobile)
 	update_key_labels(keys)
+
+func set_lap_rank_enabled(enabled: bool) -> void:
+	_lap_rank_enabled = enabled and _lap_rank_available
+	if not _lap_rank_enabled and is_instance_valid(lap_rank):
+		lap_rank.hide_reel()
+		if is_instance_valid(lap_rank_result):
+			lap_rank_result.hide_result()
+
+func is_lap_rank_enabled() -> bool:
+	return _lap_rank_enabled
+
+func set_lap_rank_scope(car_name: String, track_name: String) -> void:
+	if is_instance_valid(lap_rank):
+		lap_rank.set_scope(car_name, track_name)
+
+func show_lap_rank_loading(first_lap: bool) -> void:
+	if not _lap_rank_enabled or not is_instance_valid(lap_rank):
+		return
+	lap_rank.show_loading(first_lap)
+
+func update_lap_rank(view: Dictionary, first_lap: bool) -> void:
+	if not _lap_rank_enabled or not is_instance_valid(lap_rank):
+		return
+	lap_rank.show_view(view, first_lap, 3 if touch != null else 5)
+
+func show_lap_rank_result(view: Dictionary, first_lap: bool, lap_number: int) -> void:
+	if not _lap_rank_enabled or not is_instance_valid(lap_rank_result):
+		return
+	lap_rank_result.show_result(view, first_lap, lap_number)
+
+func hide_lap_rank() -> void:
+	if is_instance_valid(lap_rank):
+		lap_rank.hide_reel()
+	if is_instance_valid(lap_rank_result):
+		lap_rank_result.hide_result()
 
 func _fit_safe_area() -> void:
 	RaceUI.fit_android_safe_area(self)
@@ -372,9 +428,16 @@ func update_hud(car: RacerSim.Car, elapsed: float, starts_in: float, phase: int,
 			notice.text = "已完赛   ·   等待其他车手"
 		elif car.in_vortex:
 			notice.text = "尾焰干扰  ·  变道躲避"
+		elif _refill_track and elapsed < car.refill_retry_until:
+			notice.text = "漏捡氮气  ·  +1 秒  ·  对准蓝瓶重试"
 		elif elapsed < _overdrive_notice_until:
 			notice.text = "已经进入超频模式"
-		elif finish_remaining > 0.0:
+		elif _refill_track and car.next_gate < _refill_track.checkpoints.size():
+			var gate := _refill_track.checkpoints[car.next_gate]
+			var distance := gate - car.track_s
+			if gate in _refill_track.nitro_gates and distance > 0 and distance < 155:
+				notice.text = "蓝门必捡  ·  对准任一氮气瓶  %d m" % ceili(distance)
+		if notice.text.is_empty() and finish_remaining > 0.0:
 			notice.text = "剩余冲线时间  %d 秒" % ceili(finish_remaining)
 	else:
 		counter.text = ""
@@ -513,7 +576,8 @@ func set_body_damage(enabled: bool) -> void:
 		_damage_toggle.set_pressed_no_signal(enabled)
 
 func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable,
-		damage_enabled: bool, on_damage_changed: Callable, challenge := false) -> void:
+		damage_enabled: bool, on_damage_changed: Callable, challenge := false,
+		on_lap_rank_changed: Callable = Callable()) -> void:
 	clear_overlay()
 	var content := _overlay_base("设置")
 	settings_open = true
@@ -531,6 +595,8 @@ func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_
 	else:
 		_damage_toggle = RaceUI.damage_toggle(damage_enabled, on_damage_changed)
 		content.add_child(_damage_toggle)
+	if on_lap_rank_changed.is_valid():
+		content.add_child(RaceUI.toggle("显示圈速排名", profile.show_lap_rank, on_lap_rank_changed))
 	content.add_child(RaceUI.percent_slider("音乐音量", profile.music_volume, on_music_volume))
 	if _practice:
 		_overlay_button(content, DriftTutorial.HELP, "drift_help")

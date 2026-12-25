@@ -311,6 +311,8 @@ func choose(event: String, value: Variant = null) -> void:
 			network.set_race_laps(int(value))
 		"body_damage":
 			profile.set_body_damage(bool(value))
+		"show_lap_rank":
+			profile.set_show_lap_rank(bool(value))
 		"room_damage":
 			if network.mode == RaceLan.Mode.HOST:
 				profile.set_body_damage(bool(value))

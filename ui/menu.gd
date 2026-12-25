@@ -713,6 +713,7 @@ func _settings() -> void:
 	if OS.has_feature("android"):
 		pane.add_child(RaceUI.steering_slider(profile.steering_sensitivity, profile.set_steering_sensitivity))
 	pane.add_child(RaceUI.damage_toggle(profile.body_damage, func(enabled: bool) -> void: action.emit("body_damage", enabled)))
+	pane.add_child(RaceUI.toggle("显示圈速排名", profile.show_lap_rank, func(enabled: bool) -> void: action.emit("show_lap_rank", enabled)))
 	var row := RaceUI.box_horizontal(8)
 	pane.add_child(row)
 	row.add_child(RaceUI.label("画质", 18))

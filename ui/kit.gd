@@ -227,6 +227,20 @@ static func space(parent: Container, amount := 1, horizontal := false, expand :=
 static func steering_slider(value: float, on_change: Callable) -> VBoxContainer:
 	return percent_slider("转向灵敏度", value, on_change, DriverProfile.STEERING_MIN, DriverProfile.STEERING_MAX)
 
+static func toggle(title: String, enabled: bool, on_change: Callable,
+		height := 40, font_size := 19) -> CheckButton:
+	var item := check_button()
+	item.text = title
+	item.button_pressed = enabled
+	item.disabled = not on_change.is_valid()
+	item.custom_minimum_size.y = height
+	item.add_theme_font_override("font", body_font())
+	item.add_theme_font_size_override("font_size", font_size)
+	if not item.disabled:
+		item.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		item.toggled.connect(on_change)
+	return item
+
 static func damage_toggle(enabled: bool, on_change: Callable) -> CheckButton:
 	var toggle := check_button()
 	toggle.text = "车身伤害" if on_change.is_valid() else "车身伤害（房主设置）"
@@ -330,3 +344,9 @@ static func card(parent: Control, rect: Rect2, offsets: Vector4, alpha := 0.87, 
 static func clock_label(seconds: float) -> String:
 	var hundredths := floori(seconds * 100)
 	return "%02d:%02d.%02d" % [hundredths / 6000, (hundredths / 100) % 60, hundredths % 100]
+
+## Godot's get_datetime_dict_from_unix_time returns UTC; add the system's
+## current UTC bias so record timestamps match the player's local clock.
+static func local_datetime_from_unix(unix_seconds: int) -> Dictionary:
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0))
+	return Time.get_datetime_dict_from_unix_time(unix_seconds + bias * 60)

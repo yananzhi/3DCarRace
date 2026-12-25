@@ -19,7 +19,7 @@ var rotors: Array[Node3D] = []
 var rates := PackedFloat32Array()
 
 
-func build(kit: Kit, ground: Callable) -> void:
+func build(kit: Kit, ground: Callable, sites := SITES, service_lanes := true) -> void:
 	var enamel := StandardMaterial3D.new()
 	enamel.vertex_color_use_as_albedo = true
 	enamel.roughness = 0.54
@@ -39,8 +39,8 @@ func build(kit: Kit, ground: Callable) -> void:
 	foot.radial_segments = 32
 	foot.rings = 0
 	foot.material = DuskLighting.material(Color("#bbb9aa"))
-	for i in SITES.size():
-		var site: Vector3 = SITES[i]
+	for i in sites.size():
+		var site: Vector3 = sites[i]
 		var base := kit.point(site.x, site.y)
 		base.y = ground.call(base.x, base.z)
 		var direction := Vector3(-0.78, 0, -0.63).rotated(Vector3.UP, 0.10 * sin(i * 1.72))
@@ -71,7 +71,7 @@ func build(kit: Kit, ground: Callable) -> void:
 		for j in 9:
 			var p := base + (Vector3.UP * (HEIGHT + 0.11) + face.x * 1.48 + face.z * (-3.35 + j * 0.28)) * scale_factor
 			kit.box(p, Vector3(0.06, 0.69, 0.12) * scale_factor, Color("#7e8b88"), face, "metal")
-		if site.y < 150:
+		if service_lanes and site.y < 150:
 			_service_lane(kit, ground, site)
 
 

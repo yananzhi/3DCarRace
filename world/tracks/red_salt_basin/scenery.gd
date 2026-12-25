@@ -2,13 +2,11 @@ extends RefCounted
 ## Salt beds, pumping works and mesas follow the existing track. The scenery has no physics.
 
 const SaltShader := preload("res://world/tracks/red_salt_basin/salt_flat.gdshader")
-const SkyShader := preload("res://world/tracks/red_salt_basin/basin_sky.gdshader")
 const MesaShader := preload("res://world/tracks/red_salt_basin/mesa.gdshader")
-const BaseShoulderShader := preload("res://world/tracks/twilight_ridge/twilight_dirt.gdshader")
-const CLOUDS := preload("res://world/tracks/solana_strait/trade_clouds.png")
-const CLIFF := preload("res://world/tracks/solana_strait/cliff_face.jpg")
+const Geology := preload("res://world/drylands/geology.gd")
+const SKY := preload("res://world/tracks/red_salt_basin/horizon.jpg")
 const DISPLAY_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
-const SUN := Vector3(-0.61, 0.39, -0.69)
+const SUN := Vector3(0.75, 0.235, -0.66)
 
 var _track: RaceTrack
 var _root: Node3D
@@ -41,9 +39,7 @@ func build(track: RaceTrack, quality: int) -> void:
 	_glass = _material(Color("#526867"), 0.32)
 	_gravel = _material(Color.WHITE)
 	_gravel.vertex_color_use_as_albedo = true
-	_mesa = ShaderMaterial.new()
-	_mesa.shader = MesaShader
-	_mesa.set_shader_parameter("rock_face", CLIFF)
+	_mesa = Geology.material(MesaShader, quality)
 
 	_light()
 	_ground()
@@ -55,45 +51,19 @@ func build(track: RaceTrack, quality: int) -> void:
 	_salt_works()
 	_outfall()
 	_horizon()
+	_crystal_yards()
 	_roadside()
 
 
 func _light() -> void:
-	var atmosphere := ShaderMaterial.new()
-	atmosphere.shader = SkyShader
-	atmosphere.set_shader_parameter("cloud_bank", CLOUDS)
-	atmosphere.set_shader_parameter("sun_direction", SUN.normalized())
-	for child in _track.get_children():
-		if child is WorldEnvironment:
-			var air: Environment = child.environment
-			air.sky.sky_material = atmosphere
-			air.ambient_light_color = Color("#bed4da")
-			air.ambient_light_energy = 0.46
-			air.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-			air.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-			air.fog_density = 0.00079
-			air.fog_light_color = Color("#a8b4b9")
-			air.fog_sun_scatter = 0.08
-			air.fog_sky_affect = 0.0
-		elif child is DirectionalLight3D:
-			child.basis = Basis.looking_at(-SUN.normalized(), Vector3.UP)
-			child.light_color = Color("#ffedcd")
-			child.light_energy = 0.82
-			child.directional_shadow_max_distance = 182.0 if _quality > 0 else 65.0
-			child.directional_shadow_blend_splits = true
+	const Daylight := preload("res://world/drylands/daylight.gd")
+	Daylight.light(_track, SKY, SUN, Color("#ffddbf"), 1.02, Color("#bbbfdd"), Color("#cf9f9c"), 0.00084)
 
 
 func _ground() -> void:
 	var mesh := PlaneMesh.new()
 	mesh.size = Vector2(5700, 5700)
 	_mesh(_root, "SaltFlat", mesh, _salt_surface(), Vector3(310, -0.31, 370), false)
-	var shoulder := _salt_surface()
-	shoulder.set_shader_parameter("shoulder", true)
-	for child in _track.get_children():
-		if child is MeshInstance3D:
-			var material := child.material_override as ShaderMaterial
-			if material and material.shader == BaseShoulderShader:
-				child.material_override = shoulder
 
 
 func _salt_surface() -> ShaderMaterial:
@@ -101,6 +71,7 @@ func _salt_surface() -> ShaderMaterial:
 	surface.shader = SaltShader
 	surface.set_shader_parameter("fine_detail", _quality > 0 and not OS.has_feature("android"))
 	surface.set_shader_parameter("sun_direction", SUN.normalized())
+	surface.set_shader_parameter("sky_map", SKY)
 	return surface
 
 
@@ -322,7 +293,8 @@ func _horizon() -> void:
 		[Vector3(-558, -0.31, -49), Vector2(148, 128), 86.0, 72],
 	]
 	for entry in ridges:
-		_landform(_root, entry[0], entry[1], entry[2], 0, entry[3])
+		var size: float = entry[2] * (0.85 + 0.33 * sin(float(entry[3])))
+		_landform(_root, entry[0], entry[1], size, 0, entry[3])
 
 
 func _landform(parent: Node3D, at: Vector3, extent: Vector2, height: float, kind: int, seed: int) -> void:
@@ -330,7 +302,7 @@ func _landform(parent: Node3D, at: Vector3, extent: Vector2, height: float, kind
 	random.seed = seed
 	var form := SurfaceTool.new()
 	form.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sides := 38 if _quality > 0 else 22
+	var sides := 59 if _quality > 0 else 32
 	var levels := [0.0, 0.16, 0.34, 0.48, 0.58, 0.76, 0.86, 1.0]
 	var radius := [1.0, 0.84, 0.62, 0.55, 0.51, 0.48, 0.385, 0.365]
 	var strata := [Color("#73402f"), Color("#925238"), Color("#976247"), Color("#9e6c50"),
@@ -386,6 +358,33 @@ func _landform(parent: Node3D, at: Vector3, extent: Vector2, height: float, kind
 	_mesh(parent, "Mesa" if kind == 0 else "SaltPile", form.commit(), _mesa if kind == 0 else _gravel, at, kind != 0)
 
 
+func _crystal_yards() -> void:
+	# Harvest piles along the dry shore and a raised loading belt at each collection pad.
+	var id := 0
+	for site: Vector2 in [Vector2(255, 54), Vector2(705, -58), Vector2(1354, -63),
+			Vector2(2138, 55), Vector2(2505, -51), Vector2(3208, -55), Vector2(3614, 62)]:
+		var center := _road(site.x, site.y)
+		if _clearance(center) < 45.0:
+			continue
+		var yard := _site("SaltHarvest", site.x, site.y)
+		_box(_concrete, Vector3(0, -0.23, 0), Vector3(52.0, 0.55, 26.0))
+		for i in 3:
+			var span := 7.9 + 2.6 * sin(i * 2.4 + id)
+			_landform(yard, Vector3(i * 15 - 15, -0.03, -2.5), Vector2(span * 1.27, span),
+				span * 0.78, 1, 573 + id * 5 + i)
+		var a := Vector3(-22, 1, 9)
+		var b := Vector3(5, 11, 0)
+		_cylinder(_iron, a, b, 0.66)
+		_cylinder(_roof, a + Vector3.UP, b + Vector3.UP, 0.48)
+		for i in 9:
+			var mid := a.lerp(b, i / 8.0)
+			_cylinder(_pipe, mid, mid + Vector3.UP, 0.13)
+		for side: float in [-1, 1]:
+			_cylinder(_iron, b, Vector3(4, 0, 7 + side * 3), 0.21)
+		_flush(yard)
+		id += 1
+
+
 func _roadside() -> void:
 	var row := Node3D.new()
 	row.name = "RoadsideUtilities"
@@ -400,7 +399,7 @@ func _roadside() -> void:
 		if _clearance(p) < 14.3:
 			continue
 		var right := _track.forward_at(meter).cross(Vector3.UP)
-		_cylinder(_iron, p + Vector3.DOWN * 0.16, p + Vector3.UP * 6.55, 0.20)
+		_cylinder(_iron, p + Vector3.DOWN * 0.40, p + Vector3.UP * 6.55, 0.20)
 		_cylinder(_shade, p + Vector3.UP * 5.86 - right * 1.03, p + Vector3.UP * 5.86 + right * 1.03, 0.10)
 		for arm in [-0.78, 0.0, 0.78]:
 			var insulator := p + Vector3.UP * 5.86 + float(arm) * right
