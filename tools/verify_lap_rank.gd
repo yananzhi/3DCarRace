@@ -588,6 +588,21 @@ func _profile_checks() -> void:
 	var backup := _backup(PROFILE_PATH)
 	var p := DriverProfile.new()
 	p.load_local()
+	var store := ReplayStore.new()
+	store.set_root_for_test(ROOT)
+	_wipe_root()
+	_expect(_seed_lap(store, "profile_best", {"track": "twilight_ridge",
+		"car": "yangwang_u9x", "official_ms": 20013}),
+		"seed saved official local best lap")
+	p.laps = {"yangwang_u9x": 20.061041916887007}
+	p.reconcile_laps(store)
+	_expect(roundi(p.best_lap("twilight_ridge", "yangwang_u9x") * 1000.0) == 20013,
+		"reconcile stale profile best from faster official replay lap")
+	p.record_lap("twilight_ridge", "yangwang_u9x", 20.014)
+	_expect(roundi(p.best_lap("twilight_ridge", "yangwang_u9x") * 1000.0) == 20013,
+		"millisecond precision keeps faster best when later lap is slower")
+	_expect(p.best_lap("twilight_ridge", "luce_spider") == 0.0,
+		"best lap reconciliation remains scoped to the recorded car")
 	var original := p.show_lap_rank
 	p.set_show_lap_rank(not original)
 	p.save_local()

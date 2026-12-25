@@ -596,9 +596,11 @@ func _step_authority() -> void:
 	_record_ai_reference_laps()
 	if is_practice:
 		var me: RacerSim.Car = cars[id]
-		if me.best_lap > 0.0 and me.best_lap != _saved_best:
-			_saved_best = me.best_lap
-			profile.record_lap(track_spec.record_id(), me.spec.id, me.best_lap)
+		var best_ms := roundi(me.best_lap * 1000.0)
+		var saved_best_ms := roundi(profile.best_lap(track_spec.record_id(), me.spec.id) * 1000.0)
+		if best_ms > 0 and (saved_best_ms == 0 or best_ms < saved_best_ms):
+			profile.record_lap(track_spec.record_id(), me.spec.id, float(best_ms) / 1000.0)
+			_saved_best = float(best_ms) / 1000.0
 	else:
 		_advance_finish()
 

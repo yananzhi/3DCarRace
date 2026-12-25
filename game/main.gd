@@ -46,6 +46,7 @@ func _ready() -> void:
 	replay_settings.load_local()
 	shadow_lap_id = replay_settings.shadow_lap_id
 	profile.load_local()
+	profile.reconcile_laps(replay_store)
 	preview_car = CarCatalog.get_car(profile.car_id)
 	profile.car_id = preview_car.id
 	# Leave headroom when music and race effects peak together.
