@@ -9,7 +9,8 @@ from mathutils import Vector
 OUT = Path(__file__).resolve().parents[1]
 AXLE = 1.425
 TIRE_RADIUS = 0.334
-TRACK_HALF = 0.796
+TRACK_HALF = 0.808
+OUTLET_X, OUTLET_Y, OUTLET_Z = .600, .298, 2.352
 
 
 def mix(a, b, t):
@@ -76,10 +77,11 @@ def make_material(name, rgb, metal, roughness, emission=0.0):
 
 def palette():
     definitions = {
-        "paint": ("Reiz Bodycoat X130", (.31, .32, .34), .34, .32),
+        "paint": ("Reiz Bodycoat X130", (.282, .012, .025), .41, .245),
         "trim": ("Graphite Interior", (.023,.029,.034), .02,.82),
         "glass": ("Deep Blue Gray Glazing", (.016, .024, .032), .29, .16),
         "black": ("Grille and ABS", (.011, .015, .022), .10, .67),
+        "shadow": ("Intake and exhaust interior", (.0018, .0022, .003), .0, .96),
         "seam": ("Weatherstrip", (.051, .053, .058), .08, .63),
         "chrome": ("Satin Nickel and Polished Trim", (.53, .58, .67), .78, .22),
         "white_lamp": ("Reiz Headlamp Accent", (.74, .86, 1.0), .18, .28, .19),
@@ -87,7 +89,7 @@ def palette():
         "red": ("Red Acrylic", (.32, .015, .021), .22, .29),
         "red_lamp": ("Reiz Stop Light", (.76, .034, .042), .26, .29, .08),
         "tire": ("Tire Rubber", (.009, .010, .014), 0.0, .86),
-        "alloy": ("Split Spoke Alloy", (.16, .17, .19), .73, .23),
+        "alloy": ("Champagne Alloy", (.62, .35, .12), .78, .24),
         "rotor": ("Brake Disc", (.16, .18, .21), .64, .42),
         "plate": ("Plate Ivory", (.75, .72, .63), .08, .53),
         "caliper": ("Brake Caliper", (.56, .033, .014), .32, .53),
@@ -177,7 +179,7 @@ def tube(panel, material, points, radius, closed=False, count=6):
         prior = points[i-1] if closed or i else point
         later = points[(i+1) % len(points)] if closed or i + 1 < len(points) else point
         tangent = (later - prior).normalized()
-        if axis is None:
+        if axis is None or abs(axis.dot(tangent)) > .99:
             axis = Vector((0, 1, 0)) if abs(tangent.y) < .88 else Vector((0, 0, 1))
         side = tangent.cross(axis).normalized()
         axis = side.cross(tangent).normalized()
@@ -197,10 +199,10 @@ SECTIONS = [
 ]
 # Fraction of shoulder height and rolling offset across the doors.
 FLANK = [
-    (.00,-.084), (.19,-.062), (.225,-.039), (.25,-.032), (.268,-.033),
-    (.286,-.046), (.304,-.046), (.35,-.035), (.47,-.017), (.60,-.006),
-    (.72,.001), (.805,.002), (.858,.000), (.90,-.005), (.915,-.007),
-    (.938,-.014), (.960,-.029), (.967,-.033), (.987,-.041), (1.,-.055)
+    (.00,-.056), (.19,-.012), (.225,.004), (.25,.003), (.268,-.001),
+    (.286,-.022), (.304,-.031), (.35,-.036), (.47,-.024), (.60,-.008),
+    (.72,.001), (.805,.006), (.858,.009), (.90,.003), (.915,-.004),
+    (.938,-.017), (.960,-.028), (.967,-.032), (.987,-.041), (1.,-.055)
 ]
 JOINS = (-1.84, 1.94)
 
@@ -212,7 +214,7 @@ def flank(z, y):
     flare = 1 - ease((radius-.38)/.19)
     offset = interpolate(FLANK, t)[0]
     shoulder = 1 - ease((t-.87)/.115)
-    return w + offset + shoulder*flare*(.010 - .64*offset)
+    return w + offset + shoulder*flare*(.023 - .75*offset)
 
 
 def side_point(z, y, s, offset=0):
@@ -232,13 +234,15 @@ def deck(x, z):
     return mix(c, h, u**2.45) + fold*ease((-.71-z)/.32)*ease((1-u)/.115)
 
 
+def bands(z):
+    h = belt_y(z)
+    return [.20,.228,.253,.27,.29,.32,.36,.49,.61,.694,.749] + [
+        mix(.749,h,t) for t in [.24,.48,.61,.70,.79,.86,.935,1.]]
+
+
 def side_panels(body, fine):
     # A turned hem at the opening, a narrow bevel and a broad transition
     # into the shoulder. Straight vertical bands resume above the wheel.
-    def bands(z):
-        h = belt_y(z)
-        return [.20,.228,.253,.27,.29,.32,.36,.49,.61,.694,.749] + [
-            mix(.749,h,t) for t in [.24,.48,.61,.70,.79,.86,.935,1.]]
 
     for s in (-1,1):
         for lo,hi,count in [(JOINS[0],-AXLE-.415,1),(-AXLE+.415,AXLE-.415,36),
@@ -261,13 +265,13 @@ def side_panels(body, fine):
             for z,y in edge:
                 dz,dy = z-axle,y-.342
                 length = sqrt(dz**2+max(0,dy)**2)
-                z0 = axle+dz*.371/length
+                z0 = axle+dz*.354/length
                 y0 = .342+dy*.368/length if dy>=0 else y
                 x = flank(z0,y0)
                 opening.append([(s*x,y0,z0),(s*(x-.012),y0,z0),
-                                (s*.611,y0,z0),(s*.608,.17,z0)])
+                                (s*.611,y0,z0),(s*.608,.195,z0)])
                 row = []
-                for t,proud in [(0,0),(.19,.004),(.51,.003),(1,0)]:
+                for t,proud in [(0,0),(.13,.005),(.31,.006),(.63,.002),(1,0)]:
                     row.append(side_point(mix(z0,z,t),mix(y0,y,t),s,proud))
                 rows.append(row)
             body.grid(rows,"paint",reverse=s>0)
@@ -276,18 +280,18 @@ def side_panels(body, fine):
             body.grid([[side_point(z,y,s) for y in bands(z)[10:]] for z in top],
                       "paint",reverse=s>0)
 
-        sill = steps(JOINS[0],JOINS[1],40 if fine else 18)
-        body.grid([[(s*.61,.172,z), (s*.72,.179,z), side_point(z,.20,s)] for z in sill
-                   if -1.051 < z < 1.051], "black",reverse=s>0)
+        sill = steps(-AXLE+.354,AXLE-.354,30 if fine else 14)
+        body.grid([[(s*.61,.172,z), (s*.907,.174,z), (s*.908,.188,z),
+                    side_point(z,.20,s)] for z in sill], "black",reverse=s>0)
     body.grid([[(-.62,.17,z),(.62,.17,z)] for z in JOINS],"black",reverse=True)
 
 
 # Developed bumper sections: arc distance from centre, width, longitudinal
 # reach and fold into the upper surface. Lamps use the same coordinates.
 NOSE = [
-    (0,0,2.309,.674), (.23,.230,2.301,.672), (.46,.457,2.276,.689),
-    (.61,.598,2.233,.721), (.74,.714,2.173,.759), (.85,.794,2.096,.795),
-    (.94,.819,2.014,.828), (1.02,.827,1.936,.844), (1.116,.827,1.84,.854)
+    (0,0,2.305,.707), (.23,.230,2.296,.704), (.46,.457,2.268,.707),
+    (.61,.601,2.226,.729), (.74,.719,2.166,.766), (.85,.789,2.096,.800),
+    (.94,.813,2.014,.830), (1.02,.821,1.936,.846), (1.116,.827,1.84,.854)
 ]
 TAIL = [
     (0,0,2.395,1.028), (.28,.280,2.391,1.024), (.50,.498,2.373,1.015),
@@ -297,12 +301,13 @@ TAIL = [
 # Vertical sections across the bumper, in metres of overhang relative to
 # the bonnet / boot edge. Positive is outward from the car.
 BOW = [
-    (.17,-.057), (.202,-.015), (.225,.013), (.246,.014), (.274,-.005),
-    (.34,-.019), (.397,-.010), (.469,.013), (.506,.022), (.533,.019),
-    (.558,.008), (.600,-.002), (.655,-.006), (.675,0), (.807,-.032)
+    (.17,-.020), (.20,.036), (.219,.039), (.238,.026), (.257,-.003),
+    (.34,-.024), (.397,-.018), (.447,.003), (.473,.016), (.506,.022),
+    (.533,.019), (.558,.008), (.600,-.002), (.655,-.006), (.707,0), (.84,-.020)
 ]
 STERN = [
-    (.175,-.140), (.209,-.102), (.265,-.067), (.322,-.037), (.389,-.012),
+    (.175,-.095), (.20,-.052), (.234,-.033), (.270,-.019), (.314,-.013),
+    (.356,-.009), (.375,-.005), (.394,.005), (.409,.014),
     (.494,.026), (.557,.034), (.593,.031), (.620,.023), (.633,.013),
     (.642,.010), (.72,.006), (.828,.002), (.93,.002), (.991,.01), (1.028,0)
 ]
@@ -325,12 +330,15 @@ class End:
         # From the central face into the returns beside the wheel opening.
         dz = interpolate(self.section,y)[0]
         if self.rear:
-            pocket = (1-ease((a-.236-(y-.65)*.98)/.094))*ease((y-.654)/.045)*(1-ease((y-.864)/.034))
-            dz -= .049*pocket
-            dz -= .040*ease((.403-y)/.086)*bell((a-.682)/.124)
+            pocket = (1-ease((a-.188)/.076))*ease((y-.632)/.04)*(1-ease((y-.806)/.05))
+            dz -= .035*pocket
+            # Scallop the bottom valance around each outlet. Keep a flat dark
+            # recess behind the bore even at the coarser racing resolution.
+            radius = ((x-OUTLET_X)/.106)**2 + ((y-OUTLET_Y)/.075)**2
+            dz -= .074*(1-ease((radius-.56)/.82))
         else:
-            dz -= .033*ease((a-.508)/.24)*bell((y-.345)/.099)
-            dz += .017*bell((a-.43-(.478-y)*.85)/.093)*bell((y-.39)/.152)
+            dz -= .018*ease((a-.44)/.24)*bell((y-.345)/.099)
+            dz += .035*bell((a-.65-(.485-y)*.78)/.087)*bell((y-.36)/.158)
         x += corner*(flank(self.join,y*belt_y(self.join)/h) - self.curve[-1][1])
         z += dz*(1-corner)
         x += lift*corner
@@ -357,15 +365,34 @@ class End:
 
     def build(self, body, fine):
         knots = [v[0] for v in self.curve]
+        if self.rear:
+            knots = sorted(knots + [.55,.61,.715])
         half = sample(knots,5 if fine else 3)
         angles = [-a for a in reversed(half[1:])] + half
         levels = [v[0] for v in self.section if .20 < v[0] < self.curve[0][3]]
         rows = []
         for u in angles:
             h = self.edge(u)[1]
-            heights = [.20] + levels + steps(levels[-1],h,5)[1:]
+            heights = [.20] + levels + steps(levels[-1],h,6)[1:]
+            if self.rear:
+                # Taper the insert into the body colour around each corner.
+                drop = .181*ease((abs(u)-.71)/.19)
+                heights = [y-drop*min(1,(y-.20)/.194)*(1-ease((y-.394)/.1))
+                           for y in heights]
+            # End each return on the same polyline as the adjacent fender.
+            # The black insert tapers away below the first side crease.
+            fender = bands(self.join)
+            if self.rear:
+                fender = steps(.20,.228,len(heights)-len(fender)+1)[:-1]+fender[1:]
+            t = ease((abs(u)-.93)/(self.length-.93))
+            heights = [mix(y,v,t) for y,v in zip(heights,fender,strict=True)]
             rows.append([self(u,y) for y in heights])
-        body.grid(rows,"paint",reverse=not self.rear)
+        if self.rear:
+            split = levels.index(.394)+1
+            body.grid([r[:split+1] for r in rows],"black")
+            body.grid([r[split:] for r in rows],"paint")
+        else:
+            body.grid(rows,"paint",reverse=True)
         body.grid([[row[0],(row[0][0]*.765,.17,self.join)] for row in rows],
                   "black",reverse=self.rear)
         body.grid([[self.top(u,t) for u in angles] for t in steps(0,1,13 if fine else 7)],
@@ -394,15 +421,15 @@ def build_deck(body, fine):
 # well behind the small fixed light in the rear door.
 ROOF = [
     (COWL,.984,.937), (-.778,1.049,1.00), (-.550,1.199,1.150),
-    (-.305,1.338,1.286), (-.173,1.391,1.340), (.025,1.431,1.380),
-    (.255,1.445,1.394), (.535,1.438,1.385), (.794,1.402,1.351),
-    (1.020,1.343,1.286), (1.295,1.241,1.185), (1.625,1.114,1.066),
+    (-.305,1.353,1.318), (-.173,1.404,1.360), (.025,1.434,1.392),
+    (.255,1.451,1.410), (.535,1.449,1.418), (.690,1.442,1.416),
+    (.855,1.410,1.375), (1.020,1.347,1.294), (1.295,1.241,1.185), (1.625,1.114,1.066),
     (SHELF,1.06,1.001)
 ]
 DAYLIGHT = [
-    (-.778,.016), (-.701,.064), (-.488,.189), (-.310,.277),
-    (-.159,.335), (.020,.362), (.23,.368), (.505,.347),
-    (.752,.312), (.902,.263), (1.088,.151), (1.284,.013)
+    (-.778,.016), (-.701,.064), (-.488,.193), (-.310,.287),
+    (-.159,.348), (.020,.377), (.23,.390), (.505,.379),
+    (.752,.350), (.902,.290), (1.088,.157), (1.284,.013)
 ]
 
 
@@ -528,17 +555,17 @@ def side_trim(shell, fine):
              (1.117,.641),(1.034,.516),(.962,.338),(.902,.294)],
             [(-.788,.292),(-.356,.289),(.279,.294),(.71,.298),(.902,.294)],
         ]:
-            stroke(shell,"seam",path(line,8 if fine else 4),surface,.0032,.002,count=5)
+            stroke(shell,"seam",path(line,8 if fine else 4),surface,.0026,.005,count=5)
         band(shell,"chrome",surface,[(-.902,.213,.214),(-.852,.214,.239),
              (-.758,.214,.244),(.785,.219,.246),(.881,.219,.237),(.938,.218,.219)],
              .011,s>0,6 if fine else 3,.003)
-        for z,y in [(.114,.837),(1.127,.872)]:
-            ellipse_mesh(shell,"seam",surface(z,y,-.007),(.013,.048,.091),18,8)
+        for z,y in [(.114,.862),(1.127,.892)]:
+            ellipse_mesh(shell,"seam",surface(z,y,-.007),(.011,.028,.074),18,8)
             handle = [(-.119,-.010,.008),(-.103,-.017,.017),(-.055,-.013,.016),
                       (.061,-.013,.016),(.109,-.017,.017),(.121,-.009,.009)]
-            band(shell,"chrome",surface,[(z+a,y+b,y+c) for a,b,c in handle],.013,s>0,2,.009)
+            band(shell,"chrome",surface,[(z+a,y+b,y+c) for a,b,c in handle],.008,s>0,2,.009)
             if fine:
-                stroke(shell,"black",[(z+.067,y-.012),(z+.067,y+.016)],surface,.002,.023)
+                stroke(shell,"black",[(z+.067,y-.012),(z+.067,y+.016)],surface,.002,.017)
 
 
         if fine and s<0:
@@ -586,47 +613,50 @@ def both(half):
 
 
 def mark_x(shell, project):
-    # Keep the original 174 mm X, with the two expanding chamfered tips,
-    # dark outline and polished inset. The nose now curves underneath it.
-    for layer,key,lift in [(1.18,"black",.044),(1.0,"chrome",.050),(.70,"clear",.053)]:
+    # Chamfered X with bright edges and a satin centre.
+    for layer,key,lift in [(1.20,"shadow",.024),(1.0,"chrome",.029),(.68,"clear",.032)]:
         for s in (-1,1):
-            part = [(-.087,.058),(-.048,.057),(.085,-.057),(.048,-.057)]
-            pts = [project(x*layer,.603+s*y*layer,lift) for x,y in part]
+            part = [(-.078,.044),(-.047,.043),(.078,-.044),(.047,-.043)]
+            pts = [project(x*layer,.615+s*y*layer,lift) for x,y in part]
             shell.add(pts,[(0,1,2,3)],key,False,reverse=s<0)
 
 
 def front_details(shell, p, fine):
-    # Upper grille: top blade against the bonnet, then a pair of dropped
-    # chrome wings wrapping from the badge into each lamp.
-    grille = [(0,.474,.675),(.159,.475,.673),(.199,.482,.673),(.276,.521,.674),
-              (.346,.552,.679),(.419,.561,.687),(.494,.573,.694)]
-    band(shell,"black",p,both(grille),.007,True,4 if fine else 2,.002)
-    band(shell,"chrome",p,both([(x,y-.003,y+.019) for x,y,_ in grille]),
-         .019,True,3,.006)
-    band(shell,"chrome",p,both([(x,h-.019,h) for x,_,h in grille]),
-         .015,True,3,.005)
-    for y,width in [(.513,.211),(.554,.303),(.596,.448),(.638,.438)]:
-        stroke(shell,"seam",[(x,y) for x in steps(-width,width,12)],p,.004,.014,count=4)
-        if fine:
-            for i in range(-int(width/.049),int(width/.049)+1):
-                x = i*.049
-                stroke(shell,"rotor",[(x+.008,y+.012),(x-.011,y),(x+.008,y-.011)],
-                       p,.0028,.018,count=4)
-    lower = [(0,.207,.429),(.24,.208,.428),(.315,.222,.427),(.355,.232,.418),
-             (.411,.236,.378),(.508,.233,.289),(.557,.228,.231)]
-    band(shell,"black",p,both(lower),.012,True,5 if fine else 3,.002)
-    band(shell,"chrome",p,both([(x,y+.001,y+.017) for x,y,_ in lower]),.023,True,4,.004)
-    stroke(shell,"seam",[(x,interpolate(lower,abs(x))[1]) for x in steps(-.552,.552,36)],p,.007,.022)
-    for y,w in [(.258,.517),(.291,.476),(.324,.437),(.357,.396),(.390,.352)]:
-        stroke(shell,"seam",[(x,y) for x in steps(-w,w,20)],p,.004,.017,count=4)
-        if fine:
-            for i in range(-int(w/.055),int(w/.055)+1):
-                x = i*.055
-                stroke(shell,"seam",[(x-.024,y),(x,y+.016),(x+.024,y)],p,.002,.017,count=3)
+    n = 4 if fine else 2
+    # Shallow upper grille and a continuous lower opening between the
+    # chrome corner blades. Keep the painted bridge beneath the X badge.
+    grille = [(0,.548,.704),(.105,.550,.702),(.176,.588,.702),
+              (.268,.600,.700),(.40,.609,.699),(.507,.631,.693)]
+    band(shell,"shadow",p,both(grille),.008,True,n,.002)
+    band(shell,"chrome",p,both([(x,h-.012,h+.002) for x,_,h in grille[:-1]]),
+         .012,True,n,.006)
+    for i in range(-12,13):
+        u = i*.035
+        lo,hi = interpolate(grille,abs(u))
+        stroke(shell,"black",[(u,lo+.008),(u*.96,hi-.023)],p,.004,.013,count=4)
+    mark_x(shell,p)
+
+    lower = [(0,.239,.439),(.235,.241,.445),(.445,.245,.476),(.568,.240,.493),
+             (.635,.236,.489),(.695,.231,.448),(.768,.228,.343),(.834,.226,.246)]
+    band(shell,"shadow",p,both(lower),.010,True,n,.002)
+    # Vane crests follow the bumper so they never cross the painted bridge.
+    for y,w in [(.275,.59),(.316,.705),(.357,.73),(.399,.70)]:
+        stroke(shell,"black",[(x,y+.027*(x/w)**2) for x in steps(-w,w,36 if fine else 18)],
+               p,.004,.018,count=4)
+    if fine:
+        for i in range(-17,18):
+            x = i*.038
+            stroke(shell,"black",[(x,y) for y in steps(.26,.394,5)],p,.002,.015,count=3)
+
+    # A thin projecting splitter turns back into the bumper at both ends.
+    lip = []
+    for u in steps(-1.114,1.114,80 if fine else 44):
+        reach = (.053+.036*ease((abs(u)-.42)/.30))*(1-ease((abs(u)-.845)/.27))
+        lip.append([p(u,.21,-.025),p(u,.196,reach),p(u,.169,reach),p(u,.17,-.050)])
+    shell.grid(lip,"black",False)
     for s in (-1,1):
         headlamp(shell,p,s,fine)
-    mark_x(shell,p)
-    number_plate(shell,p,.339,fine)
+    number_plate(shell,p,.352,fine)
 
 
 def headlamp(shell, p, s, fine):
@@ -637,41 +667,36 @@ def headlamp(shell, p, s, fine):
     def line(mat,points,radius,lift):
         stroke(shell,mat,path(points,4 if fine else 2),local,radius,lift,count=5)
 
-    # Lightning-shaped inner notch and the long, swept-back outer tip.
-    upper = [(.425,.58,.584),(.495,.582,.682),(.62,.593,.711),
-             (.752,.606,.75),(.852,.626,.782),(.927,.689,.79),(.942,.764,.771)]
-    lower = [(.544,.532,.534),(.608,.54,.590),(.7,.556,.619),
-             (.799,.579,.641),(.863,.62,.645)]
-    part("black",upper,.015)
-    part("black",lower,.016)
-
-
-    part("clear",[(.444,.59,.591),(.5,.591,.668),(.625,.608,.696),(.74,.617,.732),
-                  (.852,.641,.771),(.916,.70,.779),(.935,.766,.767)],.022,.006)
-    part("clear",[(.561,.541,.542),(.633,.552,.62),(.725,.573,.642),
-                  (.803,.595,.659),(.858,.637,.666)],.023,.005)
-    part("chrome",[(.452,.59,.594),(.513,.596,.65),(.612,.608,.669),(.642,.623,.652)],.035,.003)
-    line("chrome",[(.431,.58),(.528,.587),(.612,.599)],.006,.032)
-    line("white_lamp",[(.581,.552),(.68,.57),(.798,.601),(.849,.644),(.875,.728)],.007,.036)
-    line("chrome",[(.49,.681),(.62,.708),(.756,.742),(.852,.777),(.922,.786)],.007,.028)
-    for r,key,lift in [(.064,"chrome",.033),(.056,"black",.039),(.049,"rotor",.044),
-                       (.042,"glass",.05),(.035,"clear",.055),(.025,"white_lamp",.060)]:
-        circle(shell,key,p,s*.75,.667,1.32*r,r,lift,28 if fine else 14,.003)
-    if fine:
-        for j in range(6):
-            u = .507+.017*j
-            line("plate",[(u,.603+(u-.51)*.105),(u+.019,.649+(u-.51)*.177)],.0028,.041)
-        washer = [(.636,.482),(.64,.508),(.717,.522),(.73,.516),
-                  (.727,.485),(.651,.47),(.636,.482)]
-        line("seam",washer,.002,.004)
-    # Deep triangular corner vent and recessed fog lamp.
-    part("black",[(.542,.332,.334),(.638,.277,.373),(.69,.265,.397),
-                  (.816,.27,.453),(.845,.288,.456),(.852,.367,.41)],.012,.003)
-    line("seam",[(.586,.349),(.686,.393),(.787,.436),(.838,.45)],.005,.022)
-    line("seam",[(.568,.325),(.67,.288),(.791,.293)],.005,.024)
-    for r,key,lift in [(.051,"seam",.024),(.042,"chrome",.031),(.035,"glass",.039),
-                       (.029,"clear",.043),(.021,"plate",.051)]:
-        circle(shell,key,p,s*.763,.348,1.41*r,r,lift,20 if fine else 12,.003)
+    # Swept Z profile: the thin inboard point overlaps the grille, then
+    # doubles back underneath the three projectors to form a second point.
+    upper = [(.367,.607,.609),(.466,.619,.673),(.554,.620,.709),
+             (.694,.611,.744),(.827,.633,.782),(.934,.694,.813),
+             (1.006,.762,.824),(1.061,.817,.818)]
+    lower = [(.437,.551,.553),(.539,.570,.615),(.605,.588,.643),
+             (.746,.608,.656),(.85,.649,.668),(.922,.693,.701)]
+    part("black",upper,.008,.002)
+    part("black",lower,.009,.002)
+    part("clear",[(.401,.613,.616),(.477,.626,.659),(.546,.631,.69),
+                  (.612,.645,.685),(.676,.679,.680)],.013,.002)
+    part("clear",[(.453,.558,.560),(.541,.578,.602),(.61,.595,.631),
+                  (.65,.603,.610)],.016,.002)
+    part("white_lamp",[(.426,.648,.650),(.535,.678,.702),(.674,.713,.733),
+                       (.826,.752,.775),(.989,.800,.813),(1.039,.815,.816)],.014,.002)
+    line("white_lamp",[(.473,.567),(.679,.604),(.793,.632),(.912,.692),(.987,.798)],.007,.016)
+    line("chrome",[(.411,.612),(.53,.63),(.569,.634),(.535,.60),(.452,.556)],.003,.019)
+    for u,y,rx,ry in [(.627,.655,.037,.035),(.724,.674,.045,.041),(.82,.698,.044,.039)]:
+        for size,mat,lift,dome in [(1,"clear",.016,.002),(.87,"glass",.020,.003),
+                                   (.63,"rotor",.024,.002),(.26,"white_lamp",.027,.002)]:
+            circle(shell,mat,p,s*u,y,rx*size,ry*size,lift,16 if fine else 10,dome)
+        if fine:
+            circle(shell,"plate",p,s*(u+.012),y+.013,.009,.004,.030,10)
+            line("chrome",[(u-rx*.81,y-ry*.46),(u,y-ry*.93),(u+rx*.81,y-ry*.46)],.003,.022)
+    # Hooked chrome corner surround and a small fog light tucked into the lip.
+    line("chrome",[(.433,.503),(.56,.51),(.644,.508),(.707,.474),
+                   (.795,.348),(.856,.242),(.843,.224),(.677,.220),(.582,.219)],.012,.023)
+    line("paint",[(.537,.231),(.577,.241),(.653,.295),(.738,.319)],.010,.025)
+    for r,mat,lift in [(.030,"rotor",.023),(.024,"glass",.031),(.018,"clear",.039)]:
+        circle(shell,mat,p,s*.748,.277,1.39*r,r,lift,16 if fine else 10,.003)
 
 
 
@@ -689,61 +714,84 @@ def face_text(panel, content, center, y, height, projection, material="chrome", 
     start = center - (len(content) - .33) * width * .5
     for i, char in enumerate(content):
         for line in LETTERS[char]:
-            stroke(panel, material, [(start + width * i + height * x, y + height * (v - .5))
-                                      for x, v in line], projection, height * .065, lift, count=4)
+            for a,b in zip(line,line[1:]):
+                stroke(panel, material, [(start + width * i + height * x, y + height * (v - .5))
+                                          for x, v in (a,b)], projection, height * .065, lift, count=6)
 
 
 def number_plate(panel, project, y, fine):
-    for w,h,mat,lift in [(.218,.079,"black",.045),(.211,.071,"plate",.049)]:
-        panel.grid([[(x,v,project(0,y,lift)[2]) for x in (-w,w)]
-                    for v in [y-h,y+h]],mat,reverse=not project.flip)
-
+    # Keep the frame and lettering planar across the bumper recess.
+    d = project.d
+    z = project(0,.65 if project.rear else .24)[2] + d*.006
     def plate(x,v,lift):
-        return (-x if project.flip else x),v,project(0,y,lift)[2]
-    face_text(panel,"REIZ",0,y,.068,plate,"black",.051)
+        return (d*x,v,z+d*lift)
+
+    def rim(w,h,lift):
+        return [plate(w*i,y+h*j,lift) for i,j in [(-1,-1),(1,-1),(1,1),(-1,1),(-1,-1)]]
+
+    panel.grid([rim(.18,.072,-.075),rim(.18,.072,0),rim(.172,.064,.004)],"black",False,True)
+    panel.add(rim(.172,.064,.004)[:-1],[(0,1,2,3)],"plate",False)
+    face_text(panel,"REIZ",0,y,.058,plate,"black",.009)
+    if fine:
+        for x in (-.148,.148):
+            ellipse_mesh(panel,"rotor",plate(x,y+.042,.006),(.005,.005,.003),8,4)
+
+
+def tailpipe(panel, side, fine):
+    # A single continuous tube with a rolled lip, following the sweep of
+    # the bumper. The return runs inside the recess, behind the visible rim.
+    angles = steps(0,2*pi,36 if fine else 18)
+    def ring(rx, ry, depth):
+        return [(side*(OUTLET_X+rx*cos(a)), OUTLET_Y+ry*sin(a),
+                 OUTLET_Z+depth-.32*rx*cos(a)+.12*ry*sin(a)) for a in angles]
+
+    outer = ring(.082,.052,-.011)
+    inner = ring(.073,.043,-.006)
+    base = ring(.065,.038,-.048)
+    panel.grid([ring(.078,.050,-.16), outer], "black", reverse=side>0)
+    panel.grid([outer, ring(.082,.052,-.004), ring(.079,.049,0),
+                ring(.075,.045,-.001), inner], "chrome", reverse=side>0)
+    panel.grid([inner, base], "shadow", reverse=side>0)
+    panel.add(base[:-1], [tuple(range(len(base)-1))], "shadow", False, reverse=side<0)
 
 
 def rear_details(shell, p, fine):
-    # Wide, high-set lamps wrap around the deck corners and remain legible
-    # from both the rear camera and the rear three-quarter showroom angle.
-    def side_project(s):
-        def project(z, y, lift):
-            return side_point(z, y, s, lift)
-        project.flip = s > 0
-        return project
-
-    trunk = [(-.50,.827),(-.37,.839),(-.18,.840),(0,.838),(.18,.840),(.37,.839),(.50,.827)]
-    for y, width, lift in [(.824,.50,.015),(.793,.48,.016),(.684,.36,.012)]:
-        stroke(shell,"seam",[(x,y) for x in steps(-width,width,24)],p,.0035,lift,count=5)
-    stroke(shell,"chrome",[(x,.798) for x in steps(-.49,.49,32)],p,.009,.022,count=6)
+    # Use the bumper's own arc coordinates from trunk to quarter panel.
+    # The side of the lamp now ends aft of the filler cap and wheel arch.
+    n = 4 if fine else 2
     for side in (-1,1):
         def face(u,y,lift):
             return p(side*u,y,lift)
-        face.flip = side > 0
-        band(shell,"black",face,[(.20,.742,.810),(.36,.762,.828),(.57,.772,.844),
-                                  (.77,.780,.858),(.84,.800,.855)],.013,side>0,4,.003)
-        band(shell,"red",face,[(.22,.753,.795),(.40,.773,.817),(.63,.782,.832),
-                                (.79,.791,.845),(.839,.807,.845)],.025,side>0,5,.005)
-        band(shell,"red_lamp",face,[(.235,.762,.790),(.43,.779,.810),(.65,.789,.827),
-                                     (.80,.798,.839),(.834,.810,.840)],.034,side>0,5,.003)
-        band(shell,"clear",face,[(.28,.741,.755),(.46,.758,.766),(.66,.766,.780),
-                                  (.79,.778,.803),(.824,.794,.816)],.037,side>0,4,.002)
-        q=side_project(side)
-        stroke(shell,"chrome",path([(1.35,.804),(1.48,.833),(1.63,.848),(1.79,.849),(1.91,.832)],6),q,.005,.018)
-        stroke(shell,"red_lamp",path([(1.42,.811),(1.57,.835),(1.72,.840),(1.86,.827)],6),q,.010,.025)
-        stroke(shell,"seam",[(z,.903) for z in steps(1.37,1.71,10)],q,.0025,.006, count=4)
-        # Annular outlets lie flush in the rear fascia and extend rearward
-        # along Z. Concentric XY rings keep both tips inside the bumper width.
-        for dz in (-.060,0,.060):
-            cx, cy, cz = side*.68, .305, 2.405+dz
-            rings=[]
-            for radius, depth in [(.068,-.018),(.068,.025),(.050,.028),(.047,-.015)]:
-                rings.append([(cx+radius*cos(a),cy+radius*.68*sin(a),cz+depth)
-                              for a in steps(0,2*pi,20 if fine else 12)])
-            shell.grid(rings[:3],"chrome",reverse=True)
-            shell.grid(rings[2:],"black",reverse=True)
-    p.flip=False
-    number_plate(shell,p,.674,fine)
+
+        def lens(material, limits, lift, bulge=.002):
+            band(shell,material,face,limits,lift,side<0,n,bulge)
+
+        lens("black",[(.254,.763,.798),(.288,.721,.835),(.465,.711,.868),
+                      (.676,.726,.892),(.843,.760,.904),(.976,.825,.901),
+                      (1.064,.889,.895)],.009)
+        lens("red",[(.262,.766,.797),(.295,.729,.829),(.47,.721,.862),
+                    (.67,.736,.885),(.843,.769,.897),(.976,.831,.894),
+                    (1.048,.885,.889)],.014,.004)
+        lens("red_lamp",[(.277,.78,.791),(.31,.790,.817),(.51,.823,.850),
+                         (.695,.851,.875),(.845,.871,.888),(1.022,.881,.885)],.021)
+        lens("clear",[(.299,.770,.779),(.37,.76,.793),(.57,.779,.822),
+                      (.737,.809,.851),(.84,.849,.861),(.894,.872,.874)],.022)
+        lens("red_lamp",[(.304,.739,.745),(.40,.732,.749),(.657,.750,.783),
+                         (.81,.775,.81),(.924,.813,.853),(.998,.872,.879)],.021)
+        stroke(shell,"seam",path([(.487,1.012),(.47,.886),(.454,.789),(.448,.700),
+               (.390,.65),(.31,.638),(0,.638)],n),face,.0028,.026)
+        lens("black",[(.59,.449,.455),(.64,.424,.479),(.806,.426,.474),
+                      (.915,.439,.458)],.008)
+        lens("red",[(.613,.448,.454),(.66,.433,.469),(.805,.435,.465),
+                    (.897,.445,.454)],.014)
+        tailpipe(shell,side,fine)
+
+    band(shell,"chrome",p,both([(0,.81,.843),(.30,.824,.852),(.477,.862,.868)]),
+         .018,False,4,.004)
+    for x,y,w,h in [(0,.925,.069,.042),(0,.921,.017,.034),(0,.938,.056,.017)]:
+        stroke(shell,"chrome",[(x+w*cos(a),y+h*sin(a)) for a in steps(0,2*pi,28)[:-1]],
+               p,.0045,.013,True)
+    number_plate(shell,p,.728,fine)
 
 
 
@@ -759,53 +807,72 @@ def ellipse_mesh(batch, material, center, extent, longitudinal=16, vertical=9):
 
 
 def turned(batch, material, rings, side, segments):
-    rows = [[(side * offset, radius * cos(2*pi*i/segments), radius * sin(2*pi*i/segments))
-             for i in range(segments + 1)] for offset, radius in rings]
-    batch.grid(rows, material, reverse=side < 0)
+    # Clockwise (outboard depth, radius) profile. Share the seam for smooth reflections.
+    circle = [(cos(2*pi*i/segments), sin(2*pi*i/segments)) for i in range(segments)]
+    vertices, faces = [], []
+    for row, (depth, radius) in enumerate(rings):
+        start = len(vertices)
+        vertices.extend((side*depth, radius*c, radius*s) for c, s in (circle if radius else [(0, 0)]))
+        if row:
+            for i in range(segments):
+                j = (i+1) % segments
+                a = (prev+i, prev+j) if rings[row-1][1] else (prev,)
+                b = (start+j, start+i) if radius else (start,)
+                faces.append(a+b)
+        prev = start
+    batch.add(vertices, faces, material, reverse=side < 0)
 
 
 def build_wheel(materials, steering, suffix, side, detailed):
     parent = pivot("Wheel_" + suffix, steering)
     road = Batch(materials)
     segments = 64 if detailed else 36
-    # Recessed two-piece wheel. The polished lip sits 78 mm ahead of the spoke roots.
-    turned(road, "tire", [(-.119, .245), (-.123, .286), (-.115, .309), (-.09, .331),
-                          (-.072, .334), (.072, .334), (.097, .329), (.114, .311),
-                          (.123, .291), (.123, .251)], side, segments)
-    turned(road, "black", [(-.110, .001), (-.109, .241), (.115, .241)], side, segments)
-    turned(road, "chrome", [(.045, .226), (.09, .235), (.122, .238), (.133, .246),
-                            (.135, .254), (.127, .260), (.116, .258)], side, segments)
-    turned(road, "alloy", [(.046, .210), (.052, .218), (.061, .228), (.074, .231)], side, segments)
-    turned(road, "rotor", [(-.012, .002), (-.012, .185), (-.004, .185), (-.004, .002)], side, segments)
-    turned(road, "alloy", [(.018, .001), (.018, .063), (.047, .061), (.060, .050), (.060, .001)], side, segments)
-    turned(road, "chrome", [(.062, .031), (.066, .029), (.066, .025)], side, segments)
-    for i in range(5):
-        for split in (-1, 1):
-            angle = 2*pi*i / 5
-            rows = []
-            for radius, depth, width, spread in [(.042, .056, .016, .012), (.084, .039, .013, .017),
-                                                  (.177, .047, .009, .055), (.221, .068, .009, .075)]:
-                row = []
-                for lateral, inset in [(-1, -.017), (-1, -.004), (-.72, 0), (.72, 0),
-                                       (1, -.004), (1, -.017)]:
-                    tangent = split * spread + lateral * width
-                    row.append((side * (depth + inset), radius*cos(angle) - tangent*sin(angle),
-                                radius*sin(angle) + tangent*cos(angle)))
-                rows.append(row)
-            road.grid(rows, "alloy", False, reverse=side < 0)
-            road.grid([[r[2], r[3]] for r in [[(x + side*.0006, y, z) for x, y, z in r] for r in rows]],
-                      "chrome", False, reverse=side < 0)
+    tread = [(-.075, TIRE_RADIUS)]
     if detailed:
-        for row in (-.060, -.024, .024, .060):
-            turned(road, "black", [(row - .002, .3343), (row + .002, .3343)], side, segments)
-        for j in range(25):
-            angle = 2*pi*j/25
-            ellipse_mesh(road, "chrome", (side*.061, .218*cos(angle), .218*sin(angle)), (.004, .004, .004), 6, 3)
+        for x in (-.056, -.019, .019, .056):
+            tread.extend([(x-.003, TIRE_RADIUS), (x-.002, .330), (x+.002, .330), (x+.003, TIRE_RADIUS)])
+    tread.append((.075, TIRE_RADIUS))
+    turned(road, "tire", [(-.119, .265), (-.119, .294), (-.108, .316), (-.093, .330),
+                          *tread, (.093, .330), (.108, .316), (.119, .294), (.123, .265)], side, segments)
+    turned(road, "black", [(-.114, 0), (-.114, .269), (.056, .251), (.056, .242),
+                           (-.098, .242), (-.098, 0)], side, segments)
+    # Rolled silver lip, deep polished step, then the gold fastener land.
+    turned(road, "chrome", [(.111, .263), (.127, .272), (.133, .271), (.135, .266),
+                            (.133, .259), (.125, .256), (.078, .250), (.068, .245),
+                            (.054, .243)], side, segments)
+    turned(road, "alloy", [(.039, .226), (.044, .245), (.065, .246), (.069, .241),
+                           (.069, .233), (.074, .226), (.069, .222), (.039, .226)], side, segments)
+    turned(road, "rotor", [(-.031, 0), (-.031, .193), (-.018, .193), (-.018, 0)], side, segments)
+    turned(road, "alloy", [(-.023, .061), (.028, .065), (.047, .061), (.052, .054),
+                           (.052, .030), (.049, .026)], side, segments)
+    turned(road, "chrome", [(.047, .029), (.055, .028), (.056, .024), (.053, .022)], side, segments)
+    turned(road, "black", [(.054, .024), (.055, 0)], side, segments)
+
+    # Ten split spokes rise from the recessed hub. Chamfers catch the light on both edges.
+    section = [(-1, -.016), (-1, -.004), (-.67, 0), (.67, 0), (1, -.004), (1, -.016)]
+    if not detailed:
+        section = [(-1, -.016), (-1, 0), (1, 0), (1, -.016)]
+    for i in range(10):
+        c, s = cos(pi*i/5), sin(pi*i/5)
+        for split in (-1, 1):
+            rows = []
+            for radius, depth, width, spread in [(.053, .037, .008, .008), (.097, .043, .009, .013),
+                                                  (.173, .059, .007, .031), (.224, .066, .008, .047)]:
+                row = []
+                for lateral, inset in section:
+                    t = split*spread + lateral*width
+                    row.append((side*(depth+inset), radius*c-t*s, radius*s+t*c))
+                rows.append(row + row[:1])
+            road.grid(rows, "alloy", False, reverse=side < 0)
+    if detailed:
+        for j in range(30):
+            angle = 2*pi*j/30
+            ellipse_mesh(road, "chrome", (side*.069, .237*cos(angle), .237*sin(angle)), (.004, .004, .004), 6, 3)
         for j in range(5):
-            angle = 2*pi*j/5
-            ellipse_mesh(road, "black", (side*.061, .042*cos(angle), .042*sin(angle)), (.006, .008, .008), 8, 4)
+            angle = 2*pi*j/5 + pi/10
+            ellipse_mesh(road, "black", (side*.052, .042*cos(angle), .042*sin(angle)), (.006, .008, .008), 8, 4)
     rotor = Batch(materials)
-    ellipse_mesh(rotor, "caliper", (side * .012, .015, .154), (.016, .073, .034), 14 if detailed else 8, 6)
+    ellipse_mesh(rotor, "caliper", (-side*.013, .015, .160), (.024, .073, .034), 14 if detailed else 8, 6)
     rotor.write("Caliper_" + suffix, steering)
     road.write("Tire_" + suffix, parent)
 
@@ -827,6 +894,10 @@ def assemble(detailed):
     side_trim(shell, detailed)
     front_details(shell, front, detailed)
     rear_details(shell, rear, detailed)
+    # Drop the skirts 108 mm and tuck the tyres into the arches. Fade the
+    # drop out at the belt to retain clearance for the game's seated driver.
+    for v in shell.vertices:
+        v.z -= .108*(1-ease((v.z-.32)/.666))
     shell.write("Reiz X130", shell_pivot)
     for axle, end in [(-AXLE, "F"), (AXLE, "R")]:
         for side, flank in [(-1, "L"), (1, "R")]:
