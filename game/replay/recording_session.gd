@@ -59,6 +59,8 @@ var _has_last_pos := false
 var _lap_anchor_start: Dictionary = {}
 var _revision_overflow := false
 var _awaiting_next_lap: Dictionary = {}  # {anchor, lap_number} created lazily on first sample
+var _marked_lap := false
+var _practice_run_id := ""
 
 func _init(p_store: ReplayStore = null, p_ctx: Dictionary = {}, commit_interval_s := 10.0,
 		buffer_cap_bytes := 1024 * 1024) -> void:
@@ -128,6 +130,8 @@ func begin() -> void:
 	_last_tick = -1
 	_has_last_pos = false
 	_revision_overflow = false
+	_marked_lap = false
+	_practice_run_id = ""
 	match mode():
 		"practice":
 			_phase = "runup"
@@ -159,12 +163,71 @@ func request_stop_at_lap_end() -> void:
 		state_changed.emit(status_text())
 
 func request_immediate_stop() -> void:
+	_awaiting_next_lap = {}
 	if state == State.WAITING_START:
 		cancel_reservation()
 		return
 	if state != State.RECORDING:
 		return
 	_finish_current("stopped_early", "")
+
+## A marker seals the current fragment. Each rewind starts a separate timeline
+## so a segment query can never join B -> A, even when the points are close.
+func end_practice_section(anchor: Dictionary, lap_number: int) -> bool:
+	if mode() != "practice":
+		return false
+	if is_awaiting_next_lap():
+		_start_awaited_lap()
+	if is_waiting():
+		return true
+	if not is_recording():
+		return false
+	var keep_recording := not stop_at_lap_end
+	_marked_lap = true
+	anchor = anchor.duplicate(true)
+	anchor["practice_marker"] = true
+	if _current_lap.is_empty():
+		_new_lap(lap_number, false, _frames_head_anchor())
+		# Run-up blocks were recorded without a formal lap id.
+		for entry in _pending_chunks:
+			entry["meta"]["lap_id"] = _current_lap_id
+	_seal_chunk(true, "")
+	_complete_lap(anchor, {}, "incomplete")
+	var ok := _finish_current("incomplete", "")
+	return keep_recording and ok
+
+func begin_practice_section(anchor: Dictionary, lap_number: int) -> void:
+	if mode() != "practice" or is_recording() or not _retry_pending_tail():
+		return
+	_awaiting_next_lap = {}
+	stop_at_lap_end = false
+	_marked_lap = true
+	_practice_run_id = ReplayStore.new_id("practice_run")
+	_timed_lap_number = lap_number
+	_phase = "lap"
+	_next_chunk_no = 0
+	_last_tick = -1
+	_has_last_pos = false
+	_new_recording("practice_lap")
+	anchor = anchor.duplicate(true)
+	anchor["practice_marker"] = true
+	_new_lap(lap_number, false, anchor)
+	state = State.RECORDING
+	state_changed.emit(status_text())
+
+func _frames_head_anchor() -> Dictionary:
+	var frames: Array = _current_frames
+	if not _pending_chunks.is_empty():
+		var entry: Dictionary = _pending_chunks.front()
+		frames = entry["frames"]
+		if frames.is_empty():
+			frames = ReplayChunkCodec.decode(entry["bytes"]).get("frames", [])
+	if frames.is_empty():
+		return _frames_tail_anchor()
+	var first: Dictionary = frames.front()
+	return {"t_us": ReplayChunkCodec.tick_to_us(int(first["tick"])), "tick": float(first["tick"]),
+		"pos": first["pos"], "quat": first["quat"], "vel": first["vel"],
+		"speed_kph": (first["vel"] as Vector3).length() * 3.6}
 
 func _new_recording(kind: String) -> void:
 	var rec_id := ReplayStore.new_id("rec")
@@ -202,6 +265,8 @@ func _new_recording(kind: String) -> void:
 		"note_local": "",
 		"content_rev": 0,
 	}
+	if not _practice_run_id.is_empty():
+		_recording["rules"]["practice_run_id"] = _practice_run_id
 	if kind != "practice_lap":
 		store.commit_batch({"recording": _recording, "laps": [], "chunks": [], "events": []})
 
@@ -426,6 +491,7 @@ func _start_awaited_lap() -> void:
 	var anchor: Dictionary = _awaiting_next_lap.get("anchor", {})
 	var lap_number := int(_awaiting_next_lap.get("lap_number", 0))
 	_awaiting_next_lap = {}
+	_marked_lap = false
 	_new_recording("practice_lap")
 	_recording["first_lap_number"] = lap_number
 	_new_lap(lap_number, false, anchor)
@@ -445,6 +511,7 @@ func _begin_waiting_recording(anchor: Dictionary, info: Dictionary) -> void:
 	_has_last_pos = false
 	_seconds_since_commit = 0.0
 	_timed_lap_number = int(info.get("completed_laps", 0))
+	_marked_lap = false
 	_new_recording("practice_lap")
 	_phase = "lap"
 	_recording["first_lap_number"] = _timed_lap_number
@@ -464,12 +531,14 @@ func _practice_boundary(anchor: Dictionary, info: Dictionary) -> void:
 	# recording is created lazily on its first sample so exiting exactly on
 	# the line never leaves an empty recording behind.
 	_seal_chunk(true, "")
-	_complete_lap(anchor, info, "complete")
+	var status := "incomplete" if _marked_lap or bool(info.get("incomplete", false)) else "complete"
+	_marked_lap = status == "incomplete"
+	_complete_lap(anchor, info, status)
 	var stop := stop_at_lap_end
-	var saved := _finish_current("complete", "")
+	var saved := _finish_current(status, "")
 	if stop or not saved:
 		return
-	_timed_lap_number += 1
+	_timed_lap_number = int(info.get("completed_laps", _timed_lap_number + 1))
 	_phase = "lap"
 	_awaiting_next_lap = {"anchor": anchor.duplicate(true), "lap_number": _timed_lap_number}
 
@@ -549,6 +618,8 @@ func _frames_tail_anchor() -> Dictionary:
 	var frames: Array = _current_frames
 	if frames.is_empty():
 		frames = _pending_chunks.back()["frames"]
+		if frames.is_empty():
+			frames = ReplayChunkCodec.decode(_pending_chunks.back()["bytes"]).get("frames", [])
 	var last: Dictionary = frames.back()
 	return {"t_us": ReplayChunkCodec.tick_to_us(int(last["tick"])), "tick": float(last["tick"]),
 		"pos": last["pos"], "quat": last["quat"], "vel": last["vel"],
@@ -556,7 +627,7 @@ func _frames_tail_anchor() -> Dictionary:
 		"speed_kph": 0.0}
 
 func _finish_current(status: String, notice: String) -> bool:
-	if mode() == "practice" and status != "complete":
+	if mode() == "practice" and ((status != "complete" and not _marked_lap) or int(_recording.get("first_tick", -1)) < 0):
 		_recording.clear()
 		_current_lap.clear()
 		_current_lap_id = ""
@@ -583,7 +654,7 @@ func _finish_current(status: String, notice: String) -> bool:
 	if ok:
 		if not notice.is_empty():
 			saved_notice.emit(notice)
-		elif status in ["complete"]:
+		elif status in ["complete"] or (mode() == "practice" and _marked_lap):
 			saved_notice.emit(_saved_text(status))
 		else:
 			saved_notice.emit("录制已停止 · 已保存到 " + _clock(last_commit_us))
@@ -599,7 +670,7 @@ func _saved_text(status: String) -> String:
 	if mode() == "free_flight":
 		return "已保存 1 趟" if status == "complete" else "已保存到 " + _clock(last_commit_us)
 	if mode() == "practice":
-		return "已保存 1 圈" if status == "complete" else "已保存到 " + _clock(last_commit_us)
+		return "已保存 1 圈" if status == "complete" else "已保存未完成圈 · 可参与赛段排名"
 	var complete := 0
 	var incomplete := 0
 	for row in store.laps_of_recording(current_recording_id()):

@@ -463,6 +463,20 @@ func _steering_target(car: RacerSim.Car) -> float:
 	var countersteer := clampf(travel_angle * COUNTERSTEER_GAIN, -spec.steer_lock, spec.steer_lock)
 	return lerpf(normal_turn, countersteer, drift_weight)
 
+func practice_snapshot() -> Array:
+	return [_roll, _wheel_turn, _lean, _pitch, _seen_impact, _body_jolt, _jolt_age]
+
+func restore_practice_snapshot(saved: Array, car: RacerSim.Car) -> void:
+	_roll = saved[0]
+	_wheel_turn = saved[1]
+	_lean = saved[2]
+	_pitch = saved[3]
+	_seen_impact = saved[4]
+	_body_jolt = saved[5]
+	_jolt_age = saved[6]
+	set_wrecked(car.wrecked())
+	animate_drive(0.0, car)
+
 func animate_drive(delta: float, car: RacerSim.Car) -> void:
 	_driver.steer(car.turn, delta)
 	var flying := car.flying()

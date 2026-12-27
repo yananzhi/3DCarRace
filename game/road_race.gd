@@ -31,6 +31,7 @@ const ChallengeRun := preload("res://game/challenge/challenge_run.gd")
 const ChallengeMarkers := preload("res://game/challenge/challenge_markers.gd")
 const LapRankHistory := preload("res://game/lap_rank_history.gd")
 const LAP_RANK_FINISH_HOLD_MS := 1000
+const PracticeSegment := preload("res://ui/practice_segment.gd")
 
 var track: RaceTrack
 var track_spec: TrackSpec
@@ -174,14 +175,24 @@ var _lap_rank_last_second := -1
 var _lap_rank_last_started := false
 var _lap_rank_loading_shown := -1
 var _lap_rank_hold_until_ms := 0
+# Practice A/B state is local and deliberately absent from LAN snapshots.
+var _ab_snapshot: Dictionary = {}
+var _ab_b_station := -1.0
+var _ab_ready_in := 0.0
+var _ab_notice := ""
+var _ab_notice_until := 0
+var _ab_countdown_s := 3.0
+var _ab_selection_a := -1.0
+var _ab_selection_b := -1.0
 
 func setup(entries: Dictionary, network: RaceLan, driver: DriverProfile, layer: CanvasLayer,
 		course: TrackSpec, free := false, record_enabled := false, shadow_lap_id := "",
-		shared_store: ReplayStore = null, challenge_mode := false) -> void:
+		shared_store: ReplayStore = null, challenge_mode := false, shared_settings: ReplaySettings = null) -> void:
 	challenge_mode = challenge_mode and network == null and course.has_challenge()
 	_record_enabled = record_enabled
 	_shadow_wanted_lap_id = shadow_lap_id
 	_rec_store_override = shared_store
+	_rec_settings = shared_settings
 	roster = entries
 	paints = CarCatalog.race_paints(roster)
 	connection = network
@@ -548,6 +559,13 @@ func _physics_process(_delta: float) -> void:
 		return
 	if paused_menu and is_practice:
 		return
+	if _ab_ready_in > 0.0:
+		_ab_ready_in = maxf(0.0, _ab_ready_in - RacerSim.STEP)
+		if _ab_ready_in < 0.00001:
+			_ab_ready_in = 0.0
+		# Freeze the simulation clock as well as the car. No countdown frames
+		# enter the recording, and the saved velocity is ready at the green light.
+		return
 	tick += 1
 	if stage == Stage.COUNTDOWN:
 		starts_in = maxf(0.0, starts_in - RacerSim.STEP)
@@ -588,14 +606,26 @@ func _step_authority() -> void:
 		else:
 			cmd = RacerSim.neutral(cars[peer].lamps, cars[peer].reset_seen)
 		_commands[peer] = cmd
+	var me: RacerSim.Car = cars[id]
+	var before_station := me.track_s
+	var before_laps := me.laps
+	var before_best := me.best_lap
+	var incomplete := me.lap_incomplete
 	sim.step_field(cars, _commands, elapsed)
 	pickups.collect(cars, _step_origins, elapsed)
-	_record_local_sample(_commands[id])
+	var at_b := _ab_crossed_b(before_station, me)
+	var marker_ends_lap := at_b and fposmod(_ab_b_station - before_station, track.length) \
+		<= fposmod(-before_station, track.length)
+	if marker_ends_lap and me.laps != before_laps:
+		me.last_lap = 0.0
+		me.best_lap = before_best
+	_record_local_sample(_commands[id], incomplete or marker_ends_lap)
+	if at_b:
+		_ab_return_to_a()
 	if track.free_flight:
 		return
 	_record_ai_reference_laps()
 	if is_practice:
-		var me: RacerSim.Car = cars[id]
 		var best_ms := roundi(me.best_lap * 1000.0)
 		var saved_best_ms := roundi(profile.best_lap(track_spec.record_id(), me.spec.id) * 1000.0)
 		if best_ms > 0 and (saved_best_ms == 0 or best_ms < saved_best_ms):
@@ -621,8 +651,10 @@ func _record_ai_reference_laps() -> void:
 
 func _init_recording(has_graphics: bool) -> void:
 	_rec_store = _rec_store_override if _rec_store_override != null else ReplayStore.new()
-	_rec_settings = ReplaySettings.new()
-	_rec_settings.load_local()
+	if _rec_settings == null:
+		_rec_settings = ReplaySettings.new()
+		_rec_settings.load_local()
+	_ab_countdown_s = _rec_settings.practice_countdown_s
 	var ctx := _recording_context()
 	_rec_practice_id = str(ctx.get("practice_id", ""))
 	_rec_race_id = str(ctx.get("race_id", ""))
@@ -701,7 +733,7 @@ func _maybe_begin_recording() -> void:
 		_rec_begun = true
 		_update_replay_scope()
 
-func _record_local_sample(command: Array) -> void:
+func _record_local_sample(command: Array, incomplete := false) -> void:
 	if _rec_session == null or stage != Stage.RUNNING:
 		return
 	_maybe_begin_recording()
@@ -719,6 +751,7 @@ func _record_local_sample(command: Array) -> void:
 				"last_lap_s": car.last_lap if car.laps != _prev_laps else 0.0,
 				"penalty_s": _prev_penalty,
 				"finished_at_s": car.finished_at,
+				"incomplete": incomplete,
 			})
 			_update_replay_scope()
 		_on_player_lap_crossed(anchor)
@@ -998,7 +1031,7 @@ func _shadow_progress_lower_bound(progress: float) -> int:
 func _update_ghost(delta: float) -> void:
 	if _shadow_lap.is_empty() or _shadow_rig == null:
 		return
-	var hide := _shadow_hidden or not _shadow_active or paused_menu
+	var hide := _shadow_hidden or not _shadow_active or paused_menu or _ab_ready_in > 0.0
 	if hide:
 		_shadow_rig.visible = false
 		hud.set_shadow_gap("")
@@ -1050,15 +1083,192 @@ func _update_ghost(delta: float) -> void:
 			return
 	hud.set_shadow_gap("")
 
+# ---- local practice A/B loop -------------------------------------------------
+
+func _ab_available() -> bool:
+	return is_practice and authority_game and challenge == null and track != null and not track.free_flight
+
+func _ab_hint(text: String) -> void:
+	_ab_notice = text
+	_ab_notice_until = Time.get_ticks_msec() + 4000
+
+func _ab_hud_text() -> String:
+	if not _ab_available():
+		return ""
+	if _ab_ready_in > 0.0:
+		return "A/B · 准备 %d" % maxi(1, ceili(_ab_ready_in))
+	if Time.get_ticks_msec() < _ab_notice_until:
+		return _ab_notice
+	if _ab_snapshot.is_empty():
+		return ""
+	return "赛段循环练习中 · %s 返回 A · ESC 调整 / 结束" % profile.keys.main_label(RaceKeyBindings.Action.RESET)
+
+func _show_ab_editor() -> void:
+	if not _ab_available() or stage != Stage.RUNNING:
+		return
+	paused_menu = true
+	hud.clear_overlay()
+	var editor := PracticeSegment.new()
+	hud.add_child(editor)
+	hud.overlay = editor
+	if hud.touch:
+		hud.touch.hide()
+	var a := _ab_selection_a if _ab_selection_a >= 0.0 else fposmod(cars[id].track_s, track.length)
+	var b := _ab_selection_b if _ab_selection_b >= 0.0 else fposmod(a + 150.0, track.length)
+	editor.setup(track, track_spec, profile.quality, a, b, _ab_countdown_s, not _ab_snapshot.is_empty())
+	editor.back_requested.connect(_show_pause)
+	editor.end_requested.connect(func() -> void:
+		_ab_clear()
+		_show_pause())
+	editor.start_requested.connect(_ab_start_selection)
+
+func _ab_start_selection(a: float, b: float, seconds: float) -> void:
+	if not _ab_available() or stage != Stage.RUNNING or not paused_menu:
+		return
+	if not is_finite(a) or not is_finite(b) or not is_finite(seconds):
+		return
+	a = fposmod(a, track.length)
+	b = fposmod(b, track.length)
+	var span := fposmod(b - a, track.length)
+	if span < 5.0 or track.length - span < 5.0:
+		return
+	_ab_selection_a = a
+	_ab_selection_b = b
+	_ab_countdown_s = clampf(roundf(seconds), 0.0, 30.0)
+	_rec_settings.practice_countdown_s = _ab_countdown_s
+	_rec_settings.save_local()
+	var recording := _ab_end_section()
+	var car: RacerSim.Car = cars[id]
+	# Start from rest on the chosen road position, retaining the current car's
+	# energy and damage. A wreck is repaired so the practice can actually start.
+	if car.wrecked():
+		car.health = car.max_health()
+		car.wreck_seconds_left = 0.0
+		car.self_destructed = false
+		car.engine_failed = false
+		car.engine_heat = 0.0
+		car.vortex_wreck = false
+	sim._place(car, a, 0.0)
+	car.safe_s = a
+	car.safe_lane = 0.0
+	car.started_lap = true
+	car.lap_started_at = elapsed
+	car.penalty = 0.0
+	car.reset_until = elapsed
+	car.next_gate = 0
+	while car.next_gate < track.checkpoints.size() and track.checkpoints[car.next_gate] <= a:
+		car.next_gate += 1
+	car.progress = car.laps * track.length + a
+	_ab_capture_start()
+	_ab_b_station = b
+	paused_menu = false
+	hud.clear_overlay()
+	_ab_return_to_a(recording)
+
+func _ab_anchor() -> Dictionary:
+	var car: RacerSim.Car = cars[id]
+	var frame := RecordingSession.make_frame(car, RacerSim.neutral(lamps, reset_token), track, elapsed)
+	return {"tick": float(frame["tick"]), "t_us": ReplayChunkCodec.tick_to_us(int(frame["tick"])),
+		"pos": frame["pos"], "quat": frame["quat"], "vel": frame["vel"],
+		"prog_cm": frame["prog_cm"], "speed_kph": car.velocity.length() * 3.6}
+
+func _ab_end_section() -> bool:
+	if not _rec_session:
+		return false
+	_maybe_begin_recording()
+	return _rec_session.end_practice_section(_ab_anchor(), cars[id].laps)
+
+func _ab_begin_section() -> void:
+	_rec_session.begin_practice_section(_ab_anchor(), cars[id].laps)
+	_rec_begun = true
+	# Include the exact marker pose so the whole A -> B fragment is playable.
+	_rec_session.on_physics_sample(RecordingSession.make_frame(cars[id], gather_input(), track, elapsed))
+	_update_replay_scope()
+
+func _ab_capture_start() -> void:
+	var car: RacerSim.Car = cars[id]
+	car.lap_incomplete = true
+	_ab_snapshot = {"car": car.practice_snapshot(), "elapsed": elapsed, "view": view,
+		"pickups": pickups.respawns.duplicate(), "wing_token": _wing_token, "dash_token": _dash_token}
+	if visuals.has(id):
+		_ab_snapshot["visual"] = (visuals[id] as RoadCarVisual).practice_snapshot()
+	_lap_rank_hold_until_ms = 0
+
+func _ab_crossed_b(previous: float, car: RacerSim.Car) -> bool:
+	if _ab_snapshot.is_empty() or _ab_b_station < 0.0 or not _ab_available():
+		return false
+	var advance := wrapf(car.track_s - previous, -track.length * 0.5, track.length * 0.5)
+	var to_b := fposmod(_ab_b_station - previous, track.length)
+	return advance > 0.0 and advance < 8.0 and to_b <= advance \
+		and car.velocity.dot(track.forward_at(_ab_b_station)) > 0.0
+
+func _ab_return_to_a(resume_recording := false) -> void:
+	var recording := resume_recording or _ab_end_section()
+	var car: RacerSim.Car = cars[id]
+	var best := car.best_lap
+	car.restore_practice_snapshot(_ab_snapshot["car"])
+	if best > 0.0 and (car.best_lap == 0.0 or best < car.best_lap):
+		car.best_lap = best
+	var shift := elapsed - float(_ab_snapshot["elapsed"])
+	car.lap_started_at += shift
+	car.reset_until += shift
+	car.refill_retry_until += shift
+	car.lap_incomplete = true
+	var respawns: PackedFloat32Array = _ab_snapshot["pickups"].duplicate()
+	for i in respawns.size():
+		respawns[i] += shift
+	pickups.apply_snapshot(respawns)
+	lamps = car.lamps
+	reset_token = car.reset_seen
+	_wing_token = int(_ab_snapshot["wing_token"])
+	_dash_token = int(_ab_snapshot["dash_token"])
+	_first_destruct_key = 0
+	_tap_code = 0
+	_keyboard_steer_time = 0.0
+	prediction_offset = Vector3.ZERO
+	_camera_tremor = 0.0
+	_prev_laps = car.laps
+	_prev_started = car.started_lap
+	_prev_track_s = car.track_s
+	_prev_penalty = car.penalty
+	_prev_frame = RecordingSession.make_frame(car, RacerSim.neutral(lamps, reset_token), track, elapsed)
+	_shadow_player_lap_start_us = roundi(car.lap_started_at * 1000000.0)
+	_shadow_active = car.started_lap
+	_lap_rank_hold_until_ms = 0
+	_ab_ready_in = _ab_countdown_s
+	if visuals.has(id):
+		var rig: RoadCarVisual = visuals[id]
+		rig.restore_practice_snapshot(_ab_snapshot["visual"], car)
+		rig.position = car.position
+		rig.basis = Basis.from_euler(Vector3(car.aero.pitch, car.yaw, car.aero.roll)) if car.flying() else track.surface_basis_at(car.track_s, car.yaw)
+		_seen_wrecks[id] = car.wreck_count
+		if _wreck_bursts.has(id):
+			_wreck_bursts[id].stop()
+	if effects:
+		effects.finish_contact_warmup()
+	_set_view(int(_ab_snapshot["view"]) as View)
+	if recording:
+		_ab_begin_section()
+	_ab_hint("赛段循环练习中 · ESC 调整 / 结束")
+	if _ab_ready_in > 0.0:
+		hud.show_practice_countdown(ceili(_ab_ready_in))
+
+func _ab_clear() -> void:
+	_ab_snapshot = {}
+	_ab_b_station = -1.0
+	_ab_ready_in = 0.0
+	# Clearing markers cannot make the current partial lap eligible again.
+	_ab_hint("已结束赛段练习 · 当前未完成圈不计整圈排名")
+
 func gather_input() -> Array:
 	var command := _driving_controls()
 	if cars[id].aero:
-		var grip := not paused_menu and (hud.touch.grip if hud.touch else profile.keys.held(RaceKeyBindings.Action.GRIP))
+		var grip := not paused_menu and _ab_ready_in <= 0.0 and (hud.touch.grip if hud.touch else profile.keys.held(RaceKeyBindings.Action.GRIP))
 		command.append_array([_wing_token, grip, _dash_token])
 	return command
 
 func _driving_controls() -> Array:
-	if paused_menu:
+	if paused_menu or _ab_ready_in > 0.0:
 		return RacerSim.neutral(lamps, reset_token)
 	if hud.touch:
 		if not hud.touch.can_drive():
@@ -1257,7 +1467,7 @@ func _show_challenge_result() -> void:
 
 func _update_vehicle_visuals(delta: float) -> void:
 	prediction_offset = prediction_offset.lerp(Vector3.ZERO, 1.0 - exp(-delta * 11.5))
-	var moving := stage == Stage.RUNNING and not (is_practice and paused_menu)
+	var moving := stage == Stage.RUNNING and not (is_practice and paused_menu) and _ab_ready_in <= 0.0
 	var frame_time := delta if moving else 0.0
 	var physics_phase := Engine.get_physics_interpolation_fraction() * RacerSim.STEP if moving else 0.0
 	var remote_frame_time := minf(frame_time, maxf(0.0, REMOTE_VISUAL_HORIZON - _remote_visual_ahead))
@@ -1318,7 +1528,7 @@ func _update_vehicle_visuals(delta: float) -> void:
 		if car.overdriven() and car.engine_stage() >= 4 and smoke < RacerSim.Condition.CRITICAL:
 			smoke = RacerSim.Condition.CRITICAL if car.engine_stage() == 5 else RacerSim.Condition.DAMAGED
 		rig.update_damage_smoke(smoke, nearby, profile.quality)
-		rig.animate_drive(delta, car)
+		rig.animate_drive(0.0 if _ab_ready_in > 0.0 else delta, car)
 
 func _update_wreck_burst(peer: int, car: RacerSim.Car) -> void:
 	if _hide_opponents and peer != id:
@@ -1430,7 +1640,7 @@ func _update_race_frame(delta: float) -> void:
 	_update_vehicle_visuals(delta)
 	if camera:
 		hud.update_vortex_glare(me.in_vortex and stage == Stage.RUNNING and not paused_menu, delta)
-		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu))
+		audio.drive(me, delta, stage == Stage.RUNNING and not (is_practice and paused_menu) and _ab_ready_in <= 0.0)
 		_update_camera(me, delta)
 		_adjust_render_scale(delta)
 		effects.update_drive(delta, me, (visuals[id] as RoadCarVisual).basis)
@@ -1465,6 +1675,8 @@ func _update_race_frame(delta: float) -> void:
 		hud.update_challenge(scoring, challenge.limit_seconds, challenge.feedback(elapsed) if active else "",
 			challenge.upcoming() if active else "")
 	hud.set_recording_status(_recording_hud_text())
+	hud.set_practice_loop_status(_ab_hud_text())
+	hud.update_practice_countdown(ceili(_ab_ready_in))
 
 func _kick_camera(kick: Vector3, strength: float) -> void:
 	if strength < _camera_tremor:
@@ -1599,6 +1811,8 @@ func key(event: InputEventKey) -> bool:
 		return toggle_pause()
 	if paused_menu:
 		return false
+	if _ab_ready_in > 0.0:
+		return true
 	if cars[id].aero and stage == Stage.RUNNING:
 		if keys.matches(RaceKeyBindings.Action.WINGS, code):
 			_wing_token += 1
@@ -1623,7 +1837,7 @@ func key(event: InputEventKey) -> bool:
 
 func _destruct_key_event(code: int, pressed: bool) -> bool:
 	var car: RacerSim.Car = cars[id]
-	if challenge or stage != Stage.RUNNING or paused_menu or car.retired or car.finished_at > 0.0 or car.wrecked():
+	if challenge or stage != Stage.RUNNING or paused_menu or _ab_ready_in > 0.0 or car.retired or car.finished_at > 0.0 or car.wrecked():
 		_first_destruct_key = 0
 		return false
 	if not pressed:
@@ -1656,33 +1870,47 @@ func toggle_pause() -> bool:
 	if hud.settings_open:
 		_show_pause()
 		return true
+	if hud.overlay is PracticeSegment:
+		_show_pause()
+		return true
 	paused_menu = not paused_menu
 	if paused_menu:
 		_show_pause()
 	else:
 		hud.clear_overlay()
+		if _ab_ready_in > 0.0:
+			hud.show_practice_countdown(ceili(_ab_ready_in))
 	return true
 
 func _camera_action() -> bool:
-	if stage == Stage.RESULTS:
+	if stage == Stage.RESULTS or _ab_ready_in > 0.0:
 		return false
 	_cycle_view()
 	return true
 
 func _toggle_lights() -> void:
+	if _ab_ready_in > 0.0:
+		return
 	lamps = not lamps
 	if stage != Stage.RUNNING:
 		cars[id].lamps = lamps
 
 func _reset_action() -> bool:
-	if stage != Stage.RUNNING:
+	if stage != Stage.RUNNING or paused_menu or _ab_ready_in > 0.0:
 		return false
+	if _ab_available() and not _ab_snapshot.is_empty() and _ab_b_station >= 0.0:
+		_ab_return_to_a()
+		return true
 	reset_token += 1
 	return true
 
 func _show_pause() -> void:
 	hud.update_key_labels(profile.keys)
 	var extras: Array = []
+	if _ab_available() and stage == Stage.RUNNING:
+		extras.append({"text": "调整练习赛段" if not _ab_snapshot.is_empty() else "赛段循环练习", "event": "ab_edit"})
+		if not _ab_snapshot.is_empty():
+			extras.append({"text": "结束赛段练习", "event": "ab_end"})
 	if challenge:
 		if stage == Stage.RUNNING:
 			extras.append({"text": "结束并结算", "event": "challenge_stop"})
@@ -1703,10 +1931,10 @@ func _show_pause() -> void:
 				extras.append({"text": "取消预约录制", "event": "rec_reserve"})
 			elif _rec_session.is_recording():
 				if not _rec_session.stop_at_lap_end:
-					extras.append({"text": "本圈结束后停止记录", "event": "rec_stop_end"})
-				extras.append({"text": "立即停止（丢弃本圈）", "event": "rec_stop_now"})
+					extras.append({"text": "本圈 / 循环结束后停止记录" if not _ab_snapshot.is_empty() else "本圈结束后停止记录", "event": "rec_stop_end"})
+				extras.append({"text": "立即停止并保存未完成圈" if cars[id].lap_incomplete else "立即停止（丢弃本圈）", "event": "rec_stop_now"})
 			else:
-				extras.append({"text": "从下一圈开始录制", "event": "rec_reserve"})
+				extras.append({"text": "从下一圈 / 循环开始录制" if not _ab_snapshot.is_empty() else "从下一圈开始录制", "event": "rec_reserve"})
 	if _rec_session and not is_practice and _rec_session.is_recording():
 		extras.append({"text": "停止记录我的驾驶", "event": "rec_stop_race"})
 	if not _shadow_lap.is_empty():
@@ -1811,7 +2039,8 @@ func _update_lap_rank(me: RacerSim.Car) -> void:
 		if is_instance_valid(hud) and hud.lap_rank != null and hud.lap_rank.visible:
 			hud.hide_lap_rank()
 		return
-	var live := stage == Stage.RUNNING and me.started_lap and not me.retired and me.finished_at <= 0.0
+	var live := stage == Stage.RUNNING and me.started_lap and not me.retired and me.finished_at <= 0.0 \
+		and not me.lap_incomplete and _ab_ready_in <= 0.0
 	if not live:
 		hud.hide_lap_rank()
 		_lap_rank_last_lap = -1
@@ -1894,10 +2123,10 @@ func _apply_damage_rule(enabled: bool) -> void:
 func _hud_action(event: String) -> void:
 	match event:
 		"wings":
-			if stage == Stage.RUNNING and not paused_menu:
+			if stage == Stage.RUNNING and not paused_menu and _ab_ready_in <= 0.0:
 				_wing_token += 1
 		"dash_left", "dash_right":
-			if stage == Stage.RUNNING and not paused_menu:
+			if stage == Stage.RUNNING and not paused_menu and _ab_ready_in <= 0.0:
 				_dash_token = (absi(_dash_token) + 1) * (-1 if event == "dash_left" else 1)
 		"toggle_pause":
 			toggle_pause()
@@ -1910,6 +2139,18 @@ func _hud_action(event: String) -> void:
 		"continue":
 			paused_menu = false
 			hud.clear_overlay()
+			if _ab_ready_in > 0.0:
+				hud.show_practice_countdown(ceili(_ab_ready_in))
+		"ab_edit":
+			_show_ab_editor()
+		"ab_end":
+			if _ab_available() and paused_menu:
+				_ab_clear()
+				_show_pause()
+		"ab_cancel_start":
+			if _ab_available() and _ab_ready_in > 0.0:
+				_ab_clear()
+				_show_ab_editor()
 		"key_settings":
 			hud.show_key_settings(profile)
 		"keyboard_steering":

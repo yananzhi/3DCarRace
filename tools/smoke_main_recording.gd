@@ -55,9 +55,13 @@ func _run() -> void:
 		game.page, str(game.pending_record_practice)])
 	var record_toggles := game.menu.find_children("*", "CheckButton", true, false).filter(
 		func(node: CheckButton) -> bool: return node.text == "记录本次驾驶")
-	var record_control_ok := record_toggles.size() == 1 and not game.pending_record_practice
+	var record_control_ok := record_toggles.size() == 1 \
+		and (record_toggles[0] as CheckButton).button_pressed == game.pending_record_practice
 	if record_control_ok:
+		(record_toggles[0] as CheckButton).button_pressed = false
+		record_control_ok = not game.pending_record_practice
 		(record_toggles[0] as CheckButton).button_pressed = true
+		record_control_ok = record_control_ok and game.pending_record_practice
 	print("MAINSMOKE record_toggle=%s" % str(game.pending_record_practice))
 	game.choose("practice_shadow", lap_id)
 	await process_frame
@@ -72,7 +76,8 @@ func _run() -> void:
 		and not (game.race._shadow_frames as Array).is_empty()
 	var ok := record_control_ok and game.race != null and game.race._record_enabled \
 		and game.race._shadow_wanted_lap_id == lap_id \
-		and game.race._rec_store_override == game.replay_store and ghost_ok
+		and game.race._rec_store_override == game.replay_store and ghost_ok \
+		and game.race._rec_settings == game.replay_settings
 	print("MAINSMOKE race=%s record=%s shadow=%s shared=%s" % [
 		str(game.race != null),
 		str(game.race._record_enabled) if game.race else "false",
@@ -80,6 +85,21 @@ func _run() -> void:
 		str(game.race._rec_store_override == game.replay_store) if game.race else "false"])
 	print("MAINSMOKE ghost_lap=%s ghost_frames=%d" % [
 		str(ghost_ok), (game.race._shadow_frames as Array).size() if game.race else 0])
+	var countdown_ok := false
+	if game.race and game.race.ready_to_render:
+		game.race.stage = RoadRace.Stage.RUNNING
+		game.race.paused_menu = true
+		game.race._ab_start_selection(100.0, 200.0, 7.0)
+		var saved_settings := ReplaySettings.new()
+		saved_settings.load_local()
+		countdown_ok = saved_settings.practice_countdown_s == 7.0 \
+			and game.replay_settings.practice_countdown_s == 7.0
+		game.replay_settings.save_local()
+		saved_settings.load_local()
+		countdown_ok = countdown_ok and saved_settings.practice_countdown_s == 7.0
+		game.race._ab_clear()
+		game.race.hud.clear_overlay()
+	print("MAINSMOKE practice countdown survives menu settings save=%s" % str(countdown_ok))
 	var solo_restart_ok := await _check_restart(game)
 	var ai_restart_ok := false
 	if game.race and game.race.ready_to_render:
@@ -97,7 +117,7 @@ func _run() -> void:
 		game.race.hud.clear_overlay()
 	print("MAINSMOKE restart solo=%s with_ai=%s" % [str(solo_restart_ok), str(ai_restart_ok)])
 	var navigation_ok := await _analysis_roundtrip(game, laps[0])
-	ok = ok and solo_restart_ok and ai_restart_ok and navigation_ok
+	ok = ok and countdown_ok and solo_restart_ok and ai_restart_ok and navigation_ok
 	print("MAINSMOKE %s" % ("OK" if ok else "FAIL"))
 	root.remove_child(game)
 	game.queue_free()

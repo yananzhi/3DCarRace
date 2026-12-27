@@ -89,6 +89,22 @@ class Car extends RefCounted:
 	var vortex_wreck := false
 	var engine_heat := 0.0
 	var engine_failed := false
+	# Local practice markers never change the network snapshot format.
+	var lap_incomplete := false
+
+	func practice_snapshot() -> Dictionary:
+		var values := {}
+		for property in get_property_list():
+			var key: String = property["name"]
+			if int(property["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE and key not in ["spec", "aero"]:
+				values[key] = get(key)
+		return {"values": values, "aero": aero.snapshot().duplicate(true) if aero else []}
+
+	func restore_practice_snapshot(snapshot: Dictionary) -> void:
+		for key in snapshot["values"]:
+			set(key, snapshot["values"][key])
+		if aero:
+			aero.restore(snapshot["aero"].duplicate(true))
 
 	func flying() -> bool:
 		return aero != null and aero.airborne
@@ -913,12 +929,13 @@ func _update_progress(car: Car, previous: float, elapsed: float, previous_lane: 
 		else:
 			if car.started_lap:
 				car.laps += 1
-				car.last_lap = crossed_at - car.lap_started_at + car.penalty
-				if car.best_lap == 0.0 or car.last_lap < car.best_lap:
+				car.last_lap = 0.0 if car.lap_incomplete else crossed_at - car.lap_started_at + car.penalty
+				if car.last_lap > 0.0 and (car.best_lap == 0.0 or car.last_lap < car.best_lap):
 					car.best_lap = car.last_lap
 				if target_laps > 0 and car.laps >= target_laps:
 					car.finished_at = crossed_at
 			car.started_lap = true
+			car.lap_incomplete = false
 			car.lap_started_at = crossed_at
 			car.penalty = 0.0
 			car.next_gate = 0

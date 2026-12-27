@@ -179,6 +179,9 @@ static func _streams(store: ReplayStore, opts: Dictionary) -> Array:
 		var mode := str(rec.get("mode", ""))
 		if mode == "practice_lap":
 			var key := str(rec.get("practice_id", ""))
+			var run_id := str((rec.get("rules", {}) as Dictionary).get("practice_run_id", ""))
+			if not key.is_empty() and not run_id.is_empty():
+				key += ":" + run_id
 			if key.is_empty() or ReplayPackage.is_conflict_copy(rec):
 				out.append([rec])
 			else:
@@ -251,6 +254,8 @@ static func _query_stream(store: ReplayStore, stream: Array, plane_a: Dictionary
 	var boundary_ticks := _boundary_ticks(store, stream)
 	var out: Array = []
 	var pending: Dictionary = {}
+	var marker_start := _marker_crossing(store, stream, plane_a, "start_anchor")
+	var marker_end := _marker_crossing(store, stream, plane_b, "end_anchor")
 	var pending_has_reset := false
 	var a_center: Vector3 = plane_a["center"]
 	var a_normal: Vector3 = plane_a["normal"]
@@ -271,6 +276,8 @@ static func _query_stream(store: ReplayStore, stream: Array, plane_a: Dictionary
 		if frame_tick == last_seen_tick:
 			continue
 		last_seen_tick = frame_tick
+		if prev.is_empty() and not marker_start.is_empty() and frame_tick == roundi(float(marker_start["tick"])):
+			pending = marker_start
 		if not prev.is_empty():
 			var tick_gap := frame_tick != int(prev["tick"]) + 1
 			# Teleports are only judged between consecutive ticks; a filtered
@@ -341,7 +348,40 @@ static func _query_stream(store: ReplayStore, stream: Array, plane_a: Dictionary
 					pending = {}
 					pending_has_reset = false
 		prev = frame
+	if not pending.is_empty() and not marker_end.is_empty() \
+			and float(marker_end["tick"]) > float(pending["tick"]) \
+			and not _crosses_multiple_lap_boundaries(boundary_ticks, pending["tick"], marker_end["tick"]):
+		var passage := _make_passage(store, stream, lap_lookup, lap_cache,
+			pending, marker_end, pending_has_reset, opts, excluded)
+		if not passage.is_empty():
+			out.append(passage)
 	return out
+
+## A saved fragment can start/end exactly on the requested timing plane.
+## Only explicit practice markers qualify; ordinary cut-off coverage cannot
+## invent a crossing. Interior planes still require the usual forward crossing.
+static func _marker_crossing(store: ReplayStore, stream: Array, plane: Dictionary, key: String) -> Dictionary:
+	var result := {}
+	for rec in stream:
+		for lap in store.laps_of_recording_view(str(rec["recording_id"])):
+			var anchor: Dictionary = lap.get(key, {})
+			if not bool(anchor.get("practice_marker", false)) or not anchor.get("pos") is Array:
+				continue
+			var raw: Array = anchor["pos"]
+			if raw.size() != 3:
+				continue
+			var pos := Vector3(float(raw[0]), float(raw[1]), float(raw[2]))
+			if absf(_signed(plane, pos)) > 0.03 or not _inside(plane, pos):
+				continue
+			var velocity: Array = anchor.get("vel", [0.0, 0.0, 0.0])
+			if velocity.size() != 3:
+				continue
+			if Vector3(float(velocity[0]), float(velocity[1]), float(velocity[2])).dot(plane["normal"]) < 0.0:
+				continue
+			if result.is_empty() or (float(anchor["tick"]) < float(result["tick"]) if key == "start_anchor" else float(anchor["tick"]) > float(result["tick"])):
+				result = {"tick": float(anchor["tick"]), "t_us": int(anchor["t_us"]),
+					"dir": 1, "speed_kph": float(anchor.get("speed_kph", 0.0))}
+	return result
 
 static func _covered_intervals(store: ReplayStore, stream: Array) -> Array:
 	var spans: Array = []
@@ -380,9 +420,11 @@ static func _boundary_ticks(store: ReplayStore, stream: Array) -> Dictionary:
 	for rec in stream:
 		for lap in store.laps_of_recording_view(str(rec["recording_id"])):
 			for key in ["start_anchor", "end_anchor"]:
-				if key == "end_anchor" and str(lap.get("status", "")) != "complete":
+				if key == "end_anchor" and str(lap.get("status", "")) not in ["complete", "incomplete"]:
 					continue
 				var anchor: Dictionary = lap.get(key, {})
+				if bool(anchor.get("practice_marker", false)):
+					continue
 				if not anchor.is_empty():
 					var crossing := float(anchor.get("tick", 0.0))
 					out[roundi(crossing)] = crossing
@@ -440,7 +482,7 @@ static func _make_passage(store: ReplayStore, stream: Array, lap_lookup: Array,
 			excluded["hidden"] = int(excluded.get("hidden", 0)) + 1
 			return {}
 	for row in laps_involved:
-		if str(row.get("status", "")) != "complete":
+		if str(row.get("status", "")) != "complete" and not (str(row.get("status", "")) == "incomplete" and bool(opts.get("include_incomplete", true))):
 			excluded["incomplete"] = int(excluded.get("incomplete", 0)) + 1
 			return {}
 	var rec_ids: Array = []

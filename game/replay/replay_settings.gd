@@ -10,6 +10,7 @@ var commit_interval_s := 10.0
 var buffer_cap_bytes := 1024 * 1024
 var shadow_lap_id := ""
 var replay_music_enabled := true
+var practice_countdown_s := 3.0
 
 func load_local() -> void:
 	var file := FileAccess.open(PATH, FileAccess.READ)
@@ -22,6 +23,7 @@ func load_local() -> void:
 		buffer_cap_bytes = clampi(int(parsed.get("buffer_cap_bytes", buffer_cap_bytes)), 65536, 16 * 1024 * 1024)
 		shadow_lap_id = str(parsed.get("shadow_lap_id", ""))
 		replay_music_enabled = bool(parsed.get("replay_music_enabled", replay_music_enabled))
+		practice_countdown_s = clampf(roundf(float(parsed.get("practice_countdown_s", practice_countdown_s))), 0.0, 30.0)
 
 func save_local() -> void:
 	DirAccess.make_dir_recursive_absolute("user://driving")
@@ -33,5 +35,6 @@ func save_local() -> void:
 		"buffer_cap_bytes": buffer_cap_bytes,
 		"shadow_lap_id": shadow_lap_id,
 		"replay_music_enabled": replay_music_enabled,
+		"practice_countdown_s": practice_countdown_s,
 	}))
 	file.close()

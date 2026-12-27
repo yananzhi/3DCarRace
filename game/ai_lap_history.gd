@@ -87,13 +87,13 @@ class Recorder:
 
 	func observe(car: RacerSim.Car, elapsed: float) -> Dictionary:
 		var completed := {}
-		if car.wrecked() or car.reset_until != _reset_until or car.flying():
+		if car.wrecked() or car.reset_until != _reset_until or car.flying() or car.lap_incomplete:
 			_valid = false
 		_reset_until = car.reset_until
 		if car.started_lap and car.lap_started_at != _lap_start:
 			var crossing := clampf(inverse_lerp(_last_time, elapsed, car.lap_started_at), 0.0, 1.0)
 			var lane := lerpf(_last_lane, car.lateral, crossing)
-			if _valid and car.laps == _lap + 1:
+			if _valid and car.laps == _lap + 1 and car.last_lap > 0.0:
 				_sample_until(_stations[-1], car.lap_started_at, lane)
 				if _times.size() == _stations.size():
 					completed = {"ms": _times, "lane": _lanes}
@@ -101,7 +101,7 @@ class Recorder:
 			_lap = car.laps
 			_times = PackedInt32Array([0])
 			_lanes = PackedFloat32Array([lane])
-			_valid = not car.wrecked() and not car.flying()
+			_valid = not car.wrecked() and not car.flying() and not car.lap_incomplete
 			_last_distance = 0.0
 			_last_time = _lap_start
 			_last_lane = lane

@@ -8,6 +8,7 @@ signal play_passages(passages: Array, initial_clock_us: float)
 signal play_lap(lap_id: String)
 
 const TOPN_VALUES := [3, 5, 10, 20, 0]
+const ScenePreview := preload("res://ui/driving_analysis/segment_preview.gd")
 
 var _store: ReplayStore
 var _profile: DriverProfile
@@ -40,9 +41,11 @@ var _preview_options: Array = []  # lap_ids
 var _topn_picker: OptionButton
 var _car_checks: Dictionary = {}
 var _inc_resets: CheckButton
+var _inc_incomplete: CheckButton
 var _inc_others: CheckButton
 var _flying_only := false
 var _map: RoutePlot
+var _scene_preview: ScenePreview
 var _timeline: TimelineScrub
 var _status: Label
 var _fast_box: VBoxContainer
@@ -129,6 +132,9 @@ func _build() -> void:
 	var inc2 := _check(row2, "含复位")
 	inc2.toggled.connect(func(_on: bool) -> void: _run_query())
 	_inc_resets = inc2
+	_inc_incomplete = _check(row2, "含未完成圈")
+	_inc_incomplete.button_pressed = true
+	_inc_incomplete.toggled.connect(func(_on: bool) -> void: _run_query())
 	var inc3 := _check(row2, "全部车手")
 	inc3.toggled.connect(func(_on: bool) -> void: _run_query())
 	_inc_others = inc3
@@ -161,6 +167,9 @@ func _build() -> void:
 	_map.gate_drag_ended.connect(func(_which: String) -> void:
 		_commit_ab_edit())
 	left.add_child(_map)
+	_scene_preview = ScenePreview.new()
+	_scene_preview.custom_minimum_size.y = 120
+	left.add_child(_scene_preview)
 	_timeline = TimelineScrub.new()
 	_timeline.playhead_changed.connect(func(us: int) -> void:
 		_clock_us = us
@@ -365,7 +374,7 @@ func _preview_candidates() -> Array:
 			continue
 		if spec and int(rec.get("layout_revision", 1)) != spec.layout_revision:
 			continue
-		if str(lap.get("status", "")) != "complete" or bool(lap.get("trace_deleted", false)) \
+		if str(lap.get("status", "")) not in ["complete", "incomplete"] or bool(lap.get("trace_deleted", false)) \
 				or bool(lap.get("hidden", false)) or bool(rec.get("hidden", false)):
 			continue
 		out.append({"lap": lap, "rec": rec})
@@ -379,6 +388,8 @@ func _preview_lap_label(lap: Dictionary, rec: Dictionary) -> String:
 		RaceUI.clock_label(float(lap.get("official_us", 0)) / 1000000.0)]
 	if bool(lap.get("is_start_lap", false)):
 		label += " · 起步圈"
+	if str(lap.get("status", "")) == "incomplete":
+		label += " · 未完成圈"
 	return label
 
 func _refresh_preview_labels() -> void:
@@ -437,6 +448,7 @@ func _refresh_preview_options(preferred_lap := "") -> void:
 		_preview_track = null
 		_preview_frames = []
 		_preview_samples.clear()
+		_scene_preview.unavailable("暂无轨迹画面，请先录制一圈或选择其他赛道。")
 		_plane_a = {}
 		_plane_b = {}
 		_ab_too_close = false
@@ -525,6 +537,8 @@ func _set_preview_lap(lap_id: String) -> void:
 	_timeline.range_max_us = _range_max
 	_timeline.playhead_us = _clock_us
 	var rec := _preview_track.recording
+	_scene_preview.configure(TrackCatalog.find_track(_selected_track_id()), _profile.quality if _profile else 0,
+		null, int(rec.get("layout_revision", 1)))
 	var car_id := str(rec.get("car_id", ""))
 	if _car_checks.has(car_id) and not (_car_checks[car_id] as CheckButton).button_pressed:
 		(_car_checks[car_id] as CheckButton).set_pressed_no_signal(true)
@@ -718,6 +732,7 @@ func _set_point_from_playhead(which: String) -> void:
 
 func _on_map_clicked(world_xz: Vector2) -> void:
 	# Nearest preview frame to the tapped map point becomes the set point time.
+	_pause_preview()
 	var best := _nearest_preview_us(world_xz)
 	if best < 0:
 		_status.text = "暂无可预览的圈，可到记录库选一圈预览。"
@@ -749,6 +764,7 @@ func _on_point_previewed(kind: String, us: int) -> void:
 	if _preview_track == null:
 		return
 	var pose := _preview_track.pose_at(us)
+	_scene_preview.show_pose(pose, "%s 点 · %.3f s" % [kind.to_upper(), float(us - _range_min) / 1000000.0])
 	if not bool(pose.get("ok", false)):
 		return
 	var p: Vector3 = pose["pos"]
@@ -776,6 +792,8 @@ func _refresh_preview_marker() -> void:
 	if _preview_track == null:
 		return
 	var pose := _preview_track.pose_at(_clock_us)
+	var point := "A 起点" if _clock_us == _timeline.a_us else ("B 终点" if _clock_us == _timeline.b_us else "场景预览")
+	_scene_preview.show_pose(pose, "%s · %.3f s" % [point, float(_clock_us - _range_min) / 1000000.0])
 	if bool(pose.get("ok", false)):
 		var p: Vector3 = pose["pos"]
 		_map.markers = [{"pos": Vector2(p.x, p.z), "color": RaceUI.HOT, "radius": 6.0}]
@@ -821,6 +839,7 @@ func _current_opts() -> Dictionary:
 		"track_id": _selected_track_id(),
 		"layout_revision": spec.layout_revision if spec else -1,
 		"include_resets": _inc_resets.button_pressed,
+		"include_incomplete": _inc_incomplete.button_pressed,
 		"include_others": _inc_others.button_pressed,
 	}
 

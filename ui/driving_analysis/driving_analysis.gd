@@ -651,7 +651,9 @@ func _rec_matches(rec: Dictionary) -> bool:
 	return true
 
 func _lap_matches(lap: Dictionary, rec: Dictionary) -> bool:
-	if str(lap.get("status", "")) != "complete":
+	if str(lap.get("status", "")) not in ["complete", "incomplete"]:
+		return false
+	if _topn > 0 and str(lap.get("status", "")) != "complete":
 		return false
 	if not _rec_matches(rec):
 		return false

@@ -468,7 +468,7 @@ func _launch(entries: Dictionary, lan: RaceLan, course: TrackSpec, free := false
 	add_child(race)
 	race.action.connect(choose)
 	race.setup(entries, lan, profile, canvas, course, free, record_enabled, shadow_lap,
-		replay_store, challenge_mode)
+		replay_store, challenge_mode, replay_settings)
 
 func _back_to_room() -> void:
 	pending_record_room = false

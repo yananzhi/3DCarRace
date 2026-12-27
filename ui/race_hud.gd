@@ -51,6 +51,7 @@ var _drift_help_button: Button
 var touch: RaceTouchDrive
 var _rec_status: Label
 var _shadow_gap: Label
+var _practice_loop_status: Label
 var _refill_track: RaceTrack
 var _flight_track: RaceTrack
 var _flight_hint: Label
@@ -114,6 +115,9 @@ func setup(track: RaceTrack, course: TrackSpec, lap_count: int, keys: RaceKeyBin
 	_shadow_gap.add_theme_color_override("font_outline_color", RaceUI.INK)
 	_shadow_gap.add_theme_constant_override("outline_size", 5)
 	timing.add_child(_shadow_gap)
+	_practice_loop_status = RaceUI.label("", 13, RaceUI.ICE)
+	_practice_loop_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	timing.add_child(_practice_loop_status)
 
 	var route := RaceUI.card(self, Rect2(0.80, 0.052, 0.17, 0.0), Vector4.ZERO, 0.74, 3)
 	route.add_child(RaceUI.label(course.display_name, 16, RaceUI.AMBER))
@@ -295,6 +299,11 @@ func set_recording_status(text: String) -> void:
 		return
 	_rec_status.text = ("●  " + text) if not text.is_empty() else ""
 	_rec_status.visible = not text.is_empty()
+
+func set_practice_loop_status(text: String) -> void:
+	if is_instance_valid(_practice_loop_status):
+		_practice_loop_status.text = text
+		_practice_loop_status.visible = not text.is_empty()
 
 func set_shadow_gap(text: String) -> void:
 	if not is_instance_valid(_shadow_gap):
@@ -574,6 +583,27 @@ func set_body_damage(enabled: bool) -> void:
 	_durability_panel.visible = enabled
 	if is_instance_valid(_damage_toggle):
 		_damage_toggle.set_pressed_no_signal(enabled)
+
+func show_practice_countdown(seconds: int) -> void:
+	clear_overlay()
+	var content := _overlay_base("赛段循环练习 · 准备出发")
+	overlay.set_meta("practice_countdown", true)
+	var number := RaceUI.label(str(seconds), 72, RaceUI.AMBER)
+	number.name = "PracticeCountdown"
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	content.add_child(number)
+	content.add_child(RaceUI.label("到达 B 点后自动返回 A 点", 17, RaceUI.SUBTLE))
+	_overlay_button(content, "取消并调整赛段", "ab_cancel_start")
+
+func update_practice_countdown(seconds: int) -> void:
+	if not overlay or not overlay.has_meta("practice_countdown"):
+		return
+	if seconds <= 0:
+		clear_overlay()
+		return
+	var number := overlay.find_child("PracticeCountdown", true, false) as Label
+	if number:
+		number.text = str(seconds)
 
 func show_settings(profile: DriverProfile, on_music_enabled: Callable, on_music_volume: Callable,
 		damage_enabled: bool, on_damage_changed: Callable, challenge := false,

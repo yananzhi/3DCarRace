@@ -160,9 +160,9 @@ func _run() -> void:
 		and sorted_times == [10000000, 10200000, 10400000]
 	print("UISMOKE top3 sorted times=%s" % str(sorted_times))
 	_select_option(analysis._topn_picker, 0)
-	var all_ok := analysis._visible_lap_ids.size() == 3 \
-		and not analysis._visible_lap_ids.has(incomplete_id)
-	print("UISMOKE unlimited complete_only=%s" % str(all_ok))
+	var all_ok := analysis._visible_lap_ids.size() == 4 \
+		and analysis._visible_lap_ids.has(incomplete_id)
+	print("UISMOKE unlimited includes partial traces=%s" % str(all_ok))
 	_select_option(analysis._topn_picker, 5)
 	await process_frame
 	analysis._show_tab("storage")
@@ -172,16 +172,19 @@ func _run() -> void:
 		_button(analysis._modal, "取消").pressed.emit()
 	quick_ok = quick_ok and not store.recording(legacy_rec_id).is_empty()
 	_button(analysis, "查看全部记录").pressed.emit()
-	quick_ok = quick_ok and analysis._visible_lap_ids.size() == 3
+	quick_ok = quick_ok and analysis._visible_lap_ids.size() == 4
 	print("UISMOKE storage shortcuts=%s" % str(quick_ok))
 	analysis._show_tab("segment")
 	_select_option(seg._topn_picker, 0)
 	var segment_top_ok := await _wait_for_query(seg)
+	segment_top_ok = segment_top_ok and seg._all_passages.size() == 4 and _has_passage_from(seg, incomplete_id)
+	seg._inc_incomplete.button_pressed = false
+	segment_top_ok = await _wait_for_query(seg) and segment_top_ok
 	segment_top_ok = segment_top_ok and seg._all_passages.size() == 3 and not _has_passage_from(seg, incomplete_id)
 	_select_option(seg._topn_picker, 5)
 	query_ok = await _wait_for_query(seg) and query_ok
 	segment_top_ok = segment_top_ok and not _has_passage_from(seg, incomplete_id)
-	print("UISMOKE segment Top N excludes unfinished=%s" % str(segment_top_ok))
+	print("UISMOKE segment partial-trace filter=%s" % str(segment_top_ok))
 	seg._saved_segment_id = "seg_smoke"
 	seg._trend_source = seg._all_passages
 	seg._publish_trend(true)
@@ -357,7 +360,7 @@ func _run() -> void:
 	print("UISMOKE legacy cleanup keeps completed laps=%s" % str(cleanup_ok))
 	var ok := draft_ok and cleanup_ok and layout_ok and rank_tabs_ok and replay_controls_ok and reset_ok and topn_ok and all_ok and quick_ok and grid_ok \
 		and player_layer_hidden and player_layer_shown and input_ok and joypad_ok \
-		and query_ok and passages == 3 and segment_top_ok and reopened_segment and segment_ok \
+		and query_ok and passages == 4 and segment_top_ok and reopened_segment and segment_ok \
 		and track_ok and no_preview_ok and delete_ok and s1_ok and s2_ok and s3_ok and s4_ok \
 		and s5_ok and s6_ok and s7_ok
 	analysis._show_tab("library")
