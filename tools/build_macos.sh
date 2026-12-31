@@ -17,9 +17,9 @@ PRESET="${2:-macOS}"
 [[ "$GODOT_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "Godot 版本号无效。"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT_VERSION="$(sed -n 's/^config\/version="\([^"]*\)"$/\1/p' "$REPO_ROOT/project.godot")"
+PROJECT_VERSION="$(sed -n 's/^config\/version="\([^"]*\)"[[:space:]]*$/\1/p' "$REPO_ROOT/project.godot")"
 [[ -n "$PROJECT_VERSION" ]] || fail "project.godot 缺少 config/version。"
-OUT="${3:-builds/Dusk Ridge $PROJECT_VERSION.app}"
+OUT="${3:-builds/DuskRidge-$PROJECT_VERSION-macOS-universal.app}"
 if [[ "$OUT" != /* ]]; then
   OUT="$REPO_ROOT/$OUT"
 fi

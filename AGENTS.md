@@ -269,6 +269,7 @@ Agent C 的后续任务之一，但不属于本文件规定的当前执行范围
 | `yangwang_u9x` | `art/cars/yangwang_u9x/` | 已接入 | Agent A | 仰望 U9 Xtreme，左舵，极速 305 km/h，氮气极速 325 km/h，125 点耐久 |
 | `ford_mustang_boss_429` | `art/cars/ford_mustang_boss_429/` | 已接入 | Agent C | 1969 福特 Mustang Boss 429，左舵，无氮气，常态 305 km/h、150 点耐久，超频 380 km/h、200 点耐久 |
 | `tesla_roadster_rocket` | `art/cars/tesla_roadster_rocket/` | 已接入 | Agent C | Tesla Roadster 飞翼版，左舵单座，压缩空气推进、强力吸附、折叠翼，云海群岛开放飞行近道 |
+| `lamborghini_huracan` | `art/cars/lamborghini_huracan/` | 已接入 | Agent B | 兰博基尼 Huracán Performante，左舵，1382 kg，零百 1.75 秒，极速 315 km/h，90 点耐久 |
 
 ---
 

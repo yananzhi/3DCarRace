@@ -18,7 +18,7 @@ const FOOTWELLS := {
 const SEATS := {
 	"luce_spider": [Vector3(-0.345, 1.075, 0.245), Vector3(-0.345, 0.769, -0.132), 0.148, -23.0],
 	"nissan_gtr_nismo": [Vector3(-0.347, 1.155, 0.19), Vector3(-0.347, 0.798, -0.265), 0.155, -18.0],
-	"toyota_reiz": [Vector3(-0.39, 1.225, -0.135), Vector3(-0.39, 0.884, -0.610), 0.176, -16.0],
+	"toyota_reiz": [Vector3(-0.39, 1.089, -0.135), Vector3(-0.39, 0.748, -0.610), 0.176, -16.0],
 	"toyota_ae86": [Vector3(0.353, 1.113, 0.16), Vector3(0.353, 0.715, -0.304), 0.161, -14.0],
 	"bastion_apc": [Vector3(-0.51, 1.818, -0.785), Vector3(-0.51, 1.455, -1.273), 0.178, -15.0],
 	"lamborghini_countach": [Vector3(-0.35, 0.914, 0.176), Vector3(-0.335, 0.628, -0.34), 0.143, -17.0],
@@ -120,8 +120,8 @@ func _add_cab_lining(eye: Vector3, utility: bool, shadows: bool) -> void:
 	# Inside the newly opened windows, close the headliner, dash and rear
 	# bulkhead. The original cars used their opaque glazing as the interior.
 	var width := 1.0 if utility else 0.69
-	var top := 2.071 if utility else 1.407
-	var sill := 1.62 if utility else 0.974
+	var top := 2.071 if utility else 1.271
+	var sill := 1.62 if utility else 0.838
 	var front := -1.65 if utility else -0.82
 	var rear := -0.19 if utility else 1.115
 	var console := front + (0.32 if utility else 0.28)
@@ -132,14 +132,16 @@ func _add_cab_lining(eye: Vector3, utility: bool, shadows: bool) -> void:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_material(mat)
-	var inside_top := top - 0.08
+	# Taper the Reiz headliner under the curved roof and clear the helmet at y = 1.249.
+	var inside_top := top - 0.08 if utility else 1.255
+	var front_half_width := width * 0.84 if utility else 0.43
 	var rear_top := rear if utility else 0.68
-	var top_front := -1.28 if utility else -0.28
+	var top_front := -1.28 if utility else -0.10
 	for ring: Array in [
 		[Vector3(-width,sill,front), Vector3(width,sill,front), Vector3(width,sill-0.045,console), Vector3(-width,sill-0.045,console)],
 		[Vector3(-width,sill-0.045,console), Vector3(width,sill-0.045,console), Vector3(width,sill-0.21,console), Vector3(-width,sill-0.21,console)],
 		[Vector3(-width,sill-0.42,rear), Vector3(width,sill-0.42,rear), Vector3(width,inside_top if utility else sill,rear), Vector3(-width,inside_top if utility else sill,rear)],
-		[Vector3(-width*0.84,inside_top,top_front), Vector3(width*0.84,inside_top,top_front), Vector3(width*0.84,top,rear_top), Vector3(-width*0.84,top,rear_top)],
+		[Vector3(-front_half_width,inside_top,top_front), Vector3(front_half_width,inside_top,top_front), Vector3(width*0.84,top,rear_top), Vector3(-width*0.84,top,rear_top)],
 	]:
 		for j: int in [0,1,2,0,2,3]:
 			surface.add_vertex(ring[j] - eye)

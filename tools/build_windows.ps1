@@ -113,6 +113,31 @@ function Export-Game([string]$ExportPreset, [string]$Path, [switch]$DebugExport)
   Get-Item -LiteralPath $outPath | Select-Object Name, Length, LastWriteTime
 }
 
+function Package-Windows([string]$Path) {
+  $exePath = Join-Path $RepoRoot $Path
+  $sqlitePath = Join-Path (Split-Path -Parent $exePath) "libgdsqlite.windows.template_release.x86_64.dll"
+  if (-not (Test-Path -LiteralPath $sqlitePath -PathType Leaf)) { throw "Windows 发布包缺少 SQLite DLL: $sqlitePath" }
+  $packageDir = Join-Path $RepoRoot "builds"
+  $tempDir = Join-Path $packageDir "Temp"
+  New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+  New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+  $packagePath = Join-Path $packageDir ([System.IO.Path]::GetFileNameWithoutExtension($exePath) + ".zip")
+  $staged = Join-Path $tempDir ("windows-" + [Guid]::NewGuid().ToString("N") + ".zip")
+  try {
+    Compress-Archive -LiteralPath $exePath, $sqlitePath -DestinationPath $staged -CompressionLevel Optimal
+    Move-Item -LiteralPath $staged -Destination $packagePath -Force
+  } finally {
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+  }
+  Write-Host "[build] Windows 发布包（含 EXE 和 SQLite DLL）: $packagePath"
+  Get-Item -LiteralPath $packagePath | Select-Object Name, Length, LastWriteTime
+}
+
+$projectConfig = Get-Content -LiteralPath (Join-Path $RepoRoot "project.godot") -Raw
+if ($projectConfig -notmatch '(?m)^config/version="([^"]+)"') { throw "project.godot 缺少 config/version" }
+$ProjectVersion = $Matches[1]
+$ArtifactPrefix = "DuskRidge-$ProjectVersion"
+
 $templates = @(switch ($Preset) {
   "Windows" { "windows_release_x86_64.exe" }
   "Linux"   { "linux_release.x86_64" }
@@ -121,16 +146,14 @@ $templates = @(switch ($Preset) {
 })
 if (-not $Output) {
   $Output = switch ($Preset) {
-    "Windows" { "builds/DuskRidge-Windows.exe" }
-    "Linux"   { "builds/DuskRidge-Linux.x86_64" }
-    "Android" { "builds/DuskRidge-Android.apk" }
+    "Windows" { "builds/$ArtifactPrefix-Windows-x64.exe" }
+    "Linux"   { "builds/Temp/$ArtifactPrefix-Linux-x86_64" }
+    "Android" { "builds/$ArtifactPrefix-Android-arm64.apk" }
   }
 }
 if ($MacZip) {
   $templates += "macos.zip"
-  $projectConfig = Get-Content -LiteralPath (Join-Path $RepoRoot "project.godot") -Raw
-  if ($projectConfig -notmatch '(?m)^config/version="([^"]+)"') { throw "project.godot 缺少 config/version" }
-  $macOutput = "builds/Dusk Ridge $($Matches[1]).zip"
+  $macOutput = "builds/$ArtifactPrefix-macOS-universal.zip"
 }
 
 Ensure-Godot
@@ -150,5 +173,6 @@ Write-Host "[build] 导入项目资源"
 if ($LASTEXITCODE -ne 0) { throw "导入资源失败，退出码 $LASTEXITCODE" }
 
 Export-Game $Preset $Output -DebugExport:($Preset -eq "Android")
+if ($Preset -eq "Windows") { Package-Windows $Output }
 if ($MacZip) { Export-Game "macOS" $macOutput }
 Write-Host "[build] 成功"

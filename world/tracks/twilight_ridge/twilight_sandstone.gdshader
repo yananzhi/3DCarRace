@@ -1,30 +1,39 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_disabled, cull_disabled;
 
-varying vec3 world_position;
-varying vec3 rock_color;
-
-void vertex() {
-	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	rock_color = COLOR.rgb;
-}
+#include "res://world/drylands/geology.gdshaderinc"
 
 void fragment() {
-	float seam = world_position.y + 0.22 * sin(world_position.x * 0.23 + world_position.z * 0.11)
-		+ 0.13 * sin(world_position.z * 0.67);
-	float fine = abs(fract(seam * 1.38) - 0.5);
-	float fade = 1.0 - smoothstep(0.06, 0.42, fwidth(seam));
-	float bedding = 0.92 + 0.10 * sin(seam * 1.57) + 0.04 * sin(seam * 4.7);
-	bedding += (0.033 - smoothstep(0.34, 0.48, fine) * 0.10) * fade;
-	vec3 iron = mix(vec3(0.92, 0.71, 0.69), vec3(1.10, 0.98, 0.87),
-		sin(seam * 0.91) * 0.5 + 0.5);
-	// Joint faces carry vertical desert varnish; the thinner laminae mostly show on bluffs.
-	vec2 p = world_position.xz;
-	float dip = seam + 0.19 * p.x + 0.08 * p.y;
-	float lamina = smoothstep(0.70, 0.96, sin(dip * 5.7 + sin(p.x * 0.63)));
-	float wash = sin(p.x * 0.68 + sin(p.y * 0.82)) + sin(p.y * 0.97 + p.x * 0.36);
-	float varnish = smoothstep(0.4, 1.84, wash) * (0.6 + 0.4 * sin(seam * 0.33));
-	vec3 deposits = mix(vec3(1.0), vec3(0.72, 0.74, 0.79), varnish);
-	ALBEDO = rock_color * bedding * iron * deposits * (1.0 + 0.10 * lamina * fade);
-	ROUGHNESS = 0.96;
+	// Sample the same rock through the arch, the cut and the detached blocks.
+	// Keep the red sandstone palette in the mesh; use the scans for relief.
+	vec3 n = normalize(face);
+	vec3 strata = texture(mineral, world.xz * 0.012).rgb;
+	float dip = world.y + dot(world.xz, vec2(0.031, -0.022)) + 1.7 * strata.r;
+	vec2 section = vec2(world.x - 0.63 * world.z, dip * 7.5);
+	vec3 layers = texture(mineral, section * 0.006).rgb;
+	float bed = smoothstep(0.32, 0.68, layers.r);
+	float recess = 1.0 - smoothstep(0.21, 0.39, layers.g);
+	float stain = smoothstep(0.44, 0.82, strata.b * 0.7 + layers.b * 0.3);
+	vec3 scan = stone(world * 1.75, n);
+	float grain = dot(scan, vec3(0.43, 0.46, 0.11));
+	float dust = smoothstep(0.45, 0.93, n.y + (strata.g - 0.5) * 0.54);
+	float toe = 1.0 - smoothstep(-0.18, 0.15 + 1.25 * strata.r, world.y);
+	vec3 pigment = mix(vec3(0.86, 0.73, 0.68), vec3(1.07, 1.04, 0.98), bed);
+	pigment *= mix(vec3(1.0), vec3(0.54, 0.62, 0.72), stain);
+	pigment = mix(pigment, vec3(1.02, 0.98, 0.90), dust * 0.76);
+	float value = clamp(0.15 + grain * 1.65, 0.34, 1.06);
+	ALBEDO = COLOR.rgb * pigment * value * (1.0 - 0.23 * recess) * (1.0 - 0.28 * toe);
+	ROUGHNESS = 0.97;
+
+	// Screen-space surface gradient works without tangents on both kinds of mesh.
+	float footprint = length(fwidth(world));
+	float fade = 1.0 - smoothstep(0.09, 0.53, footprint);
+	float height = 0.14 * grain + 0.09 * layers.r - 0.049 * recess;
+	vec3 dx = dFdx(VERTEX);
+	vec3 dy = dFdy(VERTEX);
+	vec3 t = cross(dy, NORMAL);
+	vec3 b = cross(NORMAL, dx);
+	float det = dot(dx, t);
+	vec3 gradient = dFdx(height) * t + dFdy(height) * b;
+	NORMAL = normalize(NORMAL - gradient * fade * sign(det) / max(abs(det), 1e-7));
 }

@@ -2,6 +2,15 @@ extends RefCounted
 
 const ASPHALT_SHADER = preload("res://world/tracks/twilight_ridge/twilight_asphalt.gdshader")
 const SANDSTONE_SHADER = preload("res://world/tracks/twilight_ridge/twilight_sandstone.gdshader")
+const Geology = preload("res://world/drylands/geology.gd")
+
+# Baked together by authoring/relief. Keep the grid order for _ground().
+const FLOOR := preload("res://world/tracks/twilight_ridge/assets/relief/floor.res")
+const FLOOR_STEP := 6.0
+const FLOOR_STRIDE := 154
+const FLOOR_ROWS := 115
+const Roadside = preload("res://world/tracks/twilight_ridge/twilight_roadside.gd")
+const Town = preload("res://world/tracks/twilight_ridge/twilight_town.gd")
 
 const WHITE := Color("#eee4cd")
 const RED := Color("#c63b38")
@@ -13,27 +22,32 @@ const CONCRETE := Color("#6e6970")
 const NIGHT := Color("#252333")
 const RAIL := Color("#8b828b")
 const CANOPY := Color("#53634d")
-const SMOKY_GLASS := Color("#44495d")
 
 var _track: Node3D
 var _batches: Dictionary = {}
 var _random := RandomNumberGenerator.new()
-var _ground_rows: Array[PackedVector3Array] = []
+var _ground_points: PackedVector3Array
 var _detailed := true
 
 
 func build(track: Node3D, quality: int = 1) -> void:
 	_track = track
 	_detailed = quality > 0
-	_random.seed = 7051877
-	_build_terrain()
+	# Resume the layout stream after the original terrain colours.
+	_random.state = -748537503257649749
+	var sandstone := Geology.material(SANDSTONE_SHADER, quality)
+	_build_terrain(sandstone)
+	preload("res://world/tracks/twilight_ridge/twilight_ground.gd").build(self, _detailed)
+	preload("res://world/tracks/twilight_ridge/twilight_cliffs.gd").build(self, _detailed, sandstone)
+	preload("res://world/tracks/twilight_ridge/twilight_flora.gd").build(self, _detailed)
 	_build_road()
 	_build_safety_furniture()
 	_build_race_furniture()
 	_build_town()
+	preload("res://world/tracks/twilight_ridge/twilight_parked.gd").build(self, _detailed)
 	_build_desert()
-	_build_backdrop()
-	_flush_batches()
+	_build_arch()
+	_flush_batches(sandstone)
 
 
 func _build_road() -> void:
@@ -41,7 +55,6 @@ func _build_road() -> void:
 	var dust := _batch("RoadShoulders")
 	var paint := _batch("RoadPaint")
 	var curbs := _batch("BendCurbs")
-	var inner_rail := _batch("GuardRails")
 	var count: int = _track.points.size()
 	var step: float = _track.length / float(count)
 	for index in count:
@@ -68,14 +81,9 @@ func _build_road() -> void:
 				_ribbon(curbs, s0, s1, Vector2(w0 + 0.90, w0 + 1.10) * side,
 					Vector2(w1 + 0.90, w1 + 1.10) * side, -0.008, curb_color.darkened(0.26))
 			if _has_guardrail(mid, side):
-				var base: Vector2 = Vector2(w0 + shoulder0, w0 + shoulder0 + 0.16) * side
-				var next: Vector2 = Vector2(w1 + shoulder1, w1 + shoulder1 + 0.16) * side
-				_ribbon(inner_rail, s0, s1, base, next, 0.79, RAIL.lightened(0.13))
-				_ribbon(inner_rail, s0, s1, base, next, 0.53, RAIL.darkened(0.23))
-				for lip in [0, 1]:
-					_quad(inner_rail,
-						_at(s0, base[lip], 0.79), _at(s1, next[lip], 0.79),
-						_at(s0, base[lip], 0.53), _at(s1, next[lip], 0.53), RAIL)
+				# Cull the other runs independently of the two-sided canyon section.
+				var rail := _batch(Roadside.rail_batch(mid))
+				Roadside.beam(self, rail, s0, s1, w0 + shoulder0, w1 + shoulder1, side)
 
 	# Three dividers continue through the canyon, while the rightmost one merges.
 	var distance := 12.0
@@ -116,61 +124,28 @@ func _build_road() -> void:
 			_ribbon(paint, start, start + 0.44, offsets, offsets, 0.021, color)
 
 
-func _build_terrain() -> void:
-	var terrain := _batch("DesertFloor")
-	var rows := _ground_rows
-	rows.clear()
-	var colors: Array[PackedColorArray] = []
-	for iz in range(39):
-		var row := PackedVector3Array()
-		var row_colors := PackedColorArray()
-		for ix in range(52):
-			var x := -465.0 + ix * 18.0
-			var z := -542.0 + iz * 18.0
-			var point := Vector3(x, 0.0, z)
-			var distance_sq := INF
-			for index in range(0, _track.points.size(), 8):
-				distance_sq = minf(distance_sq, point.distance_squared_to(_track.points[index]))
-			var distance := sqrt(distance_sq)
-			var relief := smoothstep(28.0, 74.0, distance)
-			var town: float = smoothstep(-125.0, -11.0, z)
-			town = maxf(town, (1.0 - smoothstep(-254.0, -156.0, x)) * smoothstep(-180.0, -65.0, z))
-			var dunes := 3.5 + cos(x / 42.0 + z / 36.0) * 3.0 + sin(z / 18.0 - x / 30.0) * 2.0
-			var hills := 17.0 * smoothstep(225.0, 455.0, x) 				+ 18.0 * (1.0 - smoothstep(-460.0, -330.0, z))
-			# Low drainage channels cross the alluvial fans at the foot of the northern rim.
-			var wash := sin(z * 0.042 + x * 0.021 + 1.6 * sin(x / 68.0))
-			var fan := smoothstep(-205.0, -405.0, z) * (3.8 * absf(wash) - 1.9)
-			point.y = -0.28 + relief * (dunes + hills + fan) * (1.0 - town * 0.85)
-			row.append(point)
-			var color := Color("#a17162").lerp(Color("#765862"), town * 0.9)
-			var tone := 0.91 + 0.08 * sin(x / 51.0 + z / 25.0) + _random.randf_range(-0.035, 0.035)
-			row_colors.append(Color(color.r * tone, color.g * tone, color.b * tone))
-		rows.append(row)
-		colors.append(row_colors)
-	for iz in range(rows.size() - 1):
-		for ix in range(rows[iz].size() - 1):
-			var a := rows[iz][ix]
-			var b := rows[iz][ix + 1]
-			var c := rows[iz + 1][ix]
-			var d := rows[iz + 1][ix + 1]
-			_tri_colored(terrain, a, b, c, colors[iz][ix], colors[iz][ix + 1], colors[iz + 1][ix])
-			_tri_colored(terrain, c, b, d, colors[iz + 1][ix], colors[iz][ix + 1], colors[iz + 1][ix + 1])
-	# An apron carries the flat ground at road level under the shoulders and keeps terrain edges below them.
-	var apron := _batch("GradedRoadbed")
-	var count: int = _track.points.size()
-	var step: float = _track.length / float(count)
-	for index in count:
-		var s0 := float(index) * step
-		var s1 := float(index + 1) * step
-		for side in [-1.0, 1.0]:
-			var w0: float = _track.half_width_at(s0)
-			var w1: float = _track.half_width_at(s1)
-			var inner: Vector2 = Vector2(w0 + 1.0, w0 + _track.shoulder_width_at(s0)) * side
-			var outer: Vector2 = Vector2(w1 + 1.0, w1 + _track.shoulder_width_at(s1)) * side
-			var color := Color("#7c6162").lerp(Color("#976c5d"), _desert_weight(s0))
-			_ribbon(apron, s0, s1, inner, outer, -0.105, color)
-			_quad(apron, _at(s0, inner.y, -0.105), _at(s1, outer.y, -0.105),
-				_at(s0, (w0 + 12.0) * side, -0.32), _at(s1, (w1 + 12.0) * side, -0.32), color)
+func _build_terrain(sandstone: ShaderMaterial) -> void:
+	_ground_points = FLOOR.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	_landform("DesertFloor", FLOOR)
+	var ridges := preload("res://world/tracks/twilight_ridge/assets/relief/ridges.res")
+	var mesas := preload("res://world/tracks/twilight_ridge/assets/relief/mesas.res")
+	for mesh: ArrayMesh in [ridges, mesas]:
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://world/tracks/twilight_ridge/twilight_relief.gdshader")
+		material.set_shader_parameter("light_map", mesh.surface_get_material(0).albedo_texture)
+		material.set_shader_parameter("sun", preload("res://world/tracks/twilight_ridge/twilight_sunset.gd").SUN_DIRECTION.normalized())
+		material.set_shader_parameter("sandstone", sandstone.get_shader_parameter("slab"))
+		material.set_shader_parameter("mesas", mesh == mesas)
+		_landform("DistantMesas" if mesh == mesas else "DistantRidges", mesh, material)
+
+
+func _landform(label: String, mesh: ArrayMesh, material: Material = null) -> void:
+	var instance := MeshInstance3D.new()
+	instance.name = label
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_track.add_child(instance)
 
 
 func _has_curb(distance: float, side: float) -> bool:
@@ -270,7 +245,7 @@ func _box(surface: SurfaceTool, center: Vector3, size: Vector3, color: Color,
 	_quad(surface, e0, f, a, b, color.darkened(0.11))
 
 
-func _flush_batches() -> void:
+func _flush_batches(sandstone: ShaderMaterial) -> void:
 	var stone := StandardMaterial3D.new()
 	stone.vertex_color_use_as_albedo = true
 	stone.roughness = 0.89
@@ -279,15 +254,24 @@ func _flush_batches() -> void:
 	glow.vertex_color_use_as_albedo = true
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var metal := stone.duplicate() as StandardMaterial3D
-	metal.roughness = 0.55
-	metal.metallic = 0.28
+	var metal := ShaderMaterial.new()
+	metal.shader = preload("res://world/tracks/twilight_ridge/twilight_rail.gdshader")
 	var tar := ShaderMaterial.new()
 	tar.shader = ASPHALT_SHADER
-	var soil := ShaderMaterial.new()
-	soil.shader = preload("res://world/tracks/twilight_ridge/twilight_dirt.gdshader")
-	var sandstone := ShaderMaterial.new()
-	sandstone.shader = SANDSTONE_SHADER
+	var paint := ShaderMaterial.new()
+	paint.shader = preload("res://world/tracks/twilight_ridge/twilight_paint.gdshader")
+	var soil := FLOOR.surface_get_material(0).duplicate() as ShaderMaterial
+	soil.set_shader_parameter("scree", Geology.Kit.tiled_texture(preload("res://world/drylands/red_dirt_mud_01.jpg")))
+	_track.get_node("DesertFloor").material_override = soil
+	for mat: ShaderMaterial in [soil, paint, tar]:
+		mat.set_shader_parameter("ground_light", preload("res://world/tracks/twilight_ridge/assets/light/ground.png"))
+		mat.set_shader_parameter("realtime_shadows", _detailed)
+	var plaster := ShaderMaterial.new()
+	plaster.shader = preload("res://world/tracks/twilight_ridge/twilight_facades.gdshader")
+	var skyline := plaster.duplicate() as ShaderMaterial
+	skyline.set_shader_parameter("skyline", true)
+	var glazing := plaster.duplicate() as ShaderMaterial
+	glazing.set_shader_parameter("glazing", true)
 	for batch_name in _batches:
 		var surface: SurfaceTool = _batches[batch_name]
 		surface.index()
@@ -295,49 +279,41 @@ func _flush_batches() -> void:
 		instance.name = batch_name
 		instance.mesh = surface.commit()
 		# Reserve shadow passes for the structures that cast a readable shadow from the car.
-		var casts_shadow: bool = batch_name in ["GuardRails", "RoadsidePosts", "TownStructures",
-			"TownPalms", "CanyonCliffs"]
+		var is_rail := String(batch_name).begins_with("GuardRails")
+		var casts_shadow: bool = _detailed and (is_rail or batch_name in ["RoadsidePosts",
+			"TownStructures", "TownPalms", "CanyonCliffs", "SandstoneArch"])
 		if not casts_shadow:
 			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if batch_name == "Asphalt":
 			instance.material_override = tar
-		elif batch_name in ["RoadShoulders", "DesertFloor", "GradedRoadbed"]:
+		elif batch_name in ["RoadPaint", "BendCurbs", "TownPaving"]:
+			instance.material_override = paint
+		elif batch_name in ["RoadShoulders", "GradedRoadbed"]:
 			instance.material_override = soil
-		elif batch_name in ["LightsAndReflectors", "DistantRidges"]:
+		elif batch_name == "LightsAndReflectors":
 			instance.material_override = glow
-		elif batch_name == "GuardRails":
+		elif is_rail:
 			instance.material_override = metal
+		elif batch_name == "TownStructures":
+			instance.material_override = plaster
+		elif batch_name == "TownSkyline":
+			instance.material_override = skyline
+		elif batch_name in ["TownWindows", "TownLitWindows"]:
+			instance.material_override = glazing
 		elif batch_name in ["CanyonCliffs", "SandstoneArch"] or String(batch_name).begins_with("RoadsideRocks"):
 			instance.material_override = sandstone
 		else:
 			instance.material_override = stone
 		if String(batch_name).begins_with("RoadsideRocks") or String(batch_name).begins_with("DesertPlants"):
-			instance.visibility_range_end = 300.0 if _detailed else 195.0
+			instance.visibility_range_end = 225.0 if _detailed else 170.0
 			instance.visibility_range_end_margin = 18.0
 		_track.add_child(instance)
 	_batches.clear()
 
 
 func _build_safety_furniture() -> void:
-	var rails := _batch("GuardRails")
 	var posts := _batch("RoadsidePosts")
-	var lamps := _batch("LightsAndReflectors")
-	var distance := 18.0
-	while distance < _track.length - 31.0:
-		var width: float = _track.half_width_at(distance)
-		var frame := _road_basis(distance)
-		for side in [-1.0, 1.0]:
-			var lateral: float = (width + _track.shoulder_width_at(distance) + 0.07) * side
-			if _has_guardrail(distance, side):
-				_box(rails, _at(distance, lateral + 0.1 * side, 0.30), Vector3(0.14, 0.79, 0.16),
-					RAIL.darkened(0.19), frame)
-			elif floori(distance / 6.0) % 4 == 0 and not _is_town(distance):
-				_box(posts, _at(distance, lateral + 0.11 * side, 0.40), Vector3(0.15, 0.86, 0.15),
-					CREAM, frame)
-			if _has_guardrail(distance, side) or floori(distance / 6.0) % 4 == 0 and not _is_town(distance):
-				_box(lamps, _at(distance - 0.08, lateral, 0.69), Vector3(0.025, 0.10, 0.12),
-					Color("#f49a5b") if side > 0.0 else Color("#ffe0a5"), frame)
-		distance += 6.0
+	Roadside.build(self, _detailed)
 
 	for distance_to_sign in [276.0, 293.0, 523.0, 539.0, 556.0, 573.0, 583.0, 747.0,
 			766.0, 928.0, 950.0, 968.0, 1088.0, 1111.0, 1355.0, 1374.0, 1401.0]:
@@ -435,6 +411,8 @@ func _label(words: String, point: Vector3, distance: float, pixel_size: float, f
 	label.pixel_size = pixel_size
 	label.modulate = color
 	label.shaded = false
+	label.visibility_range_end = 190.0 if _detailed else 145.0
+	label.visibility_range_end_margin = 10.0
 	var forward: Vector3 = _track.forward_at(distance)
 	label.transform = Transform3D(Basis.looking_at(forward, Vector3.UP), point)
 	_track.add_child(label)
@@ -442,10 +420,8 @@ func _label(words: String, point: Vector3, distance: float, pixel_size: float, f
 
 func _build_town() -> void:
 	var structure := _batch("TownStructures")
-	var glass := _batch("TownWindows")
-	var lamps := _batch("LightsAndReflectors")
 	var trees := _batch("TownPalms")
-	_town_fuel_stop(26.0, 1.0)
+	preload("res://world/tracks/twilight_ridge/twilight_fuel.gd").build(self, _detailed)
 	for plot: Vector4 in [
 			Vector4(-211, -1, 1, 15), Vector4(-174, -1, 0, 20), Vector4(-165, 1, 2, 16),
 			Vector4(-135, -1, 2, 13), Vector4(-126, 1, 1, 18), Vector4(-102, -1, 1, 14),
@@ -453,7 +429,8 @@ func _build_town() -> void:
 			Vector4(-24, -1, 0, 23), Vector4(19, -1, 1, 17), Vector4(57, -1, 2, 18),
 			Vector4(62, 1, 0, 19), Vector4(91, -1, 0, 18), Vector4(106, 1, 2, 16)]:
 		var style := int(plot.z)
-		_town_plot(plot.x, plot.y, style, plot.w, 9.4 if style == 0 else 4.15 + fposmod(plot.x * 0.79, 2.25))
+		var height := 9.4 if style == 0 else 4.15 + fposmod(plot.x * 0.79, 2.25)
+		Town.build_plot(self, plot.x, plot.y, style, plot.w, height)
 	for i in 11:
 		var tree_distance := -202.0 + float(i) * 31.2
 		var tree_edge: float = _track.half_width_at(tree_distance) + _track.shoulder_width_at(tree_distance)
@@ -474,18 +451,11 @@ func _build_town() -> void:
 		var size := Vector3(_random.randf_range(13.0, 25.0), _random.randf_range(14.0, 52.0),
 			_random.randf_range(12.0, 26.0))
 		var color := Color("#39364c").lerp(Color("#665263"), _random.randf())
-		_box(structure, base + Vector3.UP * size.y * 0.5, size, color)
-		_box(structure, base + Vector3.UP * (size.y + 1.1), Vector3(size.x * 0.72, 2.2, size.z * 0.76), color)
-		if index % 3 == 0:
-			_box(structure, base + Vector3.UP * (size.y + 3.55), Vector3(0.21, 4.0, 0.21), NIGHT)
-			_box(lamps, base + Vector3.UP * (size.y + 5.57), Vector3(0.28, 0.22, 0.28), RED)
+		Town.build_skyline(self, base, size, color, index)
+		# Windows now live in the material. Keep the original layout RNG sequence.
 		for floor_index in range(2, floori(size.y / 3.5)):
-			if (floor_index + index) % 3 != 0:
-				var center := base + Vector3(0.0, floor_index * 3.4, -size.z * 0.5 - 0.045)
-				_box(glass, center, Vector3(size.x * 0.82, 0.44, 0.08), Color("#857080"))
-				if _random.randf() > 0.6:
-					_box(lamps, center + Vector3(_random.randf_range(-2.5, 2.5), 0.0, -0.055),
-						Vector3(size.x * 0.19, 0.32, 0.02), Color("#a88b83"))
+			if (floor_index + index) % 3 != 0 and _random.randf() > 0.6:
+				_random.randf_range(-2.5, 2.5)
 
 	for segment in range(14):
 		var distance := 1392.0 + float(segment) * 10.8
@@ -502,94 +472,6 @@ func _build_town() -> void:
 			var tree_distance := distance + 2.4
 			var tree_edge: float = _track.half_width_at(tree_distance) + _track.shoulder_width_at(tree_distance)
 			_palm(trees, _at(tree_distance, -tree_edge - 1.9, -0.27), _random.randf_range(5.0, 7.0))
-
-
-func _town_plot(distance: float, side: float, style: int, width: float, height: float) -> void:
-	var structure := _batch("TownStructures")
-	var glass := _batch("TownWindows")
-	var lamps := _batch("LightsAndReflectors")
-	var frame := _road_basis(distance)
-	var near_edge: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
-	var plot := _at(distance, side * (near_edge + 12.2), -0.24)
-	_box(_batch("TownPaving"), plot, Vector3(width + 4.8, 0.24, 23.0), Color("#867378"), frame)
-	var body := [Color("#a78269"), Color("#ccae87"), Color("#8e8587")][style] as Color
-	var trim := [Color("#434a57"), Color("#634f48"), Color("#594954")][style] as Color
-	var center := plot + frame.z * side * (1.4 if style == 0 else 2.6)
-	var depth := 9.8 if style == 0 else 8.1
-	_box(structure, center + Vector3.UP * height * 0.5, Vector3(width, height, depth), body, frame)
-	var front := center - frame.z * side * (depth * 0.5)
-	var ledge := front - frame.z * side * 0.08
-	if style == 0:
-		# Motor court with exterior walkways, shallow balconies and offset headhouse.
-		for floor_index in [1, 2]:
-			var y := 1.07 + float(floor_index) * 2.48
-			if y + 0.69 > height:
-				continue
-			_box(structure, ledge + frame * Vector3(0, y - 1.21, -side * 0.54), Vector3(width + 0.20, 0.20, 1.44), trim, frame)
-			_box(structure, ledge + frame * Vector3(0, y - 0.41, -side * 1.18), Vector3(width + 0.20, 0.11, 0.07), trim, frame)
-			for bay in floori(width / 2.25):
-				var x := (float(bay) - (floori(width / 2.25) - 1) * 0.5) * 2.25
-				_box(structure, ledge + frame * Vector3(x - 0.58, y - 0.25, 0), Vector3(0.74, 1.85, 0.075), trim, frame)
-				_box(glass, ledge + frame * Vector3(x + 0.35, y + 0.10, 0), Vector3(0.91, 0.76, 0.09), SMOKY_GLASS, frame)
-				_box(structure, ledge + frame * Vector3(x + 0.97, y - 0.83, -side * 1.18), Vector3(0.052, 0.81, 0.057), trim, frame)
-		_box(structure, center + frame * Vector3(-width * 0.32, height + 0.79, 0), Vector3(width * 0.31, 1.59, depth + 0.45), body.darkened(0.19), frame)
-	elif style == 1:
-		# Stucco shop with adobe pilasters, striped awning and square display panes.
-		for bay in 4:
-			var x := (float(bay) - 1.5) * (width - 0.2) / 4.0
-			_box(structure, ledge + frame * Vector3(x + width * 0.116, height * 0.5, 0), Vector3(0.19, height, 0.27), body.darkened(0.14), frame)
-			_box(glass, ledge + frame * Vector3(x, 1.35, 0), Vector3(width * 0.19, 1.78, 0.11), SMOKY_GLASS, frame)
-			if bay % 3 != 2:
-				_box(lamps, ledge + frame * Vector3(x, 1.59, -side * 0.068), Vector3(width * 0.12, 0.96, 0.015), Color("#ddb688"), frame)
-		for strip in 16:
-			var x := (float(strip) - 7.5) * width * 0.047
-			var tone := trim if strip % 2 == 0 else Color("#ad6253")
-			_box(structure, ledge + frame * Vector3(x, 2.62, -side * 0.83),
-				Vector3(width * 0.047, 0.105, 1.68), tone, frame * Basis(Vector3.RIGHT, -side * 0.19))
-		_box(structure, center + frame * Vector3(width * 0.17, height + 0.70, -side * 1.13), Vector3(width * 0.62, 1.4, 5.0), body.lightened(0.12), frame)
-	else:
-		# Repair bays, worn corrugated doors and a sharply pitched metal roof.
-		for bay in 3:
-			var x := (float(bay) - 1.0) * width * 0.305
-			_box(structure, ledge + frame * Vector3(x, 1.39, -0.02 * side), Vector3(width * 0.267, 2.81, 0.13), trim.darkened(0.29), frame)
-			var door_bottom := 0.79 if bay == 1 else 0.0
-			for slat in range(ceili(door_bottom * 8.0), 22):
-				_box(structure, ledge + frame * Vector3(x, float(slat) * 0.129 + 0.03, -0.10 * side), Vector3(width * 0.247, 0.115, 0.035), body.darkened(0.20 + float(slat % 3) * 0.044), frame)
-			_box(lamps, ledge + frame * Vector3(x, 3.05, -0.17 * side), Vector3(0.29, 0.082, 0.11), Color("#e5ba80"), frame)
-		for bank: float in [-1.0, 1.0]:
-			_box(structure, center + frame * Vector3(0, height + 0.50, depth * bank * 0.254),
-				Vector3(width + 0.78, 0.14, depth * 0.56), trim, frame * Basis(Vector3.RIGHT, bank * 0.20))
-	_box(structure, ledge + frame * Vector3(0, minf(height - 0.19, 3.35), 0), Vector3(width + 0.33, 0.18, 0.27), trim, frame)
-
-
-func _town_fuel_stop(distance: float, side: float) -> void:
-	var structure := _batch("TownStructures")
-	var lamps := _batch("LightsAndReflectors")
-	var frame := _road_basis(distance)
-	var road: float = _track.half_width_at(distance) + _track.shoulder_width_at(distance)
-	var pad := _at(distance, side * (road + 14.3), -0.19)
-	var plaster := Color("#bea58b")
-	var cladding := Color("#65746a")
-	var accent := Color("#964e42")
-	_box(_batch("TownPaving"), pad, Vector3(27.0, 0.18, 25.0), Color("#948283"), frame)
-	_box(structure, pad + frame * Vector3(5.0, 1.62, side * 7.0), Vector3(10.1, 3.24, 7.25), plaster, frame)
-	_box(structure, pad + frame * Vector3(5.0, 3.33, side * 7.0), Vector3(10.65, 0.23, 7.74), cladding, frame)
-	for x: float in [2.2, 4.0, 6.0, 7.9]:
-		_box(lamps, pad + frame * Vector3(x, 1.59, side * 3.35), Vector3(1.35, 1.36, 0.041), Color("#d0a67f"), frame)
-	var canopy := pad + frame * Vector3(-1.8, 0, -side * 6.15)
-	for x: float in [-5.7, 5.7]:
-		for z: float in [-2.30, 2.30]:
-			_box(structure, canopy + frame * Vector3(x, 1.78, z), Vector3(0.27, 3.56, 0.29), cladding, frame)
-		_box(structure, canopy + frame * Vector3(x * 0.58, 0.84, 0), Vector3(0.58, 1.59, 0.50), plaster, frame)
-		_box(structure, canopy + frame * Vector3(x * 0.58, 0.60, 0), Vector3(0.62, 1.07, 0.54), accent, frame)
-		_box(lamps, canopy + frame * Vector3(x * 0.58, 1.38, -side * 0.258), Vector3(0.34, 0.19, 0.027), Color("#f4cb9b"), frame)
-	_box(structure, canopy + Vector3.UP * 3.64, Vector3(14.6, 0.47, 6.86), accent, frame)
-	_box(structure, canopy + Vector3.UP * 3.93, Vector3(14.8, 0.14, 7.06), plaster, frame)
-	_box(lamps, canopy + frame * Vector3(0.0, 3.56, -side * 3.44), Vector3(14.4, 0.067, 0.034), Color("#d9ae77"), frame)
-	var sign_at := _at(distance - 13.0, side * (road + 3.95), -0.1)
-	_box(structure, sign_at + Vector3.UP * 2.39, Vector3(0.26, 4.78, 0.42), cladding, frame)
-	_box(structure, sign_at + Vector3.UP * 4.51, Vector3(0.39, 1.35, 2.66), accent, frame)
-	_label("DRY LAKE\nFUEL", sign_at + Vector3.UP * 4.50 - frame.x * 0.21, distance, 0.0046, 104, WHITE)
 
 
 func _streetlight(distance: float, side: float) -> void:
@@ -646,22 +528,9 @@ func _stem(surface: SurfaceTool, base: Vector3, top: Vector3, base_radius: float
 
 
 func _build_desert() -> void:
-	_random.seed = 952731
+	# Resume the original roadside sequence after the old horizon meshes.
+	_random.state = -9095864200220830121
 	var cliffs := _batch("CanyonCliffs")
-	var horizon := _batch("DistantMesas")
-	for i in 27:
-		var x := -558.0 + i * 48.0 + _random.randf_range(-14.0, 14.0)
-		var z := -550.0 - _random.randf_range(3.0, 141.0)
-		var height := _random.randf_range(13.0, 62.0)
-		var shade := Color("#78596a").lerp(Color("#9b6e73"), _random.randf() * 0.61)
-		_mesa(horizon, Vector3(x, -2.0, z), Vector3(_random.randf_range(27.0, 56.0), height,
-			_random.randf_range(23.0, 52.0)), shade, 10)
-	for i in 13:
-		var z := -545.0 + i * 58.0
-		var x := 535.0 + _random.randf_range(-36.0, 56.0)
-		_mesa(horizon, Vector3(x, 0.0, z), Vector3(_random.randf_range(26.0, 57.0),
-			_random.randf_range(17.0, 55.0), _random.randf_range(29.0, 44.0)), Color("#88626d"), 9)
-
 	# A discontinuous escarpment behind the north loop breaks up the smooth dune crest.
 	# Its overlapping tilted slabs leave open saddles between the three headlands.
 	var rim_rng := RandomNumberGenerator.new()
@@ -750,52 +619,26 @@ func _build_desert() -> void:
 
 func _ground(point: Vector3, sink: float = -0.035) -> Vector3:
 	# Use the actual triangle under the instance, including relief on the far shoulder.
-	var x := clampf((point.x + 465.0) / 18.0, 0, 50.999)
-	var z := clampf((point.z + 542.0) / 18.0, 0, 37.999)
-	var ix := floori(x)
-	var iz := floori(z)
+	var grid := (point - _ground_points[0]) / FLOOR_STEP
+	var x := clampf(grid.x, 0.0, FLOOR_STRIDE - 1.0)
+	var z := clampf(grid.z, 0.0, FLOOR_ROWS - 1.0)
+	var ix := mini(floori(x), FLOOR_STRIDE - 2)
+	var iz := mini(floori(z), FLOOR_ROWS - 2)
+	var i := iz * FLOOR_STRIDE + ix
 	var u := x - ix
 	var v := z - iz
-	var b := _ground_rows[iz][ix + 1].y
-	var c := _ground_rows[iz + 1][ix].y
+	var b := _ground_points[i + 1].y
+	var c := _ground_points[i + FLOOR_STRIDE].y
 	if u + v < 1.0:
-		point.y = _ground_rows[iz][ix].y * (1.0 - u - v) + b * u + c * v
+		point.y = _ground_points[i].y * (1.0 - u - v) + b * u + c * v
 	else:
-		point.y = _ground_rows[iz + 1][ix + 1].y * (u + v - 1.0) + b * (1.0 - v) + c * (1.0 - u)
+		var d := _ground_points[i + FLOOR_STRIDE + 1].y
+		point.y = d * (u + v - 1.0) + b * (1.0 - v) + c * (1.0 - u)
 	point.y += sink
 	return point
 
 
-func _build_backdrop() -> void:
-	var terrain := _batch("DistantRidges")
-	var center := Vector3(0.0, -12.0, -155.0)
-	var layers := [Color("#664f6b"), Color("#735c7b")]
-	for layer in layers.size():
-		var radius := 570.0 + 335.0 * layer
-		var base := PackedVector3Array()
-		var crown := PackedVector3Array()
-		var back := PackedVector3Array()
-		for index in 120:
-			var angle := float(index) * TAU / 120.0
-			var direction := Vector3(cos(angle), 0.0, sin(angle))
-			var ripple := sin(angle * 11.0 + float(layer)) * 12.0 + cos(angle * 21.0) * 5.5
-			var crest := 29.0 + layer * 25.0 + sin(angle * 3.0 - layer) * 12.0 + ripple
-			# A saddle on the eastern edge lets the setting sun show between the far ridges.
-			var saddle := smoothstep(0.90, 0.997, direction.dot(Vector3(0.823, 0.0, -0.568)))
-			var height := maxf(13.0, crest - saddle * (21.0 + layer * 12.0))
-			var offset := cos(angle * 5.0) * 51.0 + sin(angle * 17.0) * 12.0
-			base.append(center + direction * (radius + offset - 185.0))
-			crown.append(center + direction * (radius + offset) + Vector3.UP * height)
-			back.append(center + direction * (radius + offset + 118.0))
-		var ground: Color = layers[layer]
-		var summit := ground.lightened(0.15)
-		for index in base.size():
-			var next := (index + 1) % base.size()
-			_tri_colored(terrain, base[index], crown[index], base[next], ground, summit, ground)
-			_tri_colored(terrain, base[next], crown[index], crown[next], ground, summit, summit)
-			_tri_colored(terrain, crown[index], back[index], crown[next], summit, ground, summit)
-			_tri_colored(terrain, crown[next], back[index], back[next], summit, ground, ground)
-
+func _build_arch() -> void:
 	# The arch is off the road and frames one side of the dry lake as drivers enter the desert.
 	var overlook := 257.0
 	var bank := _road_basis(overlook)
@@ -806,26 +649,36 @@ func _stone_arch(surface: SurfaceTool, center: Vector3, across: Vector3, span: f
 	var depth := across.cross(Vector3.UP)
 	var rings: Array[PackedVector3Array] = []
 	var face := Color("#b67d60")
-	for step in 17:
-		var angle := float(step) * PI / 16.0
-		var crest := sin(angle)
-		var lean := sin(angle * 2.0) * 0.13
-		var arch_point := center - across * (cos(angle) - lean) * span * 0.5
-		arch_point += Vector3.UP * pow(crest if crest > 0.0 else 0.0, 0.63) * height + depth * 2.4 * sin(angle * 2.0)
-		var normal := (-across * cos(angle) + Vector3.UP * sin(angle)).normalized()
-		var thickness := lerpf(7.3, 2.75, crest) * (1.0 + sin(angle * 7.0) * 0.23)
+	# Outer skyline and inner opening of a breached sandstone fin, in metres.
+	# The resistant top bed bridges two unequal shoulders; it isn't a bent tube.
+	var section := [
+		Vector4(-26, -3, -12, -3), Vector4(-25, 7, -11, 5), Vector4(-23, 9, -12, 9),
+		Vector4(-22, 16, -10, 13), Vector4(-18, 18, -9, 14), Vector4(-17, 24, -8, 17),
+		Vector4(-14, 25, -6, 18), Vector4(-13, 27, -5, 20), Vector4(-9, 26.7, -3, 20.6),
+		Vector4(-8, 25.5, -2, 21), Vector4(-3, 25.8, 1, 21.8), Vector4(1, 25, 3, 21.6),
+		Vector4(5, 25.3, 6, 21.3), Vector4(6, 24.8, 7, 20), Vector4(11, 25.7, 9, 19),
+		Vector4(15, 24.5, 10, 17), Vector4(16, 21, 13, 15), Vector4(20, 20, 12, 12),
+		Vector4(22, 15, 14, 9), Vector4(22, 12, 13, 6), Vector4(26, 9, 12, 2),
+		Vector4(28, -3, 11, -3),
+	]
+	for i in section.size():
+		var cut: Vector4 = section[i]
+		var lower := center + across * cut.z * span / 38.0 + Vector3.UP * cut.w * height / 24.0
+		var upper := center + across * cut.x * span / 38.0 + Vector3.UP * cut.y * height / 24.0
+		var shift := 1.7 * sin(i * 0.32) + 0.32 * sin(i * 3.71)
+		var width := 6.1 - 3.4 * smoothstep(3.0, 22.0, cut.w) + 0.56 * sin(i * 1.62)
 		var ring := PackedVector3Array()
-		for side in 8:
-			var winding := float(side) * TAU / 8.0
-			var wobble := 1.0 + 0.14 * sin(float(step * 3 + side * 5))
-			ring.append(arch_point + (normal * cos(winding) + depth * sin(winding) * 1.15)
-				* thickness * wobble)
+		for v in [Vector2(1, -0.64), Vector2(1, 0.71), Vector2(.89, 1.04), Vector2(.74, .96),
+				Vector2(.67, 1.08), Vector2(.19, .94), Vector2(0, .62), Vector2(0, -.49),
+				Vector2(.16, -.92), Vector2(.66, -1.08), Vector2(.76, -.91), Vector2(.88, -1.0)]:
+			ring.append(lower.lerp(upper, v.x) + depth * (shift + width * v.y))
 		rings.append(ring)
-	for step in range(rings.size() - 1):
-		for side in 8:
-			var next := (side + 1) % 8
-			_quad(surface, rings[step][side], rings[step][next], rings[step + 1][side],
-				rings[step + 1][next], face.darkened(0.09 * (1.0 + sin(side * 0.8))))
+	for i in range(rings.size() - 1):
+		for j in rings[i].size():
+			var next := (j + 1) % rings[i].size()
+			var shade := 0.28 if j in [3, 9] else 0.18 if j in [5, 6, 7] else 0.0
+			_rock_panel(surface, rings[i][j], rings[i + 1][j], rings[i][next],
+				rings[i + 1][next], face.darkened(shade), face.darkened(shade))
 	for bank in [-1.0, 1.0]:
 		var toe: Vector3 = center + across * span * 0.54 * bank
 		for j in 4:
@@ -842,75 +695,153 @@ func _mesa(surface: SurfaceTool, base: Vector3, scale: Vector3, color: Color, fa
 		wobble.append(_random.randf_range(-0.11, 0.10))
 	var rotation := _random.randf_range(0.0, TAU)
 	var is_cliff := scale.y > 3.3
+	var jointed := is_cliff and scale.x < 25.0
+	var lean := Vector3(cos(rotation), 0.0, sin(rotation)) * 0.16
 	var levels := [
-		Vector2(1.0, 0.0), Vector2(0.82, 0.23), Vector2(0.74, 0.42),
-		Vector2(0.67, 0.46), Vector2(0.55, 0.73), Vector2(0.46, 0.94), Vector2(0.37, 1.0),
-	] if is_cliff else [Vector2(1.0, 0.0), Vector2(1.04, 0.34), Vector2(0.48, 0.94)]
+		Vector2(1.0, 0.0), Vector2(0.84, 0.24), Vector2(0.63, 0.38),
+		Vector2(0.69, 0.44), Vector2(0.67, 0.69), Vector2(0.48, 0.78), Vector2(0.42, 1.0),
+	] if is_cliff else [Vector2(.96, -.16), Vector2(1.04, .41), Vector2(.68, .91)]
 	if is_cliff:
 		if form == -1:
 			form = _random.randi_range(0, 3)
 		if form == 1: # Fins split along nearly vertical joints.
 			levels = [Vector2(1, 0), Vector2(.83, .22), Vector2(.66, .38), Vector2(.64, .79), Vector2(.51, .98), Vector2(.34, 1)]
 		elif form == 2: # A resistant slab protects the narrower column underneath.
-			levels = [Vector2(1, 0), Vector2(.71, .24), Vector2(.47, .44), Vector2(.39, .74), Vector2(.65, .79), Vector2(.67, .91), Vector2(.48, 1)]
+			levels = [Vector2(1, 0), Vector2(.71, .24), Vector2(.51, .44), Vector2(.48, .74), Vector2(.60, .79), Vector2(.58, .91), Vector2(.48, 1)]
 		elif form == 3:
 			levels = [Vector2(1, 0), Vector2(.94, .18), Vector2(.77, .31), Vector2(.80, .39), Vector2(.79, .82), Vector2(.86, .86), Vector2(.78, .97), Vector2(.64, 1)]
 	var rings: Array[PackedVector3Array] = []
 	for ring_index in levels.size():
 		var level: Vector2 = levels[ring_index]
 		var ring := PackedVector3Array()
-		var drift := Vector3(0.18, 0.0, -0.16) * level.y
+		var drift := lean * level.y
 		for point in facets:
 			var angle := TAU * float(point) / float(facets) + rotation
 			var radius := radii[point] * level.x * _random.randf_range(0.94, 1.06)
 			var y := level.y + wobble[point] * smoothstep(0.0, 0.32, level.y)
-			ring.append(base + (Vector3(radius * cos(angle), y, radius * sin(angle)) + drift) * scale)
+			var ray := Vector3(cos(angle), 0, sin(angle))
+			var fault := sin(angle * 2.0 + rotation)
+			if is_cliff:
+				# Bedding dips across the whole face. Individual spalls run vertically
+				# through several ledges, but die away in the rubble at the foot.
+				var chip := smoothstep(0.32, 0.93, sin(angle * 3.0 - rotation))
+				radius *= 1.0 - (0.08 + 0.08 * fault) * sin(PI * level.y)
+				radius *= 1.0 - chip * 0.26 * smoothstep(0.12, 0.39, level.y)
+				y += (0.09 * fault - 0.11 * chip) * level.y
+			else:
+				# Broken slabs tilt as a unit instead of tapering to a little cone.
+				y += 0.19 * sin(angle + rotation) * level.y
+			var vertex := base + (ray * radius + Vector3.UP * y + drift) * scale
+			if is_cliff and ring_index == 0:
+				vertex.y = minf(vertex.y, _ground(vertex, -0.3).y)
+			ring.append(vertex)
+		if is_cliff and ring_index == 0:
+			_seat_cliff(ring)
 		rings.append(ring)
 	for ring in range(rings.size() - 1):
 		for point in facets:
 			var next := (point + 1) % facets
-			var light := 0.025 + 0.065 * sin(ring * 1.8) + wobble[point] * 0.55
-			var tone := color.lightened(light) if light >= 0.0 else color.darkened(-light)
+			var undercut: bool = levels[ring + 1].x > levels[ring].x + 0.04 and is_cliff
+			var shade := (0.22 if undercut else 0.04) + wobble[point] * 0.33
+			var tone := color.darkened(shade)
 			var a := rings[ring][point]
 			var b := rings[ring][next]
 			var c := rings[ring + 1][point]
 			var d := rings[ring + 1][next]
-			_tri_colored(surface, a, b, d, tone, tone, tone)
 			var contrast := tone.darkened(_random.randf_range(0.0, 0.065))
-			_tri_colored(surface, a, d, c, contrast, contrast, contrast)
+			if jointed and (point + int(rotation * 2.0)) % 3 == 0:
+				# Expose two lips and a dark fault plane, with one side set back.
+				var t := 0.48 + wobble[point]
+				var radial := rotation + TAU * (point + t) / float(facets)
+				var gouge := Vector3(-cos(radial), 0.0, -sin(radial)) * minf(scale.x, scale.z)
+				var foot := gouge * _joint_depth(levels[ring].y)
+				var head := gouge * _joint_depth(levels[ring + 1].y)
+				var left := a.lerp(b, t - 0.12) - foot * 0.04
+				var right := a.lerp(b, t + 0.11) + foot * 0.18
+				var lip := c.lerp(d, t - 0.12) - head * 0.04
+				var notch := c.lerp(d, t + 0.11) + head * 0.18
+				var dark := tone.darkened(0.39)
+				_rock_panel(surface, a, left, c, lip, tone, tone)
+				_rock_panel(surface, left, right, lip, notch, tone, dark)
+				_rock_panel(surface, right, b, notch, d, dark, contrast)
+			else:
+				_rock_panel(surface, a, b, c, d, tone, contrast)
 	for point in facets:
-		var top := base + Vector3(scale.x * 0.205, scale.y * 1.01, scale.z * -0.182)
-		var color_top := color.lightened(0.12)
+		var top := base + (lean + Vector3.UP * 0.99) * scale
+		var color_top := color.lightened(0.05)
 		var outer := rings[rings.size() - 1]
 		_tri_colored(surface, outer[point], outer[(point + 1) % facets], top,
 			color_top, color_top, color_top)
 
 
+# A wide ledge can bridge a gully even with both corners underground. Lower
+# only the skirt, leaving the crest and all the overlying beds in place.
+func _seat_cliff(ring: PackedVector3Array) -> void:
+	for i in ring.size():
+		var j := (i + 1) % ring.size()
+		var a := (ring[i] - _ground_points[0]) / FLOOR_STEP
+		var b := (ring[j] - _ground_points[0]) / FLOOR_STEP
+		var gap := 0.0
+		# The gap is linear between crossings of x, z or x+z grid lines.
+		for axis: Vector3 in [Vector3.RIGHT, Vector3.BACK, Vector3(1, 0, 1)]:
+			var start := a.dot(axis)
+			var end := b.dot(axis)
+			for k in range(floori(minf(start, end)) + 1, ceili(maxf(start, end))):
+				var point := ring[i].lerp(ring[j], inverse_lerp(start, end, k))
+				gap = maxf(gap, point.y - _ground(point, -0.3).y)
+		ring[i].y -= gap
+		ring[j].y -= gap
+
+
+# Blend across the triangulation diagonal but keep the real fracture edges sharp.
+func _rock_panel(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		left: Color, right: Color) -> void:
+	var lower := (d - a).cross(b - a).normalized()
+	var upper := (c - a).cross(d - a).normalized()
+	var shared := (lower + upper).normalized()
+	_vertex(surface, a, shared, left)
+	_vertex(surface, b, lower, right)
+	_vertex(surface, d, shared, right)
+	_vertex(surface, a, shared, left)
+	_vertex(surface, d, shared, right)
+	_vertex(surface, c, upper, left)
+
+
+func _joint_depth(y: float) -> float:
+	return smoothstep(0.0, 0.42, y) * (1.0 - smoothstep(0.82, 1.0, y))
+
+
 func _saguaro(surface: SurfaceTool, base: Vector3, height: float) -> void:
-	var green := Color("#526b51").lerp(Color("#839369"), _random.randf() * 0.7)
-	var radius := height * _random.randf_range(0.051, 0.072)
+	var green := Color("#486452").lerp(Color("#8e9d67"), _random.randf() * 0.76)
+	var radius := height * _random.randf_range(0.044, 0.064)
 	var lean := Vector3(_random.randf_range(-0.22, 0.22), 0, _random.randf_range(-0.14, 0.14))
 	var top := base + Vector3.UP * height + lean
-	_ribbed(surface, [base, base.lerp(top, 0.22), top - Vector3.UP * radius, top],
-		[radius * 0.72, radius, radius * 0.87, radius * 0.16], green)
+	_ribbed(surface, [base - Vector3.UP * 0.08, base.lerp(top, 0.12), base.lerp(top, 0.52),
+		top - Vector3.UP * radius, top - Vector3.UP * radius * 0.29, top],
+		[radius * 0.74, radius * 0.95, radius, radius * 0.83, radius * 0.62, radius * 0.19], green, true)
 	var heading := _random.randf_range(0, TAU)
 	for i in _random.randi_range(1, 4):
 		var angle := heading + i * 2.4
 		var out := Vector3(cos(angle), 0, sin(angle))
-		var start := base.lerp(top, _random.randf_range(0.32, 0.67))
-		var elbow := start + out * height * _random.randf_range(0.12, 0.23)
-		var upright := elbow + (out * 0.42 + Vector3.UP) * radius * 1.6
-		var tip := upright + Vector3.UP * height * _random.randf_range(0.13, 0.33)
-		_ribbed(surface, [start, elbow, upright, tip - Vector3.UP * radius * 0.58, tip],
-			[radius * 0.62, radius * 0.68, radius * 0.64, radius * 0.57, radius * 0.10], green)
+		var start := base.lerp(top, _random.randf_range(0.29, 0.64))
+		var reach := height * _random.randf_range(0.135, 0.23)
+		var rise := height * _random.randf_range(0.22, 0.43)
+		var upright := start + out * reach + Vector3.UP * reach * 0.62
+		var tip := start + out * (reach + 0.4 * radius * sin(angle)) + Vector3.UP * rise
+		var r := radius * (0.62 + 0.09 * cos(angle))
+		var branch := [start + out * radius * 0.47, start + out * reach * 0.58,
+			start + out * reach * 0.89 + Vector3.UP * reach * 0.22, upright,
+			tip - Vector3.UP * r, tip - Vector3.UP * r * 0.25, tip]
+		_ribbed(surface, branch, [r * 0.79, r, r * 1.07, r, r * 0.89, r * 0.64, r * 0.18], green)
 
 
-func _ribbed(surface: SurfaceTool, path: Array, radii: Array, green: Color) -> void:
+func _ribbed(surface: SurfaceTool, path: Array, radii: Array, green: Color, trunk := false) -> void:
 	var last := PackedVector3Array()
 	var axis: Vector3 = path[1] - path[0]
 	var reference := Vector3.FORWARD if absf(axis.normalized().dot(Vector3.FORWARD)) < 0.86 else Vector3.RIGHT
 	var previous_normal := axis.cross(reference).normalized()
-	var sides := 20 if _detailed else 10
+	var sides := (20 if trunk else 14) if _detailed else 10
+	var previous := Color("#796044") if trunk else green.darkened(0.38)
 	for j in path.size():
 		var tangent: Vector3 = (path[mini(j + 1, path.size() - 1)] - path[maxi(j - 1, 0)]).normalized()
 		var side := (previous_normal - tangent * tangent.dot(previous_normal)).normalized()
@@ -919,13 +850,26 @@ func _ribbed(surface: SurfaceTool, path: Array, radii: Array, green: Color) -> v
 		var ring := PackedVector3Array()
 		for k in sides:
 			var a := TAU * k / float(sides)
-			ring.append(path[j] + (side * cos(a) + other * sin(a)) * radii[j] * (0.89 if k % 2 else 1.0))
+			ring.append(path[j] + (side * cos(a) + other * sin(a)) * radii[j] * (0.91 if k % 2 else 1.0))
+		var growth := float(j) / float(path.size() - 1)
+		var pigment := green.lerp(Color("#b4b475"), pow(growth, 3.0) * 0.53)
+		if trunk and j == 1:
+			pigment = green.lerp(Color("#846544"), 0.51)
 		if j > 0:
+			var old_groove := previous.darkened(0.26)
+			var groove := pigment.darkened(0.26)
 			for k in sides:
 				var n := (k + 1) % sides
-				var shade := green.darkened(0.10) if k % 2 else green.lightened(0.09)
-				_quad(surface, last[n], last[k], ring[n], ring[k], shade)
+				var a := old_groove if n % 2 else previous
+				var b := old_groove if k % 2 else previous
+				var c := groove if n % 2 else pigment
+				var d := groove if k % 2 else pigment
+				_tri_colored(surface, last[n], last[k], ring[n], a, b, c)
+				_tri_colored(surface, ring[n], last[k], ring[k], c, b, d)
 		last = ring
+		previous = pigment
+	for k in sides:
+		_tri_colored(surface, last[(k + 1) % sides], last[k], path.back(), previous, previous, previous)
 
 
 func _barrel(surface: SurfaceTool, base: Vector3, radius: float) -> void:
@@ -949,7 +893,7 @@ func _prickly_pear(surface: SurfaceTool, base: Vector3, size: float) -> void:
 			var length := size * _random.randf_range(0.36, 0.59)
 			var tip := stem + (direction * _random.randf_range(0.22, 0.81) + Vector3.UP) * length
 			var axis := (tip - stem).normalized()
-			var wide := axis.cross(direction.rotated(Vector3.UP, 1.0)).normalized()
+			var wide := axis.cross(direction.rotated(Vector3.UP, 0.74 + 0.52 * sin(a + k * 1.77))).normalized()
 			var thin := axis.cross(wide)
 			var middle := stem.lerp(tip, 0.54)
 			var ridge := middle + thin * length * 0.09
@@ -960,8 +904,10 @@ func _prickly_pear(surface: SurfaceTool, base: Vector3, size: float) -> void:
 				var end := angle + TAU / float(sides)
 				var x := middle + (axis * cos(angle) * 0.54 + wide * sin(angle) * 0.34) * length
 				var y := middle + (axis * cos(end) * 0.54 + wide * sin(end) * 0.34) * length
-				_tri_colored(surface, x, y, ridge, green, green, green.lightened(0.07))
-				_tri_colored(surface, y, x, back, green, green, green)
+				var rim_x := green.lerp(Color("#c6b677"), 0.18 + 0.16 * cos(angle))
+				var rim_y := green.lerp(Color("#c6b677"), 0.18 + 0.16 * cos(end))
+				_tri_colored(surface, x, y, ridge, rim_x, rim_y, green.darkened(0.07))
+				_tri_colored(surface, y, x, back, rim_y, rim_x, green.darkened(0.12))
 			stem = tip
 		if j % 3 == 0:
 			_stem(surface, stem, stem + Vector3.UP * size * 0.14, size * 0.08, size * 0.065, Color("#a85256"), 7)

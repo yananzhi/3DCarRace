@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://art/cars/lamborghini_huracan/spec.gd" id="1_spec"]
+[ext_resource type="PackedScene" path="res://art/cars/lamborghini_huracan/body.glb" id="2_close"]
+[ext_resource type="PackedScene" path="res://art/cars/lamborghini_huracan/body_race.glb" id="3_race"]
+[ext_resource type="PackedScene" path="res://art/cars/lamborghini_huracan/cockpit.glb" id="4_cockpit"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "lamborghini_huracan"
+display_name = "Lamborghini Huracán"
+display_name_local = "兰博基尼小牛 · Performante"
+model = ExtResource("2_close")
+race_model = ExtResource("3_race")
+cockpit_model = ExtResource("4_cockpit")
+top_speed = 87.5
+acceleration = 17.8
+braking = 17.9
+grip = 13.3
+slide_grip = 2.76
+steer_lock = 0.55
+wheelbase = 2.62
+wheel_radius = 0.34
+collision_half_size = Vector2(0.962, 2.25)
+mass_kg = 1382.0
+max_health = 90.0
+engine_pitch = 1.16
+nitro_seconds = 3.4
+nitro_force = 9.6
+nitro_extra_speed = 6.94444444
+default_paint = Color(1, 0.4, 0.070588, 1)
+exhaust_offset = Vector3(0.276, 0.524, 2.22)
+showroom_framing = Vector2(-1.54, 1.12)
+showroom_shadow_size = Vector2(4.36, 6.36)
+showroom_camera_scale = 0.97
+paint_material_key = "Arancio Antaeus"
+headlight_material_key = "V10 Y led"
+taillight_material_key = "V10 stop led"
+wheel_spin_axis = Vector3(1, 0, 0)
+lamp_offset = Vector3(0, 0.584, -2.165)
+driver_eye = Vector3(-0.355, 0.96, 0.14)
+handling_rating = 5
+drift_rating = 3

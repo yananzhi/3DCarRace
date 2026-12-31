@@ -10,7 +10,7 @@ OUT = Path(__file__).resolve().parents[1]
 AXLE = 1.425
 TIRE_RADIUS = 0.334
 TRACK_HALF = 0.808
-OUTLET_X, OUTLET_Y, OUTLET_Z = .600, .298, 2.352
+OUTLET_X, OUTLET_Y, OUTLET_Z = .600, .190, 2.352
 
 
 def mix(a, b, t):
@@ -121,6 +121,21 @@ class Batch:
                 faces.append((a, a + width, a + width + 1, a + 1))
         self.add([point for row in rows for point in row], faces, material, smooth, reverse)
 
+    def weld_panels(self):
+        # Share normals across fender patches and bumper returns. Do this
+        # before fitting the bonnet, glass and trim with their own edges.
+        lookup = {}
+        remap = []
+        vertices = []
+        for point in self.vertices:
+            key = tuple(round(x,5) for x in point)
+            if key not in lookup:
+                lookup[key] = len(vertices)
+                vertices.append(point)
+            remap.append(lookup[key])
+        self.vertices = vertices
+        self.faces = [tuple(remap[i] for i in face) for face in self.faces]
+
     def write(self, name, parent):
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(self.vertices, [], self.faces)
@@ -189,55 +204,79 @@ def tube(panel, material, points, radius, closed=False, count=6):
     panel.grid(rows, material)
 
 
-# Centre of the bonnet / deck, top of fender, width at the shoulder.
-SECTIONS = [
-    (-2.33,.667,.758,.882), (-2.20,.746,.788,.882), (-2.04,.808,.827,.882),
-    (-1.84,.861,.854,.882), (-1.43,.918,.893,.897), (-1.05,.964,.926,.883),
-    (-.80,.989,.942,.877), (-.42,.996,.960,.872), (.30,1.010,.984,.873),
-    (.84,1.025,1.000,.883), (1.40,1.066,1.014,.897), (1.74,1.069,1.009,.894),
-    (1.94,1.056,1.000,.889), (2.26,1.046,.978,.889), (2.48,1.039,.973,.889)
-]
-# Fraction of shoulder height and rolling offset across the doors.
-FLANK = [
-    (.00,-.056), (.19,-.012), (.225,.004), (.25,.003), (.268,-.001),
-    (.286,-.022), (.304,-.031), (.35,-.036), (.47,-.024), (.60,-.008),
-    (.72,.001), (.805,.006), (.858,.009), (.90,.003), (.915,-.004),
-    (.938,-.017), (.960,-.028), (.967,-.032), (.987,-.041), (1.,-.055)
-]
+# All stations are in finished, ground-relative metres. The bonnet runs
+# from the foot of the windscreen to the grille on one longitudinal arc.
+COWL, SHELF = -.875, 1.745
 JOINS = (-1.84, 1.94)
+NOSE_Z = -2.305
+ARCH = .356
+
+
+def bonnet_center(z):
+    t = (COWL-z)/(COWL-NOSE_Z)
+    return .905 - .185*t - .154*t*t - .029*t**8
+
+
+# Window sill and shoulder half-width. The front wing rolls
+# out of the bonnet; the rear haunch peaks over the rear axle.
+SECTIONS = [
+    (-1.84,.681,.903), (-1.48,.765,.923), (-1.205,.809,.912),
+    (COWL,.853,.896), (-.48,.862,.885), (.12,.871,.882),
+    (.74,.884,.894), (1.18,.897,.914), (1.48,.908,.925),
+    (SHELF,.909,.914), (1.94,.903,.896), (2.24,.882,.88), (2.40,.874,.868)
+]
+FLANK = [
+    (0,-.012), (.042,.006), (.070,.002), (.092,-.012), (.126,-.035),
+    (.175,-.041), (.285,-.032), (.47,-.016), (.650,-.004), (.761,.001),
+    (.812,.006), (.837,.009), (.854,.007), (.886,.001), (.925,-.010),
+    (.962,-.027), (.986,-.043), (1.,-.062)
+]
+SILL = .087
+
+
+def belt_y(z):
+    if z <= COWL:
+        t = (COWL-z)/(COWL-NOSE_Z)
+        return bonnet_center(z) - .052*(1-t)**2 - .012*t
+    return interpolate(SECTIONS,z)[0]
+
+
+def belt_width(z):
+    return interpolate(SECTIONS,z)[1]-.062
 
 
 def flank(z, y):
-    _, h, w = interpolate(SECTIONS, z)
-    t = y / h
-    radius = sqrt((abs(z)-AXLE)**2 + (y-.342)**2)
-    flare = 1 - ease((radius-.38)/.19)
-    offset = interpolate(FLANK, t)[0]
-    shoulder = 1 - ease((t-.87)/.115)
-    return w + offset + shoulder*flare*(.023 - .75*offset)
+    t = (y-SILL)/(belt_y(z)-SILL)
+    w = interpolate(SECTIONS,z)[1]
+    offset = interpolate(FLANK,t)[0]
+    r = sqrt((abs(z)-AXLE)**2 + (y-.314)**2)
+    flare = (1-ease((r-.355)/.165))*(1-ease((t-.79)/.19))
+    return w + offset + flare*(.021-.75*offset)
 
 
 def side_point(z, y, s, offset=0):
     return (s*(flank(z,y) + offset), y, z)
 
 
-def belt_y(z):
-    return interpolate(SECTIONS, z)[1]
-
-
 def deck(x, z):
-    c, h, w = interpolate(SECTIONS, z)
-    u = abs(x)/(w-.055)
-    # Taper the two hood ridges into the corners of the windscreen.
-    r = .62 + .25*ease((z+2.28)/1.52)
-    fold = (.027*bell((u-r)/.115) - .009*bell((u-r+.12)/.16))
-    return mix(c, h, u**2.45) + fold*ease((-.71-z)/.32)*ease((1-u)/.115)
+    u = min(1,abs(x)/belt_width(z))
+    if z <= COWL:
+        t = (COWL-z)/(COWL-NOSE_Z)
+        # Broad crown with two soft ridges that fan out towards the A-pillars.
+        ridge = .825-.247*t
+        crown = mix(bonnet_center(z),belt_y(z),u*u)
+        fold = .016*bell((u-ridge)/.122) - .008*bell((u-ridge+.152)/.165)
+        return crown + fold*ease(t/.24)*ease((1-u)/.125)*ease((1-t)/.25)
+    crown = interpolate([(SHELF,.958),(1.94,.941),(2.22,.922),
+                         (2.32,.921),(2.395,.928)],z)[0]
+    return mix(crown,belt_y(z),u*u)
 
 
+# Parameterize by the real crease heights, including the belt roll.
 def bands(z):
     h = belt_y(z)
-    return [.20,.228,.253,.27,.29,.32,.36,.49,.61,.694,.749] + [
-        mix(.749,h,t) for t in [.24,.48,.61,.70,.79,.86,.935,1.]]
+    return [SILL, .117,.14,.158,.181,.22,.296,.411,.514,.583,.658] + [
+        mix(.658,h,t) for t in [.17,.32,.48,.64,.77,.88,.95,1.]]
 
 
 def side_panels(body, fine):
@@ -260,16 +299,16 @@ def side_panels(body, fine):
             # the patch line up with the adjacent doors and bumper returns.
             edge = [(axle-.415,y) for y in bands(axle-.415)[:10]]
             top = steps(axle-.415,axle+.415,n)
-            edge += [(z,.749) for z in top]
+            edge += [(z,.658) for z in top]
             edge += [(axle+.415,y) for y in bands(axle+.415)[:10][::-1]]
             for z,y in edge:
-                dz,dy = z-axle,y-.342
+                dz,dy = z-axle,y-.314
                 length = sqrt(dz**2+max(0,dy)**2)
-                z0 = axle+dz*.354/length
-                y0 = .342+dy*.368/length if dy>=0 else y
+                z0 = axle+dz*ARCH/length
+                y0 = .314+dy*.331/length if dy>=0 else y
                 x = flank(z0,y0)
                 opening.append([(s*x,y0,z0),(s*(x-.012),y0,z0),
-                                (s*.611,y0,z0),(s*.608,.195,z0)])
+                                (s*.611,y0,z0),(s*.608,.082,z0)])
                 row = []
                 for t,proud in [(0,0),(.13,.005),(.31,.006),(.63,.002),(1,0)]:
                     row.append(side_point(mix(z0,z,t),mix(y0,y,t),s,proud))
@@ -280,26 +319,25 @@ def side_panels(body, fine):
             body.grid([[side_point(z,y,s) for y in bands(z)[10:]] for z in top],
                       "paint",reverse=s>0)
 
-        sill = steps(-AXLE+.354,AXLE-.354,30 if fine else 14)
-        body.grid([[(s*.61,.172,z), (s*.907,.174,z), (s*.908,.188,z),
-                    side_point(z,.20,s)] for z in sill], "black",reverse=s>0)
-    body.grid([[(-.62,.17,z),(.62,.17,z)] for z in JOINS],"black",reverse=True)
+        sill = steps(-AXLE+ARCH,AXLE-ARCH,30 if fine else 14)
+        body.grid([[(s*.61,.073,z), (s*.911,.067,z), (s*.911,.079,z),
+                    side_point(z,SILL,s)] for z in sill], "black",reverse=s>0)
+    body.grid([[(-.62,.073,z),(.62,.073,z)] for z in JOINS],"black",reverse=True)
 
 
-# Developed bumper sections: arc distance from centre, width, longitudinal
-# reach and fold into the upper surface. Lamps use the same coordinates.
+# Unwrapped distance, lateral position and longitudinal reach. The last
+# column is the top of the trim template, not the final bonnet height.
 NOSE = [
-    (0,0,2.305,.707), (.23,.230,2.296,.704), (.46,.457,2.268,.707),
-    (.61,.601,2.226,.729), (.74,.719,2.166,.766), (.85,.789,2.096,.800),
-    (.94,.813,2.014,.830), (1.02,.821,1.936,.846), (1.116,.827,1.84,.854)
+    (0,0,-NOSE_Z,.707), (.23,.230,2.296,.704), (.46,.458,2.261,.707),
+    (.61,.598,2.218,.729), (.74,.708,2.158,.766), (.85,.782,2.089,.800),
+    (.94,.817,2.015,.830), (1.02,.833,1.937,.846), (1.116,belt_width(JOINS[0]),1.84,.854)
 ]
 TAIL = [
     (0,0,2.395,1.028), (.28,.280,2.391,1.024), (.50,.498,2.373,1.015),
     (.66,.647,2.322,1.003), (.77,.736,2.256,.995), (.87,.798,2.176,.992),
-    (.97,.824,2.083,.996), (1.06,.833,1.997,.999), (1.117,.834,1.94,1.)
+    (.97,.824,2.083,.996), (1.06,.833,1.997,.999), (1.117,belt_width(JOINS[1]),1.94,1.)
 ]
-# Vertical sections across the bumper, in metres of overhang relative to
-# the bonnet / boot edge. Positive is outward from the car.
+# Vertical sections across the bumpers in trim coordinates.
 BOW = [
     (.17,-.020), (.20,.036), (.219,.039), (.238,.026), (.257,-.003),
     (.34,-.024), (.397,-.018), (.447,.003), (.473,.016), (.506,.022),
@@ -323,45 +361,47 @@ class End:
         self.length = self.curve[-1][0]
         self.join = self.d*self.curve[-1][2]
 
+    def edge(self, u):
+        x,z,_ = interpolate(self.curve,abs(u))
+        return (-x if u<0 else x), deck(x,self.d*z), self.d*z
+
     def __call__(self, u, y, lift=0):
         a = abs(u)
         x, z, h = interpolate(self.curve, a)
         corner = ease((a-.59)/.48)
-        # From the central face into the returns beside the wheel opening.
+        top = deck(x,self.d*z)
+        # Seat grille, lamps and valance between the lip and the curved
+        # panel edge. Leave the lower exhaust recess at its fixed height.
+        if self.rear:
+            height = y-.108 + (top-h+.108)*ease((y-.4)/(h-.4))
+        else:
+            height = mix(SILL,top,(y-.20)/(h-.20))
         dz = interpolate(self.section,y)[0]
         if self.rear:
             pocket = (1-ease((a-.188)/.076))*ease((y-.632)/.04)*(1-ease((y-.806)/.05))
             dz -= .035*pocket
-            # Scallop the bottom valance around each outlet. Keep a flat dark
-            # recess behind the bore even at the coarser racing resolution.
-            radius = ((x-OUTLET_X)/.106)**2 + ((y-OUTLET_Y)/.075)**2
+            radius = ((x-OUTLET_X)/.106)**2 + ((height-OUTLET_Y)/.075)**2
             dz -= .074*(1-ease((radius-.56)/.82))
         else:
             dz -= .018*ease((a-.44)/.24)*bell((y-.345)/.099)
             dz += .035*bell((a-.65-(.485-y)*.78)/.087)*bell((y-.36)/.158)
-        x += corner*(flank(self.join,y*belt_y(self.join)/h) - self.curve[-1][1])
-        z += dz*(1-corner)
+        x += corner*(flank(self.join,height)-flank(self.join,top))
+        z += dz*(1-corner)*(1-ease((y-h+.06)/.06))
         x += lift*corner
         z += lift*(1-corner*.96)
-        return (-x if u < 0 else x, y, self.d*z)
+        return (-x if u<0 else x, height, self.d*z)
 
-
-    def edge(self, u):
-        return self(u, interpolate(self.curve,abs(u))[2])
-
-    def top(self, u, t, lift=0):
-        x, y, z = self.edge(u)
+    def top(self, u, t):
+        x,_,z = self.edge(u)
         q = abs(u)/self.length
-        w = interpolate(SECTIONS,self.join)[2]-.055
-        end_x = (1 if u>=0 else -1)*w*(1.31*q-.31*q**3)
-        x = mix(x,end_x,t)
-        zz = mix(z,self.join,t)
-        base = deck(x,zz)
-        if self.rear:
-            y = mix(y,base,1-(1-t)**3) + .008*bell((t-.08)/.09)*(1-q**4)*ease(t/.08)
-        else:
-            y = mix(y,base,1-(1-t)**2)
-        return x,y+lift,zz
+        # Run a single grid from the bumper perimeter back to the glass.
+        end = SHELF if self.rear else COWL
+        station = mix(z,end,t)
+        spread = (1.36*q-.36*q**3)
+        width = belt_width(station)
+        fraction = mix(abs(x)/belt_width(z),spread,t)
+        xx = (1 if u>=0 else -1)*width*fraction
+        return xx, deck(xx,station), station
 
     def build(self, body, fine):
         knots = [v[0] for v in self.curve]
@@ -372,95 +412,77 @@ class End:
         levels = [v[0] for v in self.section if .20 < v[0] < self.curve[0][3]]
         rows = []
         for u in angles:
-            h = self.edge(u)[1]
+            h = interpolate(self.curve,abs(u))[2]
             heights = [.20] + levels + steps(levels[-1],h,6)[1:]
             if self.rear:
-                # Taper the insert into the body colour around each corner.
                 drop = .181*ease((abs(u)-.71)/.19)
                 heights = [y-drop*min(1,(y-.20)/.194)*(1-ease((y-.394)/.1))
                            for y in heights]
-            # End each return on the same polyline as the adjacent fender.
-            # The black insert tapers away below the first side crease.
             fender = bands(self.join)
             if self.rear:
-                fender = steps(.20,.228,len(heights)-len(fender)+1)[:-1]+fender[1:]
-            t = ease((abs(u)-.93)/(self.length-.93))
-            heights = [mix(y,v,t) for y,v in zip(heights,fender,strict=True)]
-            rows.append([self(u,y) for y in heights])
+                fender = steps(SILL,.117,len(heights)-len(fender)+1)[:-1]+fender[1:]
+            t = ease((abs(u)-.94)/(self.length-.94))
+            row = []
+            for y,v in zip(heights,fender,strict=True):
+                x,yy,z = self(u,y)
+                # At the final station use the exact adjacent wing profile.
+                change = (v-yy)*t
+                x += (1 if u>=0 else -1)*(flank(self.join,yy+change)-flank(self.join,yy))
+                row.append((x,yy+change,z))
+            rows.append(row)
         if self.rear:
             split = levels.index(.394)+1
             body.grid([r[:split+1] for r in rows],"black")
             body.grid([r[split:] for r in rows],"paint")
         else:
             body.grid(rows,"paint",reverse=True)
-        body.grid([[row[0],(row[0][0]*.765,.17,self.join)] for row in rows],
+        body.grid([[row[0],(row[0][0]*.765,.073,self.join)] for row in rows],
                   "black",reverse=self.rear)
-        body.grid([[self.top(u,t) for u in angles] for t in steps(0,1,13 if fine else 7)],
+        return angles
+
+    def build_deck(self, body, angles, fine):
+        count = (15 if self.rear else 32) if fine else (9 if self.rear else 18)
+        body.grid([[self.top(u,t) for u in angles] for t in steps(0,1,count)],
                   "paint",reverse=self.rear)
 
 
-# The belt line goes under the glass. No painted sheet across the cabin.
-COWL, SHELF = -.872, 1.870
-
-
-def belt_width(z):
-    return interpolate(SECTIONS,z)[2]-.055
-
-
-def build_deck(body, fine):
-    for a,b in [(JOINS[0],COWL),(SHELF,JOINS[1])]:
-        rows = []
-        n = 26 if fine else 14
-        for z in steps(a,b,20 if fine else 10):
-            w = belt_width(z)
-            rows.append([(x,deck(x,z),z) for x in steps(-w,w,2*n)])
-        body.grid(rows,"paint")
-
-
-# Roof centre, cant rail height. The long backlight runs out on the deck,
-# well behind the small fixed light in the rear door.
+# Define the roof crown and eaves directly in metres above the road.
+# Carry the roof over both seats, then roll it into a short, distinct deck.
 ROOF = [
-    (COWL,.984,.937), (-.778,1.049,1.00), (-.550,1.199,1.150),
-    (-.305,1.353,1.318), (-.173,1.404,1.360), (.025,1.434,1.392),
-    (.255,1.451,1.410), (.535,1.449,1.418), (.690,1.442,1.416),
-    (.855,1.410,1.375), (1.020,1.347,1.294), (1.295,1.241,1.185), (1.625,1.114,1.066),
-    (SHELF,1.06,1.001)
+    (COWL,.905,.853), (-.775,.965,.914), (-.555,1.092,1.039),
+    (-.350,1.206,1.152), (-.205,1.266,1.220), (-.08,1.296,1.254),
+    (.135,1.311,1.276), (.365,1.314,1.284), (.565,1.311,1.284),
+    (.695,1.302,1.279), (.84,1.273,1.239), (1.005,1.217,1.174),
+    (1.24,1.119,1.074), (1.535,1.004,.963), (SHELF,.958,.909)
 ]
+# Window opening, from a shallow A pillar to the rear quarter light.
 DAYLIGHT = [
-    (-.778,.016), (-.701,.064), (-.488,.193), (-.310,.287),
-    (-.159,.348), (.020,.377), (.23,.390), (.505,.379),
-    (.752,.350), (.902,.290), (1.088,.157), (1.284,.013)
+    (-.79,.008), (-.69,.063), (-.480,.183), (-.298,.279),
+    (-.156,.336), (.045,.374), (.245,.384), (.50,.377),
+    (.686,.365), (.842,.322), (1.01,.242), (1.192,.119), (1.346,.009)
 ]
-
-
-def rail(z):
-    center, y = interpolate(ROOF,z)
-    t = (z-COWL)/(SHELF-COWL)
-    # Return the roof to the metal at both ends of the glass.
-    y += (belt_y(COWL)-ROOF[0][2])*(1-t)**8 + (belt_y(SHELF)-ROOF[-1][2])*t**8
-    return center,y
 
 
 def greenhouse(z, y, side=1, offset=0):
-    height = y-belt_y(z)
-    tuck = .54 - .15*ease((z-.72)/.68)
-    x = belt_width(z) - height*(tuck-.142+.35*height)
+    h = y-belt_y(z)
+    tuck = .354 - .095*ease((z-.72)/.65)
+    x = belt_width(z) - h*(tuck+.262*h)
     return side*(x+offset),y,z
 
 
 def roof_point(z,u,offset=0):
-    high, h = rail(z)
+    high,h = interpolate(ROOF,z)
     x = greenhouse(z,h)[0]
-    bow = mix(.018,.052,ease((z-COWL)/.68))*ease((SHELF-z)/.64)*u*u
-    return x*u, mix(high,h,u*u)+offset, z+bow*(u*u-1)
+    bow = .035*ease((z-COWL)/.4)*ease((SHELF-z)/.4)
+    return x*u, mix(high,h,u*u)+offset, z-bow*(1-u*u)
 
 
 def build_roof(panel, fine):
     trans = steps(-.899,.899,24 if fine else 14)
     edges = [-1,-.965,-.938,-.918]
     profiles = edges + trans + [-x for x in reversed(edges)]
-    for a,b,pane in [(COWL,-.818,False),(-.818,-.154,True),(-.154,.798,False),
-                     (.798,1.754,True),(1.754,SHELF,False)]:
+    for a,b,pane in [(COWL,-.838,False),(-.838,-.154,True),(-.154,.798,False),
+                     (.798,1.670,True),(1.670,SHELF,False)]:
         zs = steps(a,b,max(2,round((b-a)*(24 if fine else 11))))
         bands = [(profiles,"paint")]
         if pane:
@@ -478,9 +500,9 @@ def build_roof(panel, fine):
         for u in [-.79,.03]:
             stroke(panel,"black",[(-.774+.021*t,u+.71*t) for t in steps(0,1,14)],
                    roof_point,.006,.007)
-        for z in steps(.951,1.64,10):
+        for z in steps(.935,1.585,10):
             stroke(panel,"seam",[(z,u) for u in trans], roof_point,.00085,.001,count=3)
-    stroke(panel,"red_lamp",[(1.682,t) for t in steps(-.20,.20,10)],roof_point,.011,-.006)
+    stroke(panel,"red_lamp",[(1.614,t) for t in steps(-.20,.20,10)],roof_point,.011,-.006)
     for side in (-1,1):
         stroke(panel,"black",[(z,side*.938) for z in steps(-.154,.798,22)],roof_point,.004,0)
 
@@ -499,12 +521,12 @@ def build_windows(panel, fine):
             return plane(z,belt_y(z)+.015+h*t,offset)
 
         for a,b in [(COWL,first),(last,SHELF)]:
-            panel.grid([[plane(z,mix(belt_y(z),rail(z)[1],t),0) for t in steps(0,1,5)]
+            panel.grid([[plane(z,mix(belt_y(z),interpolate(ROOF,z)[1],t),0) for t in steps(0,1,5)]
                         for z in steps(a,b,13 if fine else 7)], "paint",reverse=s>0)
         for low in (True,False):
             rows = []
             for z in zs:
-                a,b = (belt_y(z),opening(z,0)[1]) if low else (opening(z,1)[1],rail(z)[1])
+                a,b = (belt_y(z),opening(z,0)[1]) if low else (opening(z,1)[1],interpolate(ROOF,z)[1])
                 rows.append([plane(z,y,0) for y in steps(a,b,1 if low else 5)])
             panel.grid(rows,"paint",reverse=s>0)
         panel.grid([[opening(z,t) for t in steps(0,1,6 if fine else 3)]
@@ -521,15 +543,13 @@ def build_windows(panel, fine):
 
 
         # Dark door cards below the belt and parcel shelf behind the seats.
-        panel.grid([[(s*.752,.43,z),(s*.751,.91,z),plane(z,belt_y(z),-.005)]
+        panel.grid([[(s*.752,.32,z),(s*.751,.786,z),plane(z,belt_y(z),-.005)]
                     for z in zs], "trim", reverse=s<0)
-    for z in [.82,1.13]:
-        for s in (-1,1):
-            if z == 1.13:
-                ellipse_mesh(panel,"trim",(s*.394,1.04,z),(.16,.092,.083),14,7)
-    panel.grid([[(x,.97,z) for x in [-.736,.736]] for z in [1.11,SHELF]],"trim")
+    for s in (-1,1):
+        ellipse_mesh(panel,"trim",(s*.394,.915,1.13),(.16,.092,.083),14,7)
+    panel.grid([[(x,.842,z) for x in [-.736,.736]] for z in [1.11,SHELF]],"trim")
     panel.grid([[(x,y,z) for x in [-.724,.724]] for z,y in
-                [(COWL,.97),(-.836,.979),(-.73,.962),(-.641,.953)]],"trim")
+                [(COWL,.836),(-.836,.844),(-.73,.837),(-.641,.824)]],"trim")
 
 
 def band(panel, mat, project, limits, lift, reverse, n=3, bulge=0):
@@ -549,17 +569,17 @@ def side_trim(shell, fine):
         # Front trailing edge lines up with the black B-pillar. The rear
         # shutline turns down ahead of the rear arch, not across its lip.
         for line in [
-            [(-.778,belt_y(-.778)),(-.829,.885),(-.863,.705),(-.849,.422),(-.823,.315),(-.788,.292)],
-            [(.296,belt_y(.296)),(.262,.834),(.253,.692),(.271,.434),(.279,.294)],
-            [(1.284,belt_y(1.284)),(1.327,.930),(1.312,.833),(1.228,.732),
-             (1.117,.641),(1.034,.516),(.962,.338),(.902,.294)],
-            [(-.788,.292),(-.356,.289),(.279,.294),(.71,.298),(.902,.294)],
+            [(-.79,belt_y(-.79)),(-.84,.791),(-.864,.604),(-.85,.318),(-.815,.216),(-.777,.193)],
+            [(.296,belt_y(.296)),(.265,.742),(.253,.575),(.270,.33),(.276,.193)],
+            [(1.346,belt_y(1.346)),(1.367,.821),(1.336,.752),(1.218,.649),
+             (1.096,.547),(1.024,.411),(.965,.237),(.904,.195)],
+            [(-.777,.193),(-.356,.19),(.276,.193),(.71,.197),(.904,.195)],
         ]:
             stroke(shell,"seam",path(line,8 if fine else 4),surface,.0026,.005,count=5)
-        band(shell,"chrome",surface,[(-.902,.213,.214),(-.852,.214,.239),
-             (-.758,.214,.244),(.785,.219,.246),(.881,.219,.237),(.938,.218,.219)],
+        band(shell,"chrome",surface,[(-.96,.107,.108),(-.901,.105,.119),
+             (-.758,.105,.123),(.785,.108,.125),(.881,.109,.118),(.961,.109,.110)],
              .011,s>0,6 if fine else 3,.003)
-        for z,y in [(.114,.862),(1.127,.892)]:
+        for z,y in [(.114,.753),(1.127,.779)]:
             ellipse_mesh(shell,"seam",surface(z,y,-.007),(.011,.028,.074),18,8)
             handle = [(-.119,-.010,.008),(-.103,-.017,.017),(-.055,-.013,.016),
                       (.061,-.013,.016),(.109,-.017,.017),(.121,-.009,.009)]
@@ -569,37 +589,38 @@ def side_trim(shell, fine):
 
 
         if fine and s<0:
-            fuel = [(1.461,.955),(1.614,.955),(1.635,.934),(1.635,.838),
-                    (1.617,.817),(1.463,.817),(1.443,.838),(1.443,.934),(1.461,.955)]
-            stroke(shell,"seam",path(fuel,4),surface,.0024,.002,True,4)
+            fuel = [(1.496,.842),(1.642,.842),(1.661,.821),(1.661,.736),
+                    (1.642,.719),(1.496,.719),(1.476,.736),(1.476,.821),(1.496,.842)]
+            stroke(shell,"seam",path(fuel,4)[:-1],surface,.0024,.004,True,4)
         wing_mirror(shell,s,fine)
     for s in [-1,1]:
         def bonnet(z,u,offset):
             x = s*belt_width(z)*u
             return x,deck(x,z)+offset,z
-        stroke(shell,"seam",path([(-1.84,.935),(-1.59,.95),(-1.18,.935),(-.994,.908),
-               (COWL,.90)]),bonnet,.003,.001)
-    stroke(shell,"black",[(COWL,u) for u in steps(-.90,.90,30)],bonnet,.003,.001)
+        stroke(shell,"seam",path([(-2.172,.829),(-1.925,.886),(-1.59,.91),(-1.18,.914),
+               (COWL,.90)],8),bonnet,.0025,.0015)
+    stroke(shell,"black",[(COWL,u) for u in steps(-.90,.90,30)],bonnet,.003,.002)
 
 
 
 def wing_mirror(panel, s, fine):
     # Teardrop casing, black underside and a separate rear-facing mirror.
-    ellipse_mesh(panel,"black",(s*.807,1.003,-.611),(.102,.042,.071),14,6)
-    ellipse_mesh(panel,"black",(s*.836,1.03,-.623),(.046,.051,.042),12,6)
+    base = belt_y(-.611) + .042
+    ellipse_mesh(panel,"black",(s*.807,base,-.611),(.102,.042,.071),14,6)
+    ellipse_mesh(panel,"black",(s*.836,base+.027,-.623),(.046,.051,.042),12,6)
     rings = []
     for x,w,height,z in [(.816,.021,.022,-.617),(.834,.060,.045,-.625),
                          (.876,.080,.063,-.621),(.949,.079,.061,-.598),
                          (1.010,.064,.048,-.575),(1.041,.041,.037,-.57),
                          (1.048,.004,.009,-.56)]:
-        rings.append([(s*x,1.064+height*y,z+w*t) for t,y in
+        rings.append([(s*x,base+.061+height*y,z+w*t) for t,y in
                       [(1,.04),(.95,.61),(.65,.91),(.03,1),(-.61,.87),(-.93,.43),
                        (-1,.00),(-1,-.18),(-.86,-.55),(-.47,-.65),(.76,-.62),
                        (.98,-.48),(1,.04)]])
     for a,b,mat in [(0,6,"paint"),(6,7,"clear"),(7,12,"black")]:
         panel.grid([r[a:b+1] for r in rings],mat,reverse=s<0)
-    ellipse_mesh(panel,"black",(s*.929,1.073,-.534),(.111,.056,.022),20 if fine else 12,8)
-    ellipse_mesh(panel,"clear",(s*.93,1.074,-.527),(.103,.049,.022),20 if fine else 12,8)
+    ellipse_mesh(panel,"black",(s*.929,base+.070,-.534),(.111,.056,.022),20 if fine else 12,8)
+    ellipse_mesh(panel,"clear",(s*.93,base+.071,-.527),(.103,.049,.022),20 if fine else 12,8)
 
 
 def circle(panel, mat, project, x, y, rx, ry, lift, count=20, dome=0):
@@ -722,6 +743,7 @@ def face_text(panel, content, center, y, height, projection, material="chrome", 
 def number_plate(panel, project, y, fine):
     # Keep the frame and lettering planar across the bumper recess.
     d = project.d
+    y = project(0,y)[1]
     z = project(0,.65 if project.rear else .24)[2] + d*.006
     def plate(x,v,lift):
         return (d*x,v,z+d*lift)
@@ -885,19 +907,17 @@ def assemble(detailed):
     shell_pivot = pivot("Shell", root)
     bpy.context.preferences.filepaths.save_version = 0
     side_panels(shell, detailed)
-    build_deck(shell, detailed)
     front, rear = End(False), End(True)
-    front.build(shell, detailed)
-    rear.build(shell, detailed)
+    nose = front.build(shell, detailed)
+    tail = rear.build(shell, detailed)
+    shell.weld_panels()
+    front.build_deck(shell, nose, detailed)
+    rear.build_deck(shell, tail, detailed)
     build_roof(shell, detailed)
     build_windows(shell, detailed)
     side_trim(shell, detailed)
     front_details(shell, front, detailed)
     rear_details(shell, rear, detailed)
-    # Drop the skirts 108 mm and tuck the tyres into the arches. Fade the
-    # drop out at the belt to retain clearance for the game's seated driver.
-    for v in shell.vertices:
-        v.z -= .108*(1-ease((v.z-.32)/.666))
     shell.write("Reiz X130", shell_pivot)
     for axle, end in [(-AXLE, "F"), (AXLE, "R")]:
         for side, flank in [(-1, "L"), (1, "R")]:

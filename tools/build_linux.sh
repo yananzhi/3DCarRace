@@ -33,14 +33,17 @@ case "$PRESET" in
   Linux|Windows|Android) ;;
   *) fail "未知预设: $PRESET（期望 Linux、Windows 或 Android）" ;;
 esac
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_VERSION="$(sed -n 's/^config\/version="\([^"]*\)"[[:space:]]*$/\1/p' "$REPO_ROOT/project.godot")"
+[[ -n "$PROJECT_VERSION" ]] || fail "project.godot 缺少 config/version。"
+ARTIFACT_PREFIX="DuskRidge-$PROJECT_VERSION"
 if [ -z "$OUTPUT" ]; then
   case "$PRESET" in
-    Linux) OUTPUT="builds/DuskRidge-Linux.x86_64" ;;
-    Windows) OUTPUT="builds/DuskRidge-Windows.exe" ;;
-    Android) OUTPUT="builds/DuskRidge-Android.apk" ;;
+    Linux) OUTPUT="builds/Temp/$ARTIFACT_PREFIX-Linux-x86_64" ;;
+    Windows) OUTPUT="builds/$ARTIFACT_PREFIX-Windows-x64.exe" ;;
+    Android) OUTPUT="builds/$ARTIFACT_PREFIX-Android-arm64.apk" ;;
   esac
 fi
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "$OUTPUT" != /* ]]; then
   OUTPUT="$REPO_ROOT/$OUTPUT"
 fi
@@ -369,5 +372,34 @@ else
 fi
 
 [ -s "$OUTPUT" ] || fail "未生成产物: $OUTPUT"
+if [ "$PRESET" = "Windows" ]; then
+  python3 - "$OUTPUT" "$REPO_ROOT/builds" <<'PY'
+import os
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+exe = Path(sys.argv[1])
+dll = exe.with_name("libgdsqlite.windows.template_release.x86_64.dll")
+if not dll.is_file():
+    raise SystemExit(f"Windows 发布包缺少 SQLite DLL: {dll}")
+dest = Path(sys.argv[2])
+dest.mkdir(parents=True, exist_ok=True)
+package = dest / (exe.stem + ".zip")
+staging_dir = dest / "Temp"
+staging_dir.mkdir(parents=True, exist_ok=True)
+with tempfile.NamedTemporaryFile(dir=staging_dir, suffix=".zip", delete=False) as temp:
+    staged = Path(temp.name)
+try:
+    with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as archive:
+        for item in (exe, dll):
+            archive.write(item, item.name)
+    os.replace(staged, package)
+finally:
+    staged.unlink(missing_ok=True)
+print(f"[build] Windows 发布包（含 EXE 和 SQLite DLL）: {package}")
+PY
+fi
 ls -lh "$OUTPUT"
 echo "[build] 成功: $OUTPUT"

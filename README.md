@@ -122,10 +122,12 @@ Godot 4.6.3 完成导入后，可用 `godot --headless --path . --script res://t
 
 | 预设 | 产物 | 说明 |
 | --- | --- | --- |
-| `Windows` | `builds/DuskRidge-Windows.exe` | Windows x64，内嵌 PCK |
-| `Linux` | `builds/DuskRidge-Linux.x86_64` | Linux x86_64 |
-| `macOS` | Windows 上生成 `builds/Dusk Ridge <版本>.zip`，macOS 上生成同名 `.app` 和 `.dmg` | Intel 和 Apple 芯片通用，产物名称取自 `project.godot` 的版本号 |
-| `Android` | `builds/DuskRidge-Android.apk` | ARM64 调试包，支持 Android 7.0 及以上 |
+| `Windows` | `builds/DuskRidge-<版本>-Windows-x64.exe`；发布 ZIP 位于 `builds/DuskRidge-<版本>-Windows-x64.zip` | Windows x64，ZIP 内含 EXE 和必需的 SQLite DLL，解压后运行 |
+| `Linux` | `builds/Temp/DuskRidge-<版本>-Linux-x86_64` | Linux x86_64 |
+| `macOS` | Windows 上生成 `builds/DuskRidge-<版本>-macOS-universal.zip`，macOS 上生成同名 `.app` 和 `.dmg` | Intel 和 Apple 芯片通用 |
+| `Android` | `builds/DuskRidge-<版本>-Android-arm64.apk` | ARM64 调试包，支持 Android 7.0 及以上 |
+
+默认产物名统一为「DuskRidge-版本号-平台-架构」，版本号读取 `project.godot` 的 `config/version`。Windows 导出后自动打 ZIP，发布时上传 ZIP 即可；不要只分发 EXE。自定义输出路径仍可通过脚本参数指定。
 
 依赖来源（全部可自动下载，无需手动装）：
 - 编辑器：`https://github.com/godotengine/godot/releases/download/4.6.3-stable/` 下的 `Godot_v4.6.3-stable_win64.exe.zip` / `Godot_v4.6.3-stable_linux.x86_64.zip` / `Godot_v4.6.3-stable_macos.universal.zip`
@@ -157,7 +159,7 @@ bash tools/build_linux.sh 4.6.3 Windows
 bash tools/build_linux.sh 4.6.3 Android
 
 # Linux / WSL：自定义产物路径
-bash tools/build_linux.sh 4.6.3 Linux builds/DuskRidge-Linux.x86_64
+bash tools/build_linux.sh 4.6.3 Linux builds/Temp/DuskRidge-2.0.0-Linux-x86_64
 
 # macOS
 bash tools/build_macos.sh
@@ -172,11 +174,11 @@ bash tools/build_macos.sh 4.6.3 macOS "builds/Dusk Ridge.dmg"
 Linux 版是内嵌 PCK 的 x86_64 可执行文件，在 Linux 桌面或启用了 WSLg 的 WSL 中直接运行：
 
 ```bash
-chmod +x builds/DuskRidge-Linux.x86_64
-./builds/DuskRidge-Linux.x86_64
+chmod +x builds/Temp/DuskRidge-2.0.0-Linux-x86_64
+./builds/Temp/DuskRidge-2.0.0-Linux-x86_64
 ```
 
-在 WSL 里运行时窗口会直接出现在 Windows 桌面；没有硬件 OpenGL 时 Godot 会使用 Mesa llvmpipe 软件渲染，WSLg 音频也可能回退为 dummy 驱动。也可以把文件复制到原生 Linux 桌面运行（保持可执行权限），建议放在 Linux 文件系统中，避免从 `/mnt/c` 等 Windows 盘符直接执行。Android 调试 APK 用 `DEPS/android-sdk/platform-tools/adb install -r builds/DuskRidge-Android.apk` 安装。
+在 WSL 里运行时窗口会直接出现在 Windows 桌面；没有硬件 OpenGL 时 Godot 会使用 Mesa llvmpipe 软件渲染，WSLg 音频也可能回退为 dummy 驱动。也可以把文件复制到原生 Linux 桌面运行（保持可执行权限），建议放在 Linux 文件系统中，避免从 `/mnt/c` 等 Windows 盘符直接执行。Android 调试 APK 用 `DEPS/android-sdk/platform-tools/adb install -r builds/DuskRidge-2.0.0-Android-arm64.apk` 安装。
 
 在 Mac 上解压 Windows 生成的 ZIP 即可得到 `.app`。macOS 构建脚本的第三个参数接受 `.app` 或 `.dmg` 路径，两个产物使用同一目录和文件名主体。
 
