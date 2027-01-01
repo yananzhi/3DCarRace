@@ -172,7 +172,11 @@ func _street_lamp(distance: float, side: float) -> void:
 	var edge := (_track.half_width_at(distance) + 2.7) * side
 	var frame := _road_basis(distance)
 	_box("metal", _at(distance, edge, 3.65), Vector3(0.21, 7.3, 0.21), DARK_STEEL, frame)
+	_box("stone", _at(distance, edge, 0.44), Vector3(0.42, 0.66, 0.42), CONCRETE, frame)
 	_box("metal", _at(distance, edge - 0.72 * side, 7.20), Vector3(0.17, 0.14, 1.65), DARK_STEEL, frame)
+	_box("metal", _at(distance, edge - 0.51 * side, 6.78), Vector3(0.085, 0.095, 1.34),
+		CONCRETE, frame.rotated(frame.x, side * 0.67))
+	_box("metal", _at(distance, edge - 1.45 * side, 7.23), Vector3(0.51, 0.17, 0.74), DARK_STEEL, frame)
 	_box("light", _at(distance, edge - 1.45 * side, 7.10), Vector3(0.43, 0.13, 0.64), AMBER, frame)
 
 
@@ -609,6 +613,16 @@ func _skybridge(distance: float, deck: float, rail: bool) -> void:
 		var offset := (_track.half_width_at(distance) + 6.0) * side
 		_box("stone", _at(distance, offset, deck * 0.47), Vector3(2.2, deck * 0.94, 2.0), CONCRETE.darkened(0.26), frame)
 		_box("stone", _at(distance, offset, deck - 1.28), Vector3(depth * 0.91, 1.6, 2.84), CONCRETE, frame)
+		_box("stone", _at(distance, offset, 0.61), Vector3(2.68, 1.22, 2.47), CONCRETE, frame)
+		for end: float in [-1, 1]:
+			var haunch := _at(distance, offset, deck - 2.61) + frame.x * end * 1.42
+			_box("stone", haunch, Vector3(0.62, 2.44, 1.82), CONCRETE.darkened(0.12),
+				frame.rotated(frame.z, -end * 0.79))
+		# Drain on the road-facing side, fixed to the pier with two clips.
+		var pipe := offset - 1.09 * side
+		_box("metal", _at(distance, pipe, deck * 0.45), Vector3(0.19, deck * 0.9, 0.18), DARK_STEEL, frame)
+		for height: float in [1.86, deck - 2.8]:
+			_box("metal", _at(distance, pipe, height), Vector3(0.27, 0.13, 0.23), CONCRETE.lightened(0.28), frame)
 
 
 func _gantry(distance: float, heading: String, caption: String) -> void:

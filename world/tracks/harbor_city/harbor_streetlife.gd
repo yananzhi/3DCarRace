@@ -24,7 +24,15 @@ func build(track: RaceTrack, quality: int) -> void:
 			_lit = _surface()
 			_sector = sector
 		var side := -1.0 if int(station) % 3 == 0 else 1.0
-		_site(station, side)
+		# Keep the district and side of the stop while shifting its footprint
+		# clear of the lamp foundations (24 m on the left, 48 m on the right).
+		var pitch := 24.0 if side < 0 else 48.0
+		var first := 12.0 if side < 0 else 20.0
+		var gap := wrapf(station - first, -pitch * 0.5, pitch * 0.5)
+		var shift := 0.0
+		if absf(gap) < 3.1:
+			shift = (-3.1 if gap < 0 else 3.1) - gap
+		_site(station + shift, side)
 		if station < 465.0:
 			if station in [93.0, 307.0, 386.0]:
 				_shelter(side, quality)
@@ -61,6 +69,8 @@ func _shelter(side: float, quality: int) -> void:
 	for z: float in [-0.96, 0.96]:
 		_box(_stone, Vector3(0.65 * side, 0.23, z), Vector3(0.25, 0.46, 0.10), STEEL)
 	_box(_stone, Vector3(0.38 * side, 1.28, 1.77), Vector3(0.11, 1.22, 0.75), STEEL)
+	_box(_stone, Vector3(0.45 * side, 1.20, 1.77), Vector3(0.083, 2.4, 0.11), STEEL)
+	_box(_stone, Vector3(0.69 * side, 0.84, 0), Vector3(0.083, 0.18, 4.44), STEEL)
 	_box(_lit, Vector3(0.31 * side, 1.29, 1.77), Vector3(0.035, 1.07, 0.62), Color("#c2d4c7"))
 	if quality > 0:
 		for i in 4:
@@ -75,7 +85,10 @@ func _seating(quality: int) -> void:
 		_shrub(Vector3(0, 0.71, z), 0.31)
 		if quality > 0:
 			_shrub(Vector3(0.22, 0.65, z + 0.16), 0.22)
-	_box(_stone, Vector3(0, 0.51, 0), Vector3(0.38, 0.14, 2.55), Color("#aa7659"))
+	for slat in range(-1, 2):
+		_box(_stone, Vector3(slat * 0.153, 0.51, 0), Vector3(0.135, 0.11, 2.55), Color("#aa7659"))
+	for z: float in [-0.87, 0.87]:
+		_box(_stone, Vector3(0, 0.23, z), Vector3(0.39, 0.46, 0.087), STEEL)
 
 
 func _dock_furniture(quality: int) -> void:
@@ -101,9 +114,11 @@ func _delivery(side: float, blue: bool) -> void:
 		for z: float in [-1.23, 1.42]:
 			_wheel(Vector3(x, 0.31, z))
 	_box(_stone, Vector3(0.18, 1.25, 0.89), Vector3(1.65, 1.21, 2.41), CREAM.darkened(0.17))
+	_box(_stone, Vector3(0.18, 1.30, 2.11), Vector3(0.033, 1.08, 0.044), STEEL)
+	_box(_stone, Vector3(0.18, 0.42, 2.15), Vector3(1.71, 0.14, 0.14), STEEL)
 	for x: float in [-0.44, 0.80]:
 		_box(_lit, Vector3(x, 0.68, 2.16), Vector3(0.16, 0.13, 0.028), Color("#ad5345"))
-	_box(_lit, Vector3(0.18 - side * 0.77, 1.25, 0.82), Vector3(0.019, 0.36, 1.27), paint)
+	_box(_lit, Vector3(0.18 - side * 0.83, 1.25, 0.82), Vector3(0.019, 0.36, 1.27), paint)
 
 
 func _street_stall(side: float, quality: int) -> void:
