@@ -722,21 +722,21 @@ func _ribbon(group: String, from: float, to: float, from_edges: Vector2, to_edge
 	_quad(group, _at(from, minf(from_edges.x, from_edges.y), height),
 		_at(to, minf(to_edges.x, to_edges.y), height),
 		_at(from, maxf(from_edges.x, from_edges.y), height),
-		_at(to, maxf(to_edges.x, to_edges.y), height), tint, from, to)
+		_at(to, maxf(to_edges.x, to_edges.y), height), tint, from, to, from_edges.x > from_edges.y)
 
 
 func _quad(group: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color,
-		from: float, to: float) -> void:
+		from: float, to: float, flip := false) -> void:
 	if not _surfaces.has(group):
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 		_surfaces[group] = tool
 	var surface: SurfaceTool = _surfaces[group]
-	_write_quad(surface, a, b, c, d, tint, from, to)
+	_write_quad(surface, a, b, c, d, tint, from, to, flip)
 
 
 func _write_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color,
-		from := 0.0, to := 1.0) -> void:
+		from := 0.0, to := 1.0, flip := false) -> void:
 	var normal := (c - a).cross(b - a).normalized()
 	var corners := [a, b, c, d]
 	# UV.x spans a ribbon; UV.y is continuous chainage. Store the changing
@@ -746,7 +746,10 @@ func _write_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Ve
 	for i in [0, 1, 2, 2, 1, 3]:
 		surface.set_normal(normal)
 		surface.set_color(tint)
-		surface.set_uv(uv[i])
+		var coord: Vector2 = uv[i]
+		if flip:
+			coord.x = 1.0 - coord.x
+		surface.set_uv(coord)
 		surface.set_uv2(Vector2(width[i % 2], 0.0))
 		surface.add_vertex(corners[i])
 
@@ -805,11 +808,14 @@ func _prop(group: String, center: Vector3, size: Vector3, tint: Color, basis: Ba
 func _flush() -> void:
 	var asphalt := ShaderMaterial.new()
 	asphalt.shader = ASPHALT
-	var double_sided := _colored_material(0.82)
-	double_sided.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var verge := ShaderMaterial.new()
+	verge.shader = preload("res://world/tracks/harbor_city/harbor_verge.gdshader")
+	var paint := verge.duplicate() as ShaderMaterial
+	paint.set_shader_parameter("paint", true)
+	var ribbons := {"asphalt": asphalt, "stone": verge, "paint": paint}
 	for key: String in _surfaces:
 		var tool: SurfaceTool = _surfaces[key]
-		tool.set_material(asphalt if key == "asphalt" else double_sided)
+		tool.set_material(ribbons[key])
 		var instance := MeshInstance3D.new()
 		instance.mesh = tool.commit()
 		instance.name = key.capitalize()
