@@ -1,7 +1,7 @@
 # 海港市街 · 进度
 [总计划](MASTER_PLAN.md) · [交接](HANDOFF.md) · [验证](ACCEPTANCE.md)
 
-完成 11/11，H00–H10 桌面自动验收结束。详见 [H10](tasks/10_review.md)。
+第一轮 H00–H10 已完成（cb1015a）。当前：[第二轮 H11–H14](tasks/11_structures.md) 结构改造。
 
 ## 记录
 

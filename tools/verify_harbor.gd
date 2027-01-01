@@ -2,6 +2,19 @@ extends SceneTree
 ## Run with a graphical GL Compatibility editor. See harbor_city/realism/ACCEPTANCE.md.
 const COURSE := preload("res://world/tracks/harbor_city/course.tscn")
 const ROUTE_HASH := 4201035742 # 4401dcf, Godot 4.6.3
+# Fixed world-space eye and target. The subject can change size, never the camera.
+const STRUCTURES := {
+	"doors": [Vector3(-74.1, 1.74, -360.4), Vector3(-80.4, 2.1, -367.5)],
+	"stack": [Vector3(-104.5, 2.4, -357.5), Vector3(-121, 2.65, -368)],
+	"hoist": [Vector3(-32, 1.9, -353), Vector3(-46, 11.1, -374)],
+	"berth": [Vector3(-83, 7, -384), Vector3(-106, 5.6, -417)],
+	"shed": [Vector3(-157, 1.68, -349), Vector3(-172, 4.8, -364)],
+	"vault": [Vector3(112, 1.68, -236), Vector3(97, 5.3, -222)],
+	"office": [Vector3(-126, 1.75, 3), Vector3(-106, 10, -18)],
+	"terrace": [Vector3(-211, 1.8, 4), Vector3(-193, 9, -18)],
+	"shops": [Vector3(-177, 1.65, -3), Vector3(-164, 5.7, -17)],
+	"cinema": [Vector3(24, 1.7, -3), Vector3(39, 6, -18)],
+}
 const VIEWS := [-18, 12, 22, 90, 113, 183, 326, 458, 540, 630, 681, 741, 768, 832, 915, 997, 1100, 1279, 1420, 1550]
 # lateral offset, target station, target offset, target height
 const DETAILS := {
@@ -35,9 +48,10 @@ func _run() -> void:
 	camera.far = 1450
 	root.add_child(camera)
 	print("Adapter ", RenderingServer.get_video_adapter_name(), " ", root.size)
+	if args.has("race") or not samples:
+		process_frame.connect(_draw_when_hidden)
 	if args.has("race"):
 		camera.free()
-		process_frame.connect(_draw_hidden_race)
 		for quality in 2:
 			await _drive(output, quality)
 		print("Race offscreen_frames=", offscreen_frames)
@@ -61,20 +75,27 @@ func _run() -> void:
 			push_error("Route changed or Harbor scenery is incomplete.")
 			quit(1)
 			return
-		for station: float in ([] if args.has("bench") else VIEWS):
-			_pose(station, true)
+		var closeups := args.has("structures")
+		var views := STRUCTURES.keys() if closeups else VIEWS
+		for key in ([] if args.has("bench") else views):
+			if closeups:
+				camera.fov = 46
+				camera.look_at_from_position(STRUCTURES[key][0], STRUCTURES[key][1])
+			else:
+				_pose(key, true)
 			for frame in 3:
 				await RenderingServer.frame_post_draw
 			var shot := root.get_texture().get_image()
-			if shot.save_jpg("%s/q%d_%d.jpg" % [output, quality, station], 0.96) != OK:
+			if shot.save_jpg("%s/q%d_%s.jpg" % [output, quality, key], 0.96) != OK:
 				failed = true
+		camera.fov = 64
 		if samples:
 			await _measure(samples)
 		track.free()
 	quit(1 if failed else 0)
 
 
-func _draw_hidden_race() -> void:
+func _draw_when_hidden() -> void:
 	# macOS can skip drawing a covered window. Both RoadRace.setup() and
 	# the lap await frame_post_draw; keep them moving without swapping buffers.
 	# Never use these offscreen draws for the performance measurements.
