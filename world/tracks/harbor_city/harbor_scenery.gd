@@ -15,6 +15,8 @@ const BLUE := Color("#3e91a8")
 const AMBER := Color("#ffc06b")
 const SIGNAL := Color("#eb633f")
 const FACTORIES := [Vector3(-65, 0, -302), Vector3(91, 0, -300)]
+# Northern inlet, in world XZ. The adjacent lots end at the coping.
+const BASIN := Rect2(-187, -690, 178, 307)
 const TOWERS := [
 	Color("#344a60"), Color("#465969"), Color("#353f56"), Color("#566b77"),
 	Color("#3f5c6a"), Color("#555463"), Color("#6a6063"), Color("#343b50"),
@@ -101,7 +103,9 @@ func _lighting() -> void:
 
 
 func _build_streets() -> void:
-	_box("stone", Vector3(0, -0.58, -185), Vector3(1180, 1.0, 1010), Color("#343e52"))
+	_land(-590, 590, BASIN.end.y, 320)
+	_land(-590, BASIN.position.x, BASIN.position.y, BASIN.end.y)
+	_land(BASIN.end.x, 590, BASIN.position.y, BASIN.end.y)
 	var count := _track.points.size()
 	var step := _track.length / float(count)
 	for i in count:
@@ -159,6 +163,11 @@ func _build_streets() -> void:
 		_corner_signs(s)
 
 
+func _land(west: float, east: float, north: float, south: float) -> void:
+	_box("stone", Vector3((west + east) * 0.5, -0.58, (north + south) * 0.5),
+		Vector3(east - west, 1.0, south - north), Color("#343e52"))
+
+
 func _street_lamp(distance: float, side: float) -> void:
 	var edge := (_track.half_width_at(distance) + 2.7) * side
 	var frame := _road_basis(distance)
@@ -214,6 +223,10 @@ func _build_blocks() -> void:
 			if absf(x) > 359.0 or z > 112.0 or z < -402.0:
 				var height := _rng.randf_range(18.0, 76.0)
 				var tint: Color = TOWERS[_rng.randi_range(0, TOWERS.size() - 1)]
+				# Consume the original random draws even on vacant lots: changing
+				# the port must not reshuffle the rest of the city.
+				if BASIN.grow(16.0).has_point(Vector2(center.x, center.z)):
+					continue
 				var block := posmod(roundi(x / 34.0) * 7 + roundi(z / 33.0) * 3, 9)
 				if block < 3:
 					var base := height * 0.65
@@ -243,10 +256,13 @@ func _build_blocks() -> void:
 			if _clear_lot(center, footprint, 15.5) and _outside_factory_lots(center):
 				_warehouse(center, footprint, posmod(x + z, 3) == 0)
 	for x in range(-203, 174, 31):
+		if x > -160 and x < BASIN.end.x:
+			continue
 		var edge := Vector3(x, 0, -370)
 		if _clear_lot(edge, Vector2(24, 13), 14.8):
 			_warehouse(edge, Vector2(24, 13), posmod(x, 3) == 0)
-		_container_row(Vector3(x, 0, -389), (posmod(x, 3) + 1) * 2)
+		if x < BASIN.position.x or x > BASIN.end.x:
+			_container_row(Vector3(x, 0, -389), (posmod(x, 3) + 1) * 2)
 
 
 func _avenue_landmark(center: Vector3, side: float, cinema: bool) -> void:
@@ -555,8 +571,7 @@ func _build_landmarks() -> void:
 	_gantry(_track.length - 109.0, "CENTRAL AVENUE", "01   /   GRID")
 	for center: Vector3 in FACTORIES:
 		_factory(center)
-	for x: float in [-154.0, -46.0, 83.0]:
-		_port_crane(Vector3(x, 0, -405))
+	_quayside()
 	_station(350.0)
 	_station(_track.length - 207.0)
 	for along: float in [30.0, 103.0, 178.0, 270.0, 1450.0, 1490.0, 1570.0]:
@@ -665,24 +680,75 @@ func _container_row(origin: Vector3, units: int) -> void:
 		for rib in range(-5, 6):
 			_box("metal", shell + Vector3(1.79, 0, rib * 0.81), Vector3(0.09, 2.38, 0.105), tint.darkened(0.28))
 		_box("metal", shell + Vector3(0, 1.22, 4.58), Vector3(3.52, 0.15, 0.16), DARK_STEEL)
+		for x: float in [-0.91, 0.91]:
+			_box("metal", shell + Vector3(x, 0, 4.58), Vector3(0.085, 2.26, 0.11), CONCRETE.lightened(0.26))
+
+
+func _quayside() -> void:
+	var pool := MeshInstance3D.new()
+	pool.name = "TidalBasin"
+	var plane := PlaneMesh.new()
+	plane.size = BASIN.size
+	pool.mesh = plane
+	var water := ShaderMaterial.new()
+	water.shader = preload("res://world/tracks/harbor_city/harbor_water.gdshader")
+	pool.material_override = water
+	pool.position = Vector3(BASIN.get_center().x, -0.82, BASIN.get_center().y)
+	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_track.add_child(pool)
+	var quay := Vector3(BASIN.get_center().x, 0, BASIN.end.y)
+	_box("stone", quay, Vector3(BASIN.size.x, 0.52, 1.22), CONCRETE)
+	for i in range(-8, 9):
+		var base := quay + Vector3.RIGHT * i * 10.0
+		_box("metal", base + Vector3(0, -0.35, -0.68), Vector3(1.35, 1.66, 0.51), DARK_STEEL)
+		_box("metal", base + Vector3(0, 0.56, 0), Vector3(0.38, 0.64, 0.38), AMBER)
+		_box("metal", base + Vector3(0, 0.89, 0), Vector3(0.72, 0.15, 0.44), AMBER)
+	for x: float in [-143, -51]:
+		_port_crane(Vector3(x, 0, -374))
+	for x: float in [-126, -84, -28]:
+		_container_row(Vector3(x, 0, -370), 5)
+	# Low coastal freighter across the berth, with stacked loads and a wheelhouse.
+	var hull := quay + Vector3(0, 1.04, -34)
+	_box("metal", hull, Vector3(91, 4.1, 13), Color("#314055"))
+	_box("metal", hull + Vector3.UP * 1.78, Vector3(91.2, 0.43, 13.2), Color("#b4523c"))
+	for i in 5:
+		_container_row(hull + Vector3(-40 + 13 * i, 2.05, 0), 3 if i == 2 else 6)
+	var bridge := hull + Vector3.RIGHT * 34
+	_box("stone", bridge + Vector3.UP * 5.3, Vector3(12, 6.6, 10), WHITE)
+	_box("ribbon", bridge + Vector3.UP * 9.9, Vector3(13, 2.7, 12), WHITE)
+	_box("metal", bridge + Vector3.UP * 14.4, Vector3(0.27, 6.7, 0.27), DARK_STEEL)
+	_box("light", bridge + Vector3.UP * 17.8, Vector3(0.38, 0.33, 0.38), SIGNAL)
 
 
 func _port_crane(center: Vector3) -> void:
-	var paint := Color("#b8784b")
+	var paint := Color("#cb6840")
 	for side: float in [-1.0, 1.0]:
 		var x := side * 13.0
 		_box("metal", center + Vector3(x, 16.5, 0), Vector3(1.22, 33.0, 1.25), paint)
 		_box("stone", center + Vector3(x, 0.95, 0), Vector3(3.2, 1.90, 5.9), DARK_STEEL)
 		_box("metal", center + Vector3(x - side * 2.3, 29.0, 0), Vector3(0.72, 6.8, 0.66),
-			paint, Basis(Vector3.BACK, -side * 0.68))
+			paint, Basis(Vector3.BACK, side * 0.68))
+		for foot: float in [-1, 1]:
+			_box("metal", center + Vector3(x, 8.9, foot * 1.21), Vector3(0.79, 14.8, 0.83),
+				paint, Basis(Vector3.RIGHT, -foot * 0.17))
+		_box("light", center + Vector3(x, 33.98, 0), Vector3(0.42, 0.48, 0.42), SIGNAL)
 	for height: float in [30.0, 33.4]:
 		_box("metal", center + Vector3(0, height, 0), Vector3(34.5, 0.66, 1.10), paint)
-	for bay in range(-5, 6):
-		_box("metal", center + Vector3(bay * 2.64, 31.7, 0), Vector3(0.20, 4.25, 0.46), paint,
-			Basis(Vector3.BACK, 0.52 if bay % 2 else -0.52))
-	_box("metal", center + Vector3(5.4, 23.0, 0), Vector3(0.085, 14.0, 0.085), DARK_STEEL)
-	_box("stone", center + Vector3(5.4, 15.4, 0), Vector3(4.9, 0.75, 2.03), paint)
-	_box("light", center + Vector3(5.4, 15.0, 0), Vector3(3.9, 0.06, 0.32), AMBER)
+	for bay in range(-6, 7):
+		_box("metal", center + Vector3(bay * 2.64, 31.7, 0), Vector3(0.27, 4.30, 0.46), paint,
+			Basis(Vector3.BACK, 0.66 if bay % 2 else -0.66))
+	var trolley := center + Vector3(5.4, 29.32, 0)
+	_box("metal", trolley, Vector3(6.6, 0.95, 3.1), DARK_STEEL)
+	_box("glass", trolley + Vector3(-2.1, -1.83, 0.7), Vector3(2.65, 2.79, 2.67), AMBER)
+	var drop := 14.0 if center.x < -100 else 18.0
+	for side: float in [-1, 1]:
+		_box("metal", trolley + Vector3(side * 1.46, -drop * 0.5, -0.8),
+			Vector3(0.108, drop, 0.108), DARK_STEEL)
+	var hoist := trolley + Vector3(0, -drop, -0.8)
+	_box("stone", hoist, Vector3(4.9, 0.75, 2.03), AMBER)
+	_box("light", hoist + Vector3(0, -0.4, 0.82), Vector3(3.9, 0.06, 0.32), AMBER)
+	if center.x > -100:
+		_container_row(hoist - Vector3.UP * 2.91, 1)
 
 
 func _sidewalk_planter(distance: float, side: float) -> void:
