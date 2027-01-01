@@ -12,7 +12,7 @@ uniform vec4 cool_light : source_color = vec4(0.47, 0.80, 0.96, 1.0);
 varying vec3 building_position;
 varying vec3 local_position;
 varying vec3 outward;
-varying vec3 local_outward;
+varying vec2 wall_cell;
 varying vec3 cladding;
 varying vec2 building_id;
 
@@ -20,7 +20,16 @@ void vertex() {
 	building_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	local_position = VERTEX;
 	outward = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	local_outward = NORMAL;
+	// Unit boxes are scaled and rotated per lot. Fit whole bays between
+	// corners and whole storeys between slabs, even on the short returns.
+	bool end = abs(NORMAL.x) > 0.5;
+	vec2 span = vec2(end ? length(MODEL_MATRIX[2].xyz) : length(MODEL_MATRIX[0].xyz),
+			length(MODEL_MATRIX[1].xyz));
+	vec2 count = max(vec2(1.0), floor(span / bay + 0.5));
+	wall_cell = (vec2(end ? VERTEX.z : VERTEX.x, VERTEX.y) + 0.5) * count;
+	if (facade_style == 4) {
+		wall_cell = vec2((end ? VERTEX.z * 45.0 : VERTEX.x * 5.1) / bay.x, VERTEX.y + 0.5);
+	}
 	cladding = COLOR.rgb;
 	building_id = floor(MODEL_MATRIX[3].xz);
 }
@@ -33,15 +42,10 @@ void fragment() {
 	float face_x = step(0.5, abs(outward.x));
 	float side = 1.0 - step(0.5, abs(outward.y));
 	float along_wall = mix(building_position.x, building_position.z, face_x);
-	float local_along = mix(local_position.x, local_position.z, step(0.5, abs(local_outward.x)));
-	vec2 cell = vec2(along_wall, building_position.y) / bay;
+	vec2 cell = wall_cell;
 	bool curved = facade_style == 3;
 	if (curved) {
 		cell.x = (atan(local_position.z, local_position.x) / TAU + 0.5) * 27.0;
-	} else if (facade_style == 4) {
-		// Both skywalks have one storey, with mullions on the structural ribs.
-		cell = vec2(local_along * (abs(local_outward.x) > 0.5 ? 45.0 : 5.1) / bay.x,
-				local_position.y + 0.5);
 	}
 	vec2 pane = abs(fract(cell) - 0.5);
 	vec2 footprint = fwidth(cell);
@@ -53,7 +57,7 @@ void fragment() {
 	if (facade_style == 1) {
 		// Long glass strips and understated horizontal mullions.
 		float band = 1.0 - smoothstep(edges.y - aa.y, edges.y + aa.y, pane.y);
-		window = band * (0.85 + window * 0.15);
+		window = band * (0.32 + window * 0.68);
 		wall += (1.0 - smoothstep(0.028, 0.068 + aa.y, abs(pane.y - 0.39))) * 0.035;
 	} else if (facade_style == 2) {
 		// Round off the top corners of the windows and stagger the masonry joints.
@@ -70,9 +74,7 @@ void fragment() {
 		float reflected = smoothstep(-0.65, 0.95, dot(outward, vec3(-0.46, 0.22, 0.72)));
 		wall = mix(cladding * 0.48, cladding * 1.22, reflected);
 	}
-	float sill = smoothstep(0.018, 0.040, local_position.y + 0.5);
-	float frame = curved ? 1.0 : 1.0 - smoothstep(0.44, 0.495, abs(local_along));
-	float mask = window * side * sill * frame;
+	float mask = window * side;
 	// A constant per-instance seed keeps one room lit across the whole curved pane.
 	vec2 room = floor(cell) + building_id * vec2(0.081, 0.127);
 	float seed = random_cell(room);

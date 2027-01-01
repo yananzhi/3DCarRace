@@ -19,6 +19,10 @@ const SIGNAL := Color("#eb633f")
 const FACTORIES := [Vector3(-65, 0, -302), Vector3(91, 0, -300)]
 # Northern inlet, in world XZ. The adjacent lots end at the coping.
 const BASIN := Rect2(-187, -690, 178, 307)
+const PODIUM := 4.7
+const FLOOR_HEIGHT := 3.5
+const RIBBON_BAY := 2.6
+const BRICK_BAY := Vector2(2.8, 3.15)
 const TOWERS := [
 	Color("#344a60"), Color("#465969"), Color("#353f56"), Color("#566b77"),
 	Color("#3f5c6a"), Color("#555463"), Color("#6a6063"), Color("#343b50"),
@@ -52,13 +56,16 @@ func build(track: RaceTrack, quality: int) -> void:
 		"light": _colored_material(0.6, true),
 		"glass": _facade(Vector2(3.15, 3.75), Vector2(0.83, 0.73), 0.32, Color("#283e58")),
 		"gallery": _facade(Vector2(2.68, 3.32), Vector2(0.96, 0.83), 0.78, Color("#31526a"), 4),
-		"masonry": _facade(Vector2(2.85, 4.1), Vector2(0.62, 0.64), 0.21, Color("#223746")),
-		"ribbon": _facade(Vector2(2.60, 3.5), Vector2(0.95, 0.54), 0.24, Color("#24495d"), 1),
-		"brick": _facade(Vector2(2.80, 3.15), Vector2(0.48, 0.72), 0.27, Color("#29353b"), 2),
+		"masonry": _facade(Vector2(2.85, FLOOR_HEIGHT), Vector2(0.62, 0.64), 0.21, Color("#223746")),
+		"ribbon": _facade(Vector2(RIBBON_BAY, FLOOR_HEIGHT), Vector2(0.95, 0.54), 0.24, Color("#24495d"), 1),
+		"brick": _facade(BRICK_BAY, Vector2(0.48, 0.72), 0.27, Color("#29353b"), 2),
 		"curved": _facade(Vector2(2.40, 3.6), Vector2(0.92, 0.80), 0.19, Color("#24566f"), 3),
 		"retail": _facade(Vector2(3.5, 4.1), Vector2(0.86, 0.81), 0.68, Color("#384752")),
-		"shed": _facade(Vector2(4.7, 5.15), Vector2(0.68, 0.46), 0.15, Color("#233c49")),
+		"shed": _facade(Vector2(3.1, 2.5), Vector2(0.84, 0.71), 0.15, Color("#233c49")),
 	}
+	var shutter := ShaderMaterial.new()
+	shutter.shader = preload("res://world/tracks/harbor_city/shutter.gdshader")
+	_materials["shutter"] = shutter
 	var freight := ShaderMaterial.new()
 	freight.shader = preload("res://world/tracks/harbor_city/freight.gdshader")
 	freight.set_shader_parameter("masks", preload("res://world/tracks/harbor_city/freight_masks.png"))
@@ -292,15 +299,34 @@ func _avenue_landmark(center: Vector3, side: float, cinema: bool) -> void:
 	if cinema:
 		var red := Color("#88403f")
 		_box("stone", center, Vector3(25, 0.35, 18), cream)
-		_box("stone", center + Vector3.UP * 5.6, Vector3(23.6, 11.2, 15), red)
-		for bay in range(-2, 3):
-			var door := wall + Vector3.RIGHT * bay * 3.85
-			_box("retail", door + Vector3.UP * 1.85, Vector3(3.35, 3.7, 0.24), DARK_STEEL)
-			_box("stone", door + Vector3(1.78, 4.9, 0), Vector3(0.48, 9.8, 0.58), cream)
-		_box("metal", wall + front * 0.55 + Vector3.UP * 4.1, Vector3(22.8, 1.15, 2.65), cream)
-		for y: float in [3.62, 4.55, 10.72]:
-			_box("light", wall + front * (1.90 if y < 5 else 0.14) + Vector3.UP * y,
-				Vector3(23.0, 0.14, 0.12), Color("#ffb288"))
+		# Reserve the western bay for the sign tower. Four glazed lobby bays
+		# open behind a colonnade; their axes continue into the upper foyer.
+		_box("stone", center - front * 0.7 + Vector3.UP * 5.6, Vector3(23.6, 11.2, 13.6), red)
+		_box("stone", wall - front * 0.65 + Vector3.UP * 7.76, Vector3(23.6, 6.88, 1.59), red)
+		_box("stone", center + Vector3.UP * 11.17, Vector3(24.05, 0.38, 15.58), cream)
+		var lobby := wall + Vector3.RIGHT * 2.42
+		for bay in 5:
+			var pier := lobby + Vector3.RIGHT * (bay - 2) * 4.34
+			_box("stone", pier + Vector3.UP * 5.32, Vector3(0.64, 10.64, 1.14), cream)
+			_box("stone", pier + Vector3.UP * 0.56, Vector3(0.87, 1.12, 1.38), red.darkened(0.35))
+			_box("metal", pier + Vector3.UP * 10.13, Vector3(1.12, 0.58, 1.28), cream)
+			if bay == 4:
+				continue
+			var axis := pier + Vector3.RIGHT * 2.17
+			_box("retail", axis - front * 1.14 + Vector3.UP * 1.86, Vector3(4.34, 3.56, 0.42), DARK_STEEL)
+			for jamb: float in [-1, 1]:
+				_box("metal", axis + Vector3(jamb * 1.07, 1.81, -0.85), Vector3(0.11, 3.4, 0.22), cream)
+			_box("retail", axis + Vector3.UP * 7.3, Vector3(2.91, 4.37, 0.39), red.darkened(0.35))
+			_box("stone", axis + Vector3.UP * 5.12, Vector3(3.26, 0.34, 0.68), cream)
+			for fin in range(-1, 2):
+				_box("metal", axis + Vector3(fin * 0.82, 7.66, 0.37), Vector3(0.12, 4.84, 0.36), cream)
+		_box("metal", lobby + front * 0.38 + Vector3.UP * 4.1, Vector3(18.76, 1.15, 3.84), cream)
+		_box("metal", lobby + front * 2.33 + Vector3.UP * 4.1, Vector3(18.64, 0.95, 0.12), red)
+		_label("R I A L T O     /     H A R B O R   C I T Y", lobby + front * 2.41 + Vector3.UP * 4.08,
+			Basis(Vector3.UP, PI * 0.5), cream, 112, 0.008)
+		for y: float in [3.58, 4.62]:
+			_box("light", lobby + front * 2.36 + Vector3.UP * y, Vector3(18.78, 0.11, 0.12), Color("#ffb288"))
+		_box("light", wall + front * 0.29 + Vector3.UP * 10.72, Vector3(23, 0.14, 0.12), Color("#ffb288"))
 		var blade := wall + Vector3.LEFT * 8.4
 		for rib in range(-2, 3):
 			var height := 23.0 - absf(rib) * 3.0
@@ -401,52 +427,62 @@ func _check_setback(center: Vector3, footprint: Vector2, setback: float) -> bool
 func _build_lot(center: Vector3, footprint: Vector2, style: Building) -> void:
 	_box("stone", center + Vector3.UP * 0.09, Vector3(footprint.x + 0.9, 0.2, footprint.y + 0.9),
 		CONCRETE.darkened(0.28))
+	var nearest := _track.project(center)
+	var frame := _street_frame(center, nearest)
+	var width := footprint.x if frame.z.z != 0 else footprint.y
+	var depth := footprint.y if frame.z.z != 0 else footprint.x
+	var close := absf(nearest.y) < 43.0
+	if style == Building.ROWHOUSES:
+		_rowhouses(center, frame, width, depth, _rng.randf_range(12.0, 22.0), close)
+		return
+	_podium(center, frame, width, depth, style, close)
 	match style:
 		Building.CURVED_TOWER:
 			_curved_tower(center, footprint, _rng.randf_range(48.0, 94.0))
 		Building.OFFICE:
-			_office(center, footprint, _rng.randf_range(30.0, 77.0))
+			_office(center, frame, width, depth, _rng.randf_range(30.0, 77.0), close)
 		Building.TERRACES:
-			_terraced_block(center, footprint, _rng.randf_range(22.0, 43.0))
-		Building.ROWHOUSES:
-			_rowhouses(center, footprint, _rng.randf_range(12.0, 22.0))
-	if style != Building.ROWHOUSES:
-		var nearest := _track.project(center)
-		if absf(nearest.y) < 43.0:
-			_entry_arcade(center, footprint, nearest, style)
+			_terraced_block(center, frame, width, depth, _rng.randf_range(22.0, 43.0), close)
 
 
-func _entry_arcade(center: Vector3, footprint: Vector2, nearest: Vector2, style: Building) -> void:
-	var delta := _track.position_at(nearest.x) - center
-	var face := Vector3.RIGHT * signf(delta.x) if absf(delta.x) > absf(delta.z) else Vector3.BACK * signf(delta.z)
-	var frame := Basis(Vector3.UP.cross(face), Vector3.UP, face)
-	var width := footprint.y if face.x != 0 else footprint.x
-	var depth := footprint.x if face.x != 0 else footprint.y
-	var front := center + face * depth * 0.5
+func _podium(center: Vector3, frame: Basis, width: float, depth: float, style: Building, close: bool) -> void:
 	var canopy := Color("#548987") if style == Building.CURVED_TOWER else Color("#986b53")
-	# Overhanging roof and deep returns reveal a shadowed entrance between shop windows.
-	_box("metal", front + face * 0.68 + Vector3.UP * 3.58, Vector3(width * 0.88, 0.49, 1.83), canopy, frame)
-	for bay in range(-2, 3):
-		var pos := front + frame.x * width * bay * 0.168
-		if bay == 0:
-			_box("metal", pos + Vector3.UP * 1.58, Vector3(width * 0.13, 3.14, 0.17), DARK_STEEL, frame)
-			_box("light", pos + face * 0.11 + Vector3.UP * 2.75, Vector3(width * 0.13, 0.34, 0.12), AMBER, frame)
-		else:
-			_box("retail", pos + face * 0.52 + Vector3.UP * 1.66, Vector3(width * 0.14, 2.64, 1.02),
-				Color("#657c81"), frame)
-		_box("stone", pos + frame.x * width * 0.081 + face * 0.65 + Vector3.UP * 1.66,
-			Vector3(0.31, 3.32, 1.3), CONCRETE.lightened(0.23), frame)
+	var slab := center + Vector3.UP * PODIUM
+	_box("stone", slab, Vector3(width + 0.32, 0.42, depth + 0.32), CONCRETE.lightened(0.21), frame)
+	var recess := 1.5 if close else 0.0
+	_box("retail", center - frame.z * recess * 0.5 + Vector3.UP * PODIUM * 0.5,
+		Vector3(width, PODIUM, depth - recess), DARK_STEEL, frame)
+	if not close:
+		return
+	var front := center + frame.z * depth * 0.5
+	var steel := CONCRETE.lightened(0.32)
+	var bays := 5 if width > 18.0 else 3
+	var pitch := (width - 0.56) / bays
+	_box("stone", front - frame.z * 0.52 + Vector3.UP * 0.15, Vector3(width, 0.22, 2.12), steel, frame)
+	_box("metal", front + Vector3.UP * 3.53, Vector3(width + 0.2, 0.34, 3.25), canopy, frame)
+	for i in range(bays + 1):
+		var pier := front + frame.x * pitch * (i - bays * 0.5)
+		_box("stone", pier + Vector3.UP * 2.4, Vector3(0.54, 4.4, 0.65), steel, frame)
+		_box("metal", pier + Vector3.UP * 0.56, Vector3(0.61, 0.62, 0.72), DARK_STEEL, frame)
+		if i == bays:
+			continue
+		var entry := pier + frame.x * pitch * 0.5
+		var door := i == (bays >> 1)
+		var pane := entry - frame.z * (1.29 if door else 0.55)
+		_box("retail", pane + Vector3.UP * 1.78, Vector3(pitch - 0.23, 3.14, 0.31), DARK_STEEL, frame)
+		if door:
+			for side: float in [-1, 1]:
+				_box("metal", pane + frame.x * side * (pitch * 0.5 - 0.26) + frame.z * 0.55 + Vector3.UP * 1.8,
+					Vector3(0.14, 3.1, 1.13), DARK_STEEL, frame)
+		_box("light", entry + Vector3.UP * 3.33, Vector3(pitch * 0.62, 0.08, 0.15), WHITE, frame)
 
 
 func _curved_tower(center: Vector3, footprint: Vector2, height: float) -> void:
 	var tint: Color = [Color("#5b909d"), Color("#638ba4"), Color("#688d87")][_rng.randi_range(0, 2)]
-	var podium_height := 6.4
 	var width := footprint.x * 0.98
 	var depth := footprint.y * 0.97
-	_box("retail", center + Vector3.UP * podium_height * 0.5, Vector3(width, podium_height, depth), tint.darkened(0.24))
-	_box("metal", center + Vector3.UP * podium_height, Vector3(width, 0.48, depth), tint.lightened(0.24))
-	_prop("curved", center + Vector3.UP * (height + podium_height) * 0.5,
-		Vector3(width, height - podium_height, depth), tint, Basis.IDENTITY, Shape.TAPER)
+	_prop("curved", center + Vector3.UP * (height + PODIUM) * 0.5,
+		Vector3(width, height - PODIUM, depth), tint, Basis.IDENTITY, Shape.TAPER)
 	# The sloping curtain wall ends in a lit elliptical crown and a smaller mechanical penthouse.
 	_prop("metal", center + Vector3.UP * (height - 1.34), Vector3(width * 0.70, 2.7, depth * 0.70),
 		tint.darkened(0.26), Basis.IDENTITY, Shape.CYLINDER)
@@ -458,137 +494,208 @@ func _curved_tower(center: Vector3, footprint: Vector2, height: float) -> void:
 	_box("light", center + Vector3(0, height + 5.4, 0), Vector3(0.32, 0.24, 0.32), SIGNAL)
 
 
-func _office(center: Vector3, footprint: Vector2, height: float) -> void:
+func _office(center: Vector3, frame: Basis, width: float, depth: float, height: float, close: bool) -> void:
 	var tint: Color = TOWERS[_rng.randi_range(0, TOWERS.size() - 1)]
-	var width := footprint.x
-	var depth := footprint.y
-	_box("retail", center + Vector3.UP * 3.0, Vector3(width, 6.0, depth), tint.darkened(0.15))
-	_box("metal", center + Vector3.UP * 5.95, Vector3(width, 0.45, depth), tint.lightened(0.25))
-	# A narrow offset core runs higher than the two ribbon-window wings.
-	var core := center + Vector3(width * 0.22, 0, -depth * 0.16)
-	_box("masonry", core + Vector3.UP * (height + 6.0) * 0.5, Vector3(width * 0.49, height - 6.0, depth * 0.64),
-		tint.darkened(0.16))
-	var wing := center + Vector3(-width * 0.14, 0, depth * 0.08)
-	var upper := height * 0.91
-	_box("ribbon", wing + Vector3.UP * (upper + 5.8) * 0.5, Vector3(width * 0.69, upper - 5.8, depth * 0.78),
-		tint.lightened(0.13))
-	for level: float in [0.38, 0.69, 1.0]:
-		_box("stone", wing + Vector3.UP * (5.8 + (upper - 5.8) * level),
-			Vector3(width * 0.71, 0.47, depth * 0.80), tint.lightened(0.27))
-	for side: float in [-1.0, 1.0]:
-		_box("metal", wing + Vector3(-width * 0.35, (upper + 6.0) * 0.5, depth * 0.38 * side),
-			Vector3(0.36, upper - 6.0, 0.36), tint.lightened(0.38))
-	_box("metal", core + Vector3.UP * height, Vector3(width * 0.49, 0.55, depth * 0.64), DARK_STEEL)
+	var floors := roundi((height - PODIUM) / FLOOR_HEIGHT)
+	var top := PODIUM + floors * FLOOR_HEIGHT
+	var levels := floors - maxi(1, roundi(floors * 0.1))
+	var rise := levels * FLOOR_HEIGHT
+	var span := width * 0.72
+	var wing := center + frame * Vector3(-width * 0.14, PODIUM, depth * 0.035)
+	var core := center + frame * Vector3(width * 0.35, PODIUM, -depth * 0.03)
+	# The lift core extends above the curtain wall; both start on the transfer slab.
+	_box("masonry", core + Vector3.UP * (top - PODIUM) * 0.5,
+		Vector3(width * 0.30, top - PODIUM, depth * 0.92), tint.lightened(0.22), frame)
+	_box("metal", core + Vector3.UP * (top - PODIUM), Vector3(width * 0.32, 0.52, depth * 0.94), DARK_STEEL, frame)
+	_box("ribbon", wing + Vector3.UP * rise * 0.5, Vector3(span, rise, depth * 0.91), tint, frame)
+	var trim := tint.lightened(0.38)
+	for level in range(1, levels + 1):
+		if not close and level != levels:
+			continue
+		var roof := level == levels
+		_box("stone", wing + Vector3.UP * level * FLOOR_HEIGHT,
+			Vector3(span + 0.46, 0.48 if roof else 0.23, depth * 0.91 + 0.46), trim, frame)
+	if not close:
+		return
+	var bays := roundi(span / RIBBON_BAY)
+	var wall := wing + frame.z * depth * 0.455
+	for i in range(bays + 1):
+		var rib := wall + frame.x * span * (float(i) / bays - 0.5)
+		_box("metal", rib + Vector3.UP * rise * 0.5 + frame.z * 0.13,
+			Vector3(0.18, rise, 0.54), tint.lightened(0.29), frame)
+	_box("metal", wing + Vector3.UP * (rise + 1.15),
+		Vector3(span * 0.53, 2.3, depth * 0.47), DARK_STEEL, frame)
 
 
-func _terraced_block(center: Vector3, footprint: Vector2, height: float) -> void:
+func _terraced_block(center: Vector3, frame: Basis, width: float, depth: float, height: float, close: bool) -> void:
 	var tint: Color = [Color("#a9947b"), Color("#878b88"), Color("#a38e91")][_rng.randi_range(0, 2)]
-	var width := footprint.x
-	var depth := footprint.y
-	var nearest := _track.project(center)
-	var roadward := _track.forward_at(nearest.x).cross(Vector3.UP) * -signf(nearest.y)
-	var step_axis := Vector3.FORWARD if roadward.z < 0.0 else Vector3.BACK
-	if absf(roadward.x) > absf(roadward.z):
-		step_axis = Vector3.LEFT if roadward.x < 0.0 else Vector3.RIGHT
-	_box("retail", center + Vector3.UP * 2.35, Vector3(width, 4.7, depth), tint.darkened(0.25))
-	var base_height := 4.7
+	var floors := roundi((height - PODIUM) / FLOOR_HEIGHT)
+	var base := PODIUM
 	for tier in 3:
-		var scale := 1.0 - tier * 0.19
-		var roof := lerpf(5.0, height, float(tier + 1) / 3.0)
-		var tier_center := center - step_axis * tier * minf(width, depth) * 0.07
-		var span := Vector3(width * scale, roof - base_height, depth * scale)
-		_box("ribbon", tier_center + Vector3.UP * (roof + base_height) * 0.5, span, tint)
-		_box("stone", tier_center + Vector3.UP * roof, Vector3(span.x + 0.25, 0.46, span.z + 0.25), tint.lightened(0.27))
-		var garden := tier_center + step_axis * (absf(step_axis.x) * span.x + absf(step_axis.z) * span.z) * 0.442
-		var hedge := Vector3(span.x * 0.77, 0.66, 0.8) if step_axis.x == 0.0 else Vector3(0.8, 0.66, span.z * 0.77)
-		_box("stone", garden + Vector3.UP * (roof + 0.50), hedge, Color("#4c6d5f"))
-		base_height = roof
-	_box("metal", center - step_axis * 3.1 + Vector3.UP * (height + 1.2), Vector3(width * 0.32, 2.4, depth * 0.33),
-		tint.darkened(0.35))
+		var levels := floori((floors + 2 - tier) / 3.0)
+		var span := width * (1.0 - tier * 0.14)
+		var run := depth * (1.0 - tier * 0.18)
+		var rise := levels * FLOOR_HEIGHT
+		# Keep the rear wall plumb above the service core. The entire setback
+		# becomes a usable terrace facing the street.
+		var block := center + frame * Vector3(0, base, (run - depth) * 0.5)
+		_box("ribbon", block + Vector3.UP * rise * 0.5, Vector3(span, rise, run), tint, frame)
+		var roof := block + Vector3.UP * rise
+		_box("stone", roof, Vector3(span + 0.52, 0.4, run + 0.56), tint.lightened(0.27), frame)
+		var edge := roof + frame.z * (run * 0.5 - 0.08)
+		_box("stone", edge + Vector3.UP * 0.49, Vector3(span, 0.62, 0.34), tint.lightened(0.1), frame)
+		if close:
+			var bays := roundi(span / RIBBON_BAY)
+			_box("metal", edge + Vector3.UP * 1.19, Vector3(span, 0.084, 0.12), DARK_STEEL, frame)
+			for i in range(bays + 1):
+				var pier := edge + frame.x * span * (float(i) / bays - 0.5)
+				_box("metal", pier + Vector3.UP * 0.96, Vector3(0.083, 0.47, 0.09), DARK_STEEL, frame)
+				if i % 2 == 0 or i == bays:
+					_box("stone", pier - Vector3.UP * rise * 0.5 + frame.z * 0.22,
+						Vector3(0.32, rise, 0.4), tint.lightened(0.18), frame)
+			for side: float in [-1, 1]:
+				_box("stone", edge + frame * Vector3(span * side * 0.32, 0.81, -0.73),
+					Vector3(span * 0.28, 1.22, 0.87), Color("#4d6956"), frame)
+		base += rise
+	_box("metal", center + frame * Vector3(0, base + 1.2, -depth * 0.24),
+		Vector3(width * 0.32, 2.4, depth * 0.33), tint.darkened(0.35), frame)
 
 
-func _rowhouses(center: Vector3, footprint: Vector2, height: float) -> void:
-	var nearest := _track.project(center)
-	var forward := _track.forward_at(nearest.x)
-	var along_x := absf(forward.x) > absf(forward.z)
-	var frame := Basis.IDENTITY if along_x else Basis(Vector3.UP, PI * 0.5)
-	var width := footprint.x if along_x else footprint.y
-	var depth := footprint.y if along_x else footprint.x
-	var house_width := width / 3.0
+func _rowhouses(center: Vector3, frame: Basis, width: float, depth: float, height: float, close: bool) -> void:
+	var lot := width / 3.0
+	var span := lot - 0.37
 	for house in range(-1, 2):
-		var place := center + frame.x * house * house_width
-		var roof := height * _rng.randf_range(0.71, 1.09)
+		var place := center + frame.x * house * lot
+		# Preserve all three random draws per house, including distant lots.
+		var top := height * _rng.randf_range(0.71, 1.09)
 		var tint: Color = BRICKS[_rng.randi_range(0, BRICKS.size() - 1)]
 		var front := depth * _rng.randf_range(0.42, 0.47)
-		_box("brick", place + Vector3.UP * roof * 0.5, Vector3(house_width - 0.32, roof, front * 2.0), tint, frame)
-		_box("stone", place + Vector3.UP * roof, Vector3(house_width - 0.11, 0.55, front * 2.0 + 0.2),
-			tint.lightened(0.28), frame)
-		for side: float in [-1.0, 1.0]:
-			var wall := place + frame.z * front * side
-			_box("retail", wall + Vector3.UP * 1.65, Vector3(house_width - 0.77, 3.3, 0.09), tint.darkened(0.22), frame)
-			var awning: Color = AWNINGS[posmod(house, AWNINGS.size())]
-			var angled := frame.rotated(frame.x, side * 0.14)
-			_box("metal", wall + frame.z * side * 0.55 + Vector3.UP * 3.40,
-				Vector3(house_width - 0.5, 0.24, 1.14), awning, angled)
-			_box("light", wall + frame.z * side * 1.09 + Vector3.UP * 3.27,
-				Vector3(house_width * 0.68, 0.10, 0.08), WHITE.darkened(0.27), frame)
-			_box("stone", wall + Vector3.UP * (roof - 0.74),
-				Vector3(house_width - 0.32, 0.27, 0.22), tint.lightened(0.18), frame)
+		var levels := maxi(2, roundi((top - 4.0) / BRICK_BAY.y))
+		var rise := levels * BRICK_BAY.y
+		var roof := 4.0 + rise
+		_box("brick", place + Vector3.UP * (4.0 + rise * 0.5), Vector3(span, rise, front * 2.0), tint, frame)
+		_box("stone", place + Vector3.UP * roof, Vector3(span + 0.15, 0.38, front * 2.0 + 0.52),
+			tint.lightened(0.3), frame)
+		_box("retail", place + Vector3.UP * 2.0 - frame.z * 0.45, Vector3(span, 4, front * 2.0 - 0.9),
+			tint.darkened(0.38), frame)
+		if not close:
+			continue
+		var wall := place + frame.z * front
+		var trim := tint.lightened(0.32)
+		var bays := roundi(span / BRICK_BAY.x)
+		var pitch := span / bays
+		var awning: Color = AWNINGS[posmod(house, AWNINGS.size())]
+		for i in range(bays + 1):
+			var pier := wall + frame.x * (i * pitch - span * 0.5)
+			var corner := i == 0 or i == bays
+			_box("stone", pier + Vector3.UP * (roof * 0.5) - frame.z * 0.33,
+				Vector3(0.32 if corner else 0.23, roof, 1.01), tint.lightened(0.09), frame)
+			_box("stone", pier + Vector3.UP * 0.47 - frame.z * 0.14, Vector3(0.35, 0.93, 0.77), trim, frame)
+			if i == bays:
+				continue
+			var opening := pier + frame.x * pitch * 0.5
+			var entry := i == posmod(house, bays)
+			var glazing := opening - frame.z * (0.67 if entry else 0.17)
+			_box("retail", glazing + Vector3.UP * 1.78, Vector3(pitch - 0.26, 3.17, 0.25), DARK_STEEL, frame)
+			if not entry:
+				_box("stone", opening + Vector3.UP * 0.47, Vector3(pitch - 0.22, 0.54, 0.36), trim, frame)
+			else:
+				_box("stone", opening + Vector3.UP * 0.18, Vector3(pitch, 0.24, 1.34), trim, frame)
+		for i in levels:
+			var sill := wall + Vector3.UP * (4.0 + i * BRICK_BAY.y + 0.41)
+			_box("stone", sill, Vector3(span, 0.16, 0.43), trim, frame)
+		_box("stone", wall + Vector3.UP * (roof + 0.38), Vector3(span, 0.61, 0.34), tint, frame)
+		_box("stone", wall + Vector3.UP * (roof + 0.71), Vector3(span + 0.09, 0.14, 0.51), trim, frame)
+		_box("metal", wall + Vector3.UP * 3.71, Vector3(span, 0.65, 0.51), awning.darkened(0.38), frame)
+		_box("metal", wall + frame * Vector3(0, 3.19, 0.63),
+			Vector3(span - 0.26, 0.13, 1.55), awning, frame.rotated(frame.x, 0.34))
+		_box("metal", wall + frame * Vector3(0, 2.84, 1.34), Vector3(span - 0.26, 0.25, 0.12), awning, frame)
+		_box("light", wall + frame * Vector3(0, 3.15, 0.27), Vector3(span * 0.78, 0.07, 0.12), AMBER, frame)
+
+
+func _street_frame(center: Vector3, nearest: Vector2) -> Basis:
+	var delta := _track.position_at(nearest.x) - center
+	var face := Vector3.RIGHT * signf(delta.x) if absf(delta.x) > absf(delta.z) else Vector3.BACK * signf(delta.z)
+	return Basis(Vector3.UP.cross(face), Vector3.UP, face)
 
 
 func _warehouse(center: Vector3, bounds: Vector2, barrel := false) -> void:
-	var walls := Color("#5f7678") if barrel else Color("#966f58")
-	var length := bounds.x
-	var width := bounds.y
-	_box("shed", center + Vector3.UP * 3.65, Vector3(length, 7.3, width), walls)
-	_box("metal", center + Vector3.UP * 7.30, Vector3(length + 0.5, 0.32, width + 0.5), walls.lightened(0.23))
-	var count := 3 if barrel else 4
-	var spacing := length / float(count)
-	for bay in count:
-		var x := (bay - (count - 1) * 0.5) * spacing
-		for side: float in [-1, 1]:
-			var wall := center + Vector3(x, 0, (width * 0.5 + 0.06) * side)
-			_box("metal", wall + Vector3.UP * 2.51, Vector3(spacing * 0.68, 5.02, 0.16),
-				walls.darkened(0.48))
-			_box("stone", wall + Vector3.UP * 4.8, Vector3(spacing * 0.72, 0.30, 0.27), walls.lightened(0.28))
-			_box("light", wall + Vector3.UP * 5.27 + Vector3.BACK * side * 0.13,
-				Vector3(0.75, 0.13, 0.22), AMBER)
+	var walls := Color("#577876") if barrel else Color("#98604a")
 	var near := _track.project(center)
-	if absf(near.y) < 42.0:
-		var road := _track.position_at(near.x) - center
-		var front := Vector3.RIGHT * signf(road.x) if absf(road.x) > absf(road.z) else Vector3.BACK * signf(road.z)
-		var frame := Basis(Vector3.UP.cross(front), Vector3.UP, front)
-		var span := width if front.x != 0 else length
-		var depth := length if front.x != 0 else width
-		var dock := center + front * (depth * 0.5 + 0.4)
-		_box("stone", dock + Vector3.UP * 0.57, Vector3(span * 0.9, 1.14, 1.9), CONCRETE, frame)
-		_box("metal", dock + Vector3.UP * 5.65, Vector3(span * 0.91, 0.35, 2.45), Color("#496b72"), frame)
-		for bay in 3:
-			var door := dock + frame.x * (bay - 1) * span * 0.29
-			_box("metal", door + Vector3.UP * 3.05, Vector3(span * 0.23, 3.8, 0.2), Color("#535d65"), frame)
-			for stripe in 4:
-				_box("metal", door + front * 0.15 + Vector3.UP * (1.74 + 0.8 * stripe),
-					Vector3(span * 0.22, 0.12, 0.12), CONCRETE.lightened(0.16), frame)
+	var frame := _street_frame(center, near)
+	var front := frame.z
+	var span := bounds.x if front.z != 0 else bounds.y
+	var depth := bounds.y if front.z != 0 else bounds.x
+	var bays := maxi(2, roundi(span / 6.4))
+	var pitch := span / bays
+	var detailed := absf(near.y) < 50
+	var dock := center + front * depth * 0.5
+	var steel := Color("#405966")
+	# One loading face. The door plane is recessed behind the bearing piers;
+	# clerestories sit above the lintel on all four sides.
+	_box("stone", center + Vector3.UP * 0.51, Vector3(span, 1.18, depth), CONCRETE, frame)
+	_box("stone", center - front * 0.26 + Vector3.UP * 3.27,
+		Vector3(span, 4.34, depth - 0.52), walls, frame)
+	_box("stone", center + Vector3.UP * 5.54, Vector3(span, 0.4, depth), steel, frame)
+	_box("shed", center + Vector3.UP * 6.46, Vector3(span, 1.44, depth),
+		walls.lightened(0.16), frame)
+	_box("metal", center + Vector3.UP * 7.28, Vector3(span + 0.6, 0.24, depth + 0.6), steel, frame)
+	var apron := dock + front * 0.84
+	_box("stone", apron + Vector3.UP * 0.51, Vector3(span, 1.18, 1.68), CONCRETE, frame)
+	_box("metal", apron + Vector3.UP * 5.24, Vector3(span + 0.3, 0.18, 2.72), steel, frame)
+	_box("metal", dock + front * 2.17 + Vector3.UP * 5.23,
+		Vector3(span + 0.36, 0.31, 0.13), walls.lightened(0.32), frame)
+	for i in range(bays + 1):
+		var pier := dock + frame.x * (i * pitch - span * 0.5)
+		_box("stone", pier - front * 0.19 + Vector3.UP * 3.59,
+			Vector3(0.42, 7.18, 0.82), walls.lightened(0.19), frame)
+		if detailed:
+			# Brackets transmit the canopy load back to the same piers.
+			_box("metal", pier + front * 0.9 + Vector3.UP * 4.56,
+				Vector3(0.14, 0.16, 2.16), steel, frame.rotated(frame.x, -0.62))
+			_box("metal", pier + front * 0.28 + Vector3.UP * 2.52, Vector3(0.11, 5.05, 0.12), steel, frame)
+		if i == bays:
+			continue
+		var entry := pier + frame.x * pitch * 0.5
+		var door := minf(3.86, pitch - 1.24)
+		for side: float in [-1, 1]:
+			var jamb := entry + frame.x * side * (pitch + door) * 0.25
+			_box("stone", jamb - front * 0.27 + Vector3.UP * 3.25,
+				Vector3((pitch - door) * 0.5, 4.3, 0.55), walls, frame)
+		_box("shutter", entry - front * 0.40 + Vector3.UP * 3.02, Vector3(door, 3.84, 0.16),
+			Color("#859196") if i % 3 else Color("#63747d"), frame)
+		_box("metal", entry - front * 0.15 + Vector3.UP * 5.0,
+			Vector3(door + 0.36, 0.46, 0.72), steel, frame)
+		_box("light", entry + front * 1.54 + Vector3.UP * 5.12,
+			Vector3(1.35, 0.085, 0.24), AMBER, frame)
+		if detailed:
+			_box("metal", entry + front * 0.68 + Vector3.UP * 1.12,
+				Vector3(2.65, 0.06, 2.03), DARK_STEEL, frame)
 			for side: float in [-1, 1]:
-				_box("stone", door + frame.x * side * span * 0.116 + front * 0.84 + Vector3.UP * 1.14,
-					Vector3(0.22, 1.6, 0.22), AMBER.darkened(0.12), frame)
+				var edge := entry + frame.x * side * (door * 0.5 - 0.06)
+				_box("metal", edge + Vector3.UP * 2.95, Vector3(0.22, 3.7, 0.42), DARK_STEEL, frame)
+				_box("metal", edge + front * 1.79 + Vector3.UP * 0.78, Vector3(0.32, 0.6, 0.28), DARK_STEEL, frame)
+				_box("metal", edge + front * 1.44 + Vector3.UP * 1.63, Vector3(0.16, 1.08, 0.16), AMBER, frame)
 	if barrel:
-		var side_frame := Basis(Vector3.UP, PI * 0.5)
-		var roof := center + Vector3.UP * 9.75
-		_prop("metal", roof, Vector3(width + 0.5, 4.7, length + 0.6), Color("#52737a"), side_frame, Shape.BARREL)
-		for x: float in [-0.5, -0.27, 0.0, 0.27, 0.5]:
-			_prop("metal", roof + Vector3.RIGHT * length * x, Vector3(width + 0.72, 4.80, 0.38),
-				Color("#81949b"), side_frame, Shape.BARREL)
+		var arch := frame.rotated(Vector3.UP, PI * 0.5)
+		var crown := center + Vector3.UP * 9.64
+		_prop("metal", crown, Vector3(depth + 0.4, 4.56, span + 0.35), Color("#4d7076"), arch, Shape.BARREL)
+		for i in range(bays + 1):
+			var rib := crown + frame.x * (i * pitch - span * 0.5)
+			_prop("metal", rib, Vector3(depth + 0.66, 4.78, 0.28), Color("#93a4a1"), arch, Shape.BARREL)
 	else:
-		var pitch := length / 3.0
-		for bay in range(-1, 2):
-			var roof := center + Vector3(pitch * bay, 9.28, 0)
-			_prop("metal", roof, Vector3(pitch + 0.02, 3.7, width + 0.6), Color("#68717e"),
-				Basis.IDENTITY, Shape.SAWTOOTH)
-			_box("ribbon", roof + Vector3(pitch * 0.497, -0.13, 0), Vector3(0.17, 2.65, width + 0.24),
-				Color("#779394"))
-			_box("metal", roof + Vector3(pitch * 0.48, 1.67, 0), Vector3(0.33, 0.25, width + 0.85),
-				walls.lightened(0.35))
+		var rise := pitch * 0.45
+		for i in bays:
+			var rafter := center + frame.x * ((i + 0.5) * pitch - span * 0.5) + Vector3.UP * 7.39
+			_prop("metal", rafter + Vector3.UP * rise * 0.5, Vector3(pitch, rise, depth + 0.52),
+				Color("#627380"), frame, Shape.SAWTOOTH)
+			var ridge := rafter + frame.x * pitch * 0.5
+			_box("shed", ridge + Vector3.UP * rise * 0.48,
+				Vector3(0.13, rise * 0.86, depth + 0.19), steel, frame)
+			_box("metal", ridge + Vector3.UP * rise, Vector3(0.29, 0.18, depth + 0.74),
+				walls.lightened(0.33), frame)
+			_box("metal", rafter + front * (depth * 0.5 + 0.26) + Vector3.UP * rise * 0.5,
+				Vector3(Vector2(pitch, rise).length(), 0.24, 0.26), steel, frame.rotated(front, atan2(rise, pitch)))
 
 
 func _build_landmarks() -> void:
