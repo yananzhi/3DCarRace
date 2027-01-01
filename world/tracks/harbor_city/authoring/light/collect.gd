@@ -23,6 +23,7 @@ func _collect() -> void:
 	for node: MultiMeshInstance3D in course.find_children("*", "MultiMeshInstance3D", true, false):
 		var multi := node.multimesh
 		var local := multi.mesh.get_faces()
+		var bounds := multi.mesh.get_aabb()
 		var mat := node.material_override as StandardMaterial3D
 		var light := mat and mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
 		for i in multi.instance_count:
@@ -32,7 +33,7 @@ func _collect() -> void:
 				var size := pose.basis.get_scale().abs()
 				if is_equal_approx(pose.origin.y, 7.10) or (size.y < 0.06 and size.z > 1.0 and pose.origin.y > 10.0):
 					lamps.append(pose.origin)
-			elif pose.origin.y > 0.0:
+			elif (pose * bounds).end.y > 0.0:
 				faces.append_array(pose * local)
 	for node: MeshInstance3D in course.find_children("StreetFurniture*", "MeshInstance3D", true, false):
 		if not node.name.ends_with("Lit"):

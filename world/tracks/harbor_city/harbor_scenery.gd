@@ -1,8 +1,10 @@
 extends RefCounted
 
 enum Building { CURVED_TOWER, OFFICE, TERRACES, ROWHOUSES }
-enum Shape { BOX, CYLINDER, TAPER, SAWTOOTH, BARREL }
+enum Shape { BOX, CYLINDER, TAPER, SAWTOOTH, BARREL, CONTAINER, CARGO }
 
+const Freight := preload("res://world/tracks/harbor_city/freight.gd")
+const LIVERIES := [Color("#a45036"), Color("#32718a"), Color("#b0a78d"), Color("#38786c")]
 # Align the warm opening in the panorama with the light falling across the avenue.
 const SUN := Vector3(-0.93, 0.25, -0.31)
 const ASPHALT := preload("res://world/tracks/harbor_city/harbor_asphalt.gdshader")
@@ -57,6 +59,10 @@ func build(track: RaceTrack, quality: int) -> void:
 		"retail": _facade(Vector2(3.5, 4.1), Vector2(0.86, 0.81), 0.68, Color("#384752")),
 		"shed": _facade(Vector2(4.7, 5.15), Vector2(0.68, 0.46), 0.15, Color("#233c49")),
 	}
+	var freight := ShaderMaterial.new()
+	freight.shader = preload("res://world/tracks/harbor_city/freight.gdshader")
+	freight.set_shader_parameter("masks", preload("res://world/tracks/harbor_city/freight_masks.png"))
+	_materials["freight"] = freight
 	_build_streets()
 	_build_blocks()
 	_build_landmarks()
@@ -708,16 +714,19 @@ func _factory(center: Vector3) -> void:
 
 
 func _container_row(origin: Vector3, units: int) -> void:
-	var colors := [Color("#a45847"), Color("#4c7988"), Color("#8a8073")]
+	# The apron is 8 cm below the track datum. Stack from the castings, not the skin.
+	var close := origin.z > -380
 	for i in units:
-		var shell := origin + Vector3(3.8 * (i % 3), 1.28 + floorf(i / 3.0) * 2.55, 0)
-		var tint: Color = colors[(i + floori(absf(origin.x))) % colors.size()]
-		_box("stone", shell, Vector3(3.55, 2.48, 9.1), tint)
-		for rib in range(-5, 6):
-			_box("metal", shell + Vector3(1.79, 0, rib * 0.81), Vector3(0.09, 2.38, 0.105), tint.darkened(0.28))
-		_box("metal", shell + Vector3(0, 1.22, 4.58), Vector3(3.52, 0.15, 0.16), DARK_STEEL)
-		for x: float in [-0.91, 0.91]:
-			_box("metal", shell + Vector3(x, 0, 4.58), Vector3(0.085, 2.26, 0.11), CONCRETE.lightened(0.26))
+		var base := origin + Vector3((Freight.SIZE.x + 0.23) * (i % 3),
+			floorf(i / 3.0) * Freight.SIZE.y - 0.08, 0)
+		_container(base, i + roundi(absf(origin.x)), close)
+
+
+func _container(base: Vector3, index: int, close: bool, frame := Basis.IDENTITY) -> void:
+	var strip := posmod(index, LIVERIES.size())
+	var tint: Color = LIVERIES[strip]
+	tint.a = strip / 3.0
+	_prop("freight", base, Vector3.ONE, tint, frame, Shape.CONTAINER if close else Shape.CARGO)
 
 
 func _quayside() -> void:
@@ -747,8 +756,16 @@ func _quayside() -> void:
 	var hull := quay + Vector3(0, 1.04, -34)
 	_box("metal", hull, Vector3(91, 4.1, 13), Color("#314055"))
 	_box("metal", hull + Vector3.UP * 1.78, Vector3(91.2, 0.43, 13.2), Color("#b4523c"))
-	for i in 5:
-		_container_row(hull + Vector3(-40 + 13 * i, 2.05, 0), 3 if i == 2 else 6)
+	# Hatch covers run fore and aft. Leave the central hatch one tier lower.
+	var frame := Basis(Vector3.UP, PI * 0.5)
+	for bay in 10:
+		var hatch := hull + Vector3(-40.0 + 6.55 * bay, 2.14, 0)
+		_box("metal", hatch, Vector3(6.3, 0.18, 11.4), DARK_STEEL)
+		for slot in 4:
+			var base := hatch + Vector3(0, 0.09, (slot - 1.5) * 2.64)
+			for tier in (1 if bay in [4, 5] else 2):
+				_container(base + Vector3.UP * tier * Freight.SIZE.y,
+					bay * 7 + slot * 3 + tier * 2 + floori(bay * 0.5), false, frame)
 	var bridge := hull + Vector3.RIGHT * 34
 	_box("stone", bridge + Vector3.UP * 5.3, Vector3(12, 6.6, 10), WHITE)
 	_box("ribbon", bridge + Vector3.UP * 9.9, Vector3(13, 2.7, 12), WHITE)
@@ -775,16 +792,21 @@ func _port_crane(center: Vector3) -> void:
 			Basis(Vector3.BACK, 0.66 if bay % 2 else -0.66))
 	var trolley := center + Vector3(5.4, 29.32, 0)
 	_box("metal", trolley, Vector3(6.6, 0.95, 3.1), DARK_STEEL)
-	_box("glass", trolley + Vector3(-2.1, -1.83, 0.7), Vector3(2.65, 2.79, 2.67), AMBER)
+	_box("glass", trolley + Vector3(-1.7, -1.83, 2.58), Vector3(2.56, 2.79, 2.48), AMBER)
+	# The head beam runs along the box. Both end beams lock into the four sockets.
 	var drop := 14.0 if center.x < -100 else 18.0
-	for side: float in [-1, 1]:
-		_box("metal", trolley + Vector3(side * 1.46, -drop * 0.5, -0.8),
-			Vector3(0.108, drop, 0.108), DARK_STEEL)
-	var hoist := trolley + Vector3(0, -drop, -0.8)
-	_box("stone", hoist, Vector3(4.9, 0.75, 2.03), AMBER)
-	_box("light", hoist + Vector3(0, -0.4, 0.82), Vector3(3.9, 0.06, 0.32), AMBER)
+	var lift := trolley - Vector3.UP * drop
+	_box("metal", lift + Vector3.UP * 0.42, Vector3(5.8, 0.52, 0.87), AMBER)
+	for end: float in [-1, 1]:
+		var head := lift + Vector3.RIGHT * end * Freight.PIN.y
+		_box("metal", head + Vector3.UP * 0.32, Vector3(0.32, 0.4, Freight.SIZE.x), AMBER)
+		for side: float in [-1, 1]:
+			var lock := head + Vector3.BACK * side * Freight.PIN.x
+			_box("metal", lock + Vector3.UP * 0.08, Vector3(0.19, 0.16, 0.17), DARK_STEEL)
+			_box("metal", lock + Vector3.UP * (drop * 0.5), Vector3(0.063, drop - 0.94, 0.063), DARK_STEEL)
+			_box("light", lock + Vector3(0, 0.35, side * 0.1), Vector3(0.19, 0.12, 0.06), AMBER)
 	if center.x > -100:
-		_container_row(hoist - Vector3.UP * 2.91, 1)
+		_container(lift - Vector3.UP * Freight.SIZE.y, 0, true, Basis(Vector3.UP, PI * 0.5))
 
 
 func _sidewalk_planter(distance: float, side: float) -> void:
@@ -872,7 +894,8 @@ func _make_shapes() -> void:
 	for i in range(segments + 1):
 		var angle := PI * float(i) / float(segments)
 		barrel.append(Vector2(cos(angle) * 0.5, sin(angle) - 0.5))
-	_shapes = [BoxMesh.new(), cylinder, taper, _roof_mesh(sawtooth), _roof_mesh(barrel)]
+	_shapes = [BoxMesh.new(), cylinder, taper, _roof_mesh(sawtooth), _roof_mesh(barrel),
+		Freight.new().build(true), Freight.new().build(false)]
 
 
 func _roof_mesh(outline: PackedVector2Array) -> ArrayMesh:
