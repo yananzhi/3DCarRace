@@ -1,10 +1,11 @@
 # 海港市街 · 进度
 [总计划](MASTER_PLAN.md) · [交接](HANDOFF.md) · [验证](ACCEPTANCE.md)
 
-完成 7/11，当前：H07 [阴影与街灯落光](tasks/07_contact.md)。
+完成 8/11，当前：H08 [生活细节与尺度](tasks/08_details.md)。
 
 ## 记录
 
+- H07：H06 为 b6e30a1；contact 光影通过，帧耗待 H09 优化。
 - H06：H05 为 23e69ae；port 两档视野复拍通过。
 - H05：H04 为 a3b4e86；blocks 两档对比通过。
 - H04：edge 两档侧墙与低机位复核通过。

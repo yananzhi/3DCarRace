@@ -2,6 +2,6 @@
 
 用户授权按[总计划](MASTER_PLAN.md)连续实施海巷市街写实化。基线 4401dcf，main 原本干净；用 git status、git diff 和 git log --oneline 核对所有改动，不覆盖未提交工作。未发现仓库内需配置的自动续接插件。恢复以磁盘为准。
 
-当前：H07 [阴影与街灯落光](tasks/07_contact.md)。用真实场景生成地面遮罩，避免沿用暮光山脊坐标。 详见 [进度](PROGRESS.md)。
+当前：H08 [生活细节与尺度](tasks/08_details.md)。补设施支撑并复核间距，几何完成后按验收重烘 H07。 详见 [进度](PROGRESS.md)。
 
 本机根目录 builds/Temp/harbor 下 lab 是隔离副本，先同步变动的源码再测试，绝不能反向覆盖工作区。复现见 [验收](ACCEPTANCE.md)。每次接手先核对目标文件及临时日志；任务与状态一起提交，下一次回写编号。仅本地 Git，不推送。

@@ -34,7 +34,9 @@ void fragment() {
 	vec3 binder = mix(vec3(0.165, 0.18, 0.203), vec3(0.186, 0.181, 0.18), port);
 	float value = 1.0 + patches * 0.22 + (weather - 0.5) * 0.16 + grain * 0.33 + grit * 0.39;
 	value -= wear * (0.13 + load * 0.17) + tar * 0.30 + gutter * 0.13;
-	ALBEDO = binder * value;
+	vec3 base = binder * value;
+	EMISSION = shade_street(street, -VERTEX.z, base);
+	ALBEDO = base;
 	vec2 slope = vec2(grit, (hash_cell(chip + 32.0) - 0.5) * close);
 	NORMAL = normalize(mat3(VIEW_MATRIX) * vec3(slope.x * 0.13, 1.0, slope.y * 0.13));
 	ROUGHNESS = clamp(0.86 - wear * 0.16 - tar * 0.21 + grain * 0.14, 0.48, 0.98);

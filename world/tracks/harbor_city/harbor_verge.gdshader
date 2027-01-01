@@ -50,6 +50,7 @@ void fragment() {
 			}
 		}
 	}
+	spill += shade_street(pos.xz, -VERTEX.z, base);
 	ALBEDO = base;
 	EMISSION = spill;
 	ROUGHNESS = paint ? 0.71 : 0.88;

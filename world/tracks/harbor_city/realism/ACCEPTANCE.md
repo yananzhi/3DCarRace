@@ -1,5 +1,18 @@
 # 验收与复拍
 
+## 光影复现
+
+移动楼体、灯位、街具或更改日光后，先导入并用图形模式运行。采集只使用流畅档共有的几何。Pillow 与 NumPy 仅为制作依赖。命令在项目根运行：
+
+```sh
+DEPS/godot-4.6.3/Godot.app/Contents/MacOS/Godot --audio-driver Dummy --script res://world/tracks/harbor_city/authoring/light/collect.gd
+python3 world/tracks/harbor_city/authoring/light/bake.py
+```
+
+如果在隔离副本采集，把副本生成的 `builds/Temp/harbor/sun.bin` 路径作为 bake.py 第一参数，仍在主工程执行 Python。图为线性 RGB（投影、接触、暖光），重新导入后测试。图片不随构建重新烘焙。不要手改导入文件。
+
+## 桌面验收
+
 在项目根使用 Godot 4.6.3 GL Compatibility。示例为 macOS，先用编辑器导入。只运行验证，不导出。命令中换新的标签，避免覆盖。
 
 ```sh

@@ -880,6 +880,9 @@ func _flush() -> void:
 	var paint := verge.duplicate() as ShaderMaterial
 	paint.set_shader_parameter("paint", true)
 	var ribbons := {"asphalt": asphalt, "stone": verge, "paint": paint}
+	for material: ShaderMaterial in ribbons.values():
+		material.set_shader_parameter("ground_light", preload("res://world/tracks/harbor_city/harbor_light.png"))
+		material.set_shader_parameter("realtime_shadows", _quality > 0)
 	for key: String in _surfaces:
 		var tool: SurfaceTool = _surfaces[key]
 		tool.set_material(ribbons[key])
