@@ -35,6 +35,7 @@ var _blocks: Dictionary = {}
 var _surfaces: Dictionary = {}
 var _materials: Dictionary = {}
 var _shapes: Array[Mesh] = []
+var _road_bounds: Array[Rect2] = []
 
 
 func build(track: RaceTrack, quality: int) -> void:
@@ -197,6 +198,15 @@ func _corner_signs(distance: float) -> void:
 
 
 func _build_blocks() -> void:
+	# Most skyline lots are nowhere near the road. Reject those queries in
+	# groups of 24 consecutive segments before the exact nine-point test.
+	for start in range(0, _track.points.size(), 24):
+		var p: Vector3 = _track.points[start]
+		var rect := Rect2(Vector2(p.x, p.z), Vector2.ZERO)
+		for index in range(start + 1, mini(start + 24, _track.points.size()) + 1):
+			p = _track.points[index % _track.points.size()]
+			rect = rect.expand(Vector2(p.x, p.z))
+		_road_bounds.append(rect)
 	for index in 15:
 		var x := -222.0 + index * 29.0
 		for side: float in [-1.0, 1.0]:
@@ -365,6 +375,16 @@ func _outside_factory_lots(center: Vector3) -> bool:
 
 
 func _clear_lot(center: Vector3, footprint: Vector2, setback: float = 14.8) -> bool:
+	var lot := Rect2(Vector2(center.x, center.z) - footprint * 0.5, footprint)
+	# One extra sample covers the interpolated tangent used by project().
+	var padded := lot.grow(setback + RaceTrack.SAMPLE_STEP)
+	for section in _road_bounds:
+		if section.intersects(padded, true):
+			return _check_setback(center, footprint, setback)
+	return true
+
+
+func _check_setback(center: Vector3, footprint: Vector2, setback: float) -> bool:
 	for x: float in [-0.5, 0.0, 0.5]:
 		for z: float in [-0.5, 0.0, 0.5]:
 			if absf(_track.project(center + Vector3(footprint.x * x, 0, footprint.y * z)).y) < setback:
@@ -652,8 +672,10 @@ func _factory(center: Vector3) -> void:
 		var silo := center + Vector3(-12, 0, -15)
 		for bin in 5:
 			var base := silo + Vector3.RIGHT * 6.3 * bin
+			# These convex walls face the low sun; leave room for the lit flank.
+			var cement := Color("#7c7567").darkened(0.035 * (bin % 3))
 			_prop("stone", base + Vector3.UP * 12.8, Vector3(6.8, 25.6, 6.8),
-				Color("#b9aa8a"), Basis.IDENTITY, Shape.CYLINDER)
+				cement, Basis.IDENTITY, Shape.CYLINDER)
 			_prop("metal", base + Vector3.UP * 26.35, Vector3(7, 1.5, 7),
 				Color("#5a7976"), Basis.IDENTITY, Shape.TAPER)
 			for y: float in [7.6, 22.4]:

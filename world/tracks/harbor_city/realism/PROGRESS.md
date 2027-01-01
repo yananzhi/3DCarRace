@@ -1,10 +1,11 @@
 # 海港市街 · 进度
 [总计划](MASTER_PLAN.md) · [交接](HANDOFF.md) · [验证](ACCEPTANCE.md)
 
-完成 9/11，当前：H09 [整圈预算与优化](tasks/09_perf.md)。
+完成 10/11，当前：H10 [整圈验收和交接](tasks/10_review.md)。
 
 ## 记录
 
+- H09：H08 为 0661b3b；同机三轮预算通过，建场约 0.5 秒。
 - H08：H07 为 8c21796；street 两档通过，光影已重烘。
 - H07：H06 为 b6e30a1；contact 光影通过，帧耗待 H09 优化。
 - H06：H05 为 23e69ae；port 两档视野复拍通过。

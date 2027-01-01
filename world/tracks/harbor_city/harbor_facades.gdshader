@@ -82,27 +82,33 @@ void fragment() {
 	vec3 glass = mix(glass_color.rgb * gradient, lamp * gradient, lit * 0.43);
 	// Each bay gets a recessed jamb and a blind dropping from its own lintel.
 	// Fade the small joinery before it becomes a flickering line at driving speed.
-	float joinery = 1.0 - smoothstep(0.035, 0.17, max(footprint.x, footprint.y));
-	vec2 phase = fract(cell);
-	float blind_drop = 0.06 + 0.52 * random_cell(room + vec2(13.2, 6.1));
-	float blind = smoothstep(1.0 - blind_drop - aa.y, 1.0 - blind_drop + aa.y, phase.y);
-	blind *= step(0.48, random_cell(room + vec2(7.7, 3.3))) * joinery;
-	float upright = 1.0 - smoothstep(0.012, 0.018 + aa.x, abs(phase.x - 0.5));
-	float transom = 1.0 - smoothstep(0.012, 0.020 + aa.y, abs(phase.y - 0.69));
-	float bars = max(upright, transom) * joinery;
-	// The reveal shifts behind the fixed frame. Grazing views pick up the cool
-	// sky above the opposite roofs rather than exposing the entire interior.
 	vec3 eye = mat3(INV_VIEW_MATRIX) * VIEW;
 	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	vec2 inset = phase - 0.5 - vec2(dot(eye, cross(vec3(0.0, 1.0, 0.0), outward)), eye.y)
-			* 0.19 / (max(facing, 0.28) * bay);
-	vec2 reveal = smoothstep(edges - aa, edges + aa, abs(inset));
-	float recess = 1.0 - max(reveal.x, reveal.y) * 0.65 * joinery;
 	float fresnel = 0.09 + 0.51 * pow(1.0 - facing, 3.0);
 	vec3 reflected_sky = mix(vec3(0.06, 0.079, 0.12), vec3(0.33, 0.43, 0.56),
 			smoothstep(-0.03, 0.40, reflect(-eye, outward).y));
-	glass = mix(glass, mix(cladding, glass_color.rgb, 0.45), blind * 0.74);
-	glass = mix(glass, cladding * 0.46, bars * 0.85);
+	float joinery = (1.0 - smoothstep(0.035, 0.17, max(footprint.x, footprint.y)))
+			* (1.0 - smoothstep(55.0, 95.0, -VERTEX.z));
+	float blind = 0.0;
+	float bars = 0.0;
+	float recess = 1.0;
+	if (joinery > 0.0 && mask > 0.0) {
+		vec2 phase = fract(cell);
+		float blind_drop = 0.06 + 0.52 * random_cell(room + vec2(13.2, 6.1));
+		blind = smoothstep(1.0 - blind_drop - aa.y, 1.0 - blind_drop + aa.y, phase.y);
+		blind *= step(0.48, random_cell(room + vec2(7.7, 3.3))) * joinery;
+		float upright = 1.0 - smoothstep(0.012, 0.018 + aa.x, abs(phase.x - 0.5));
+		float transom = 1.0 - smoothstep(0.012, 0.020 + aa.y, abs(phase.y - 0.69));
+		bars = max(upright, transom) * joinery;
+		// The reveal shifts behind the fixed frame. Grazing views pick up the cool
+		// sky above the opposite roofs rather than exposing the entire interior.
+		vec2 inset = phase - 0.5 - vec2(dot(eye, cross(vec3(0.0, 1.0, 0.0), outward)), eye.y)
+				* 0.19 / (max(facing, 0.28) * bay);
+		vec2 reveal = smoothstep(edges - aa, edges + aa, abs(inset));
+		recess = 1.0 - max(reveal.x, reveal.y) * 0.65 * joinery;
+		glass = mix(glass, mix(cladding, glass_color.rgb, 0.45), blind * 0.74);
+		glass = mix(glass, cladding * 0.46, bars * 0.85);
+	}
 	ALBEDO = mix(wall, glass * recess, mask);
 	ROUGHNESS = mix(0.74, curved ? 0.24 : 0.34, mask);
 	float distant = smoothstep(0.32, 0.75, max(footprint.x, footprint.y));
