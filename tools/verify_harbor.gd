@@ -13,6 +13,7 @@ const DETAILS := {
 var track: RaceTrack
 var camera: Camera3D
 var failed := false
+var offscreen_frames := 0
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -36,8 +37,10 @@ func _run() -> void:
 	print("Adapter ", RenderingServer.get_video_adapter_name(), " ", root.size)
 	if args.has("race"):
 		camera.free()
+		process_frame.connect(_draw_hidden_race)
 		for quality in 2:
 			await _drive(output, quality)
+		print("Race offscreen_frames=", offscreen_frames)
 		quit(1 if failed else 0)
 		return
 	for quality in 2:
@@ -69,6 +72,15 @@ func _run() -> void:
 			await _measure(samples)
 		track.free()
 	quit(1 if failed else 0)
+
+
+func _draw_hidden_race() -> void:
+	# macOS can skip drawing a covered window. Both RoadRace.setup() and
+	# the lap await frame_post_draw; keep them moving without swapping buffers.
+	# Never use these offscreen draws for the performance measurements.
+	if not DisplayServer.window_can_draw():
+		offscreen_frames += 1
+		RenderingServer.force_draw(false, RacerSim.STEP)
 
 
 func _complete(course: RaceTrack, quality: int) -> bool:
