@@ -14,6 +14,7 @@ varying vec3 local_position;
 varying vec3 outward;
 varying vec3 local_outward;
 varying vec3 cladding;
+varying vec2 building_id;
 
 void vertex() {
 	building_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -21,6 +22,7 @@ void vertex() {
 	outward = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	local_outward = NORMAL;
 	cladding = COLOR.rgb;
+	building_id = floor(MODEL_MATRIX[3].xz);
 }
 
 float random_cell(vec2 p) {
@@ -36,6 +38,10 @@ void fragment() {
 	bool curved = facade_style == 3;
 	if (curved) {
 		cell.x = (atan(local_position.z, local_position.x) / TAU + 0.5) * 27.0;
+	} else if (facade_style == 4) {
+		// Both skywalks have one storey, with mullions on the structural ribs.
+		cell = vec2(local_along * (abs(local_outward.x) > 0.5 ? 45.0 : 5.1) / bay.x,
+				local_position.y + 0.5);
 	}
 	vec2 pane = abs(fract(cell) - 0.5);
 	vec2 footprint = fwidth(cell);
@@ -53,13 +59,13 @@ void fragment() {
 		// Round off the top corners of the windows and stagger the masonry joints.
 		vec2 arch = vec2(pane.x / edges.x, max(0.0, fract(cell.y) - 0.56) / (edges.y - 0.06));
 		window *= 1.0 - smoothstep(0.85, 1.03 + aa.x, length(arch));
-		float row = floor(building_position.y * 4.0);
-		vec2 mortar = abs(fract(vec2(along_wall * 1.26 + mod(row, 2.0) * 0.5,
-			building_position.y * 4.0)) - 0.5);
-		float joints = smoothstep(0.42, 0.49, max(mortar.x, mortar.y));
-		float detail = 1.0 - smoothstep(0.06, 0.30, length(footprint));
-		wall = cladding * (0.95 + 0.12 * random_cell(vec2(floor(along_wall * 1.26), row)) * detail)
-			+ vec3(0.060) * joints * detail * side;
+		vec2 brick = vec2(along_wall / 0.27, building_position.y / 0.092);
+		brick.x += mod(floor(brick.y), 2.0) * 0.5;
+		vec2 joint = abs(fract(brick) - 0.5);
+		float detail = 1.0 - smoothstep(0.018, 0.062, length(footprint * bay));
+		float mortar = smoothstep(0.40, 0.50, max(joint.x * 0.94, joint.y));
+		wall = cladding * (1.0 + (random_cell(floor(brick)) - 0.5) * 0.23 * detail)
+			+ vec3(0.086, 0.081, 0.075) * mortar * detail * side;
 	} else if (curved) {
 		float reflected = smoothstep(-0.65, 0.95, dot(outward, vec3(-0.46, 0.22, 0.72)));
 		wall = mix(cladding * 0.48, cladding * 1.22, reflected);
@@ -67,7 +73,8 @@ void fragment() {
 	float sill = smoothstep(0.018, 0.040, local_position.y + 0.5);
 	float frame = curved ? 1.0 : 1.0 - smoothstep(0.44, 0.495, abs(local_along));
 	float mask = window * side * sill * frame;
-	vec2 room = floor(cell) + floor(mix(building_position.z, building_position.x, face_x)) * 0.081;
+	// A constant per-instance seed keeps one room lit across the whole curved pane.
+	vec2 room = floor(cell) + building_id * vec2(0.081, 0.127);
 	float seed = random_cell(room);
 	float lit = step(1.0 - lit_fraction, seed);
 	float gradient = mix(0.62, 1.05, fract(cell.y));
@@ -83,11 +90,23 @@ void fragment() {
 	float upright = 1.0 - smoothstep(0.012, 0.018 + aa.x, abs(phase.x - 0.5));
 	float transom = 1.0 - smoothstep(0.012, 0.020 + aa.y, abs(phase.y - 0.69));
 	float bars = max(upright, transom) * joinery;
+	// The reveal shifts behind the fixed frame. Grazing views pick up the cool
+	// sky above the opposite roofs rather than exposing the entire interior.
+	vec3 eye = mat3(INV_VIEW_MATRIX) * VIEW;
+	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	vec2 inset = phase - 0.5 - vec2(dot(eye, cross(vec3(0.0, 1.0, 0.0), outward)), eye.y)
+			* 0.19 / (max(facing, 0.28) * bay);
+	vec2 reveal = smoothstep(edges - aa, edges + aa, abs(inset));
+	float recess = 1.0 - max(reveal.x, reveal.y) * 0.65 * joinery;
+	float fresnel = 0.09 + 0.51 * pow(1.0 - facing, 3.0);
+	vec3 reflected_sky = mix(vec3(0.06, 0.079, 0.12), vec3(0.33, 0.43, 0.56),
+			smoothstep(-0.03, 0.40, reflect(-eye, outward).y));
 	glass = mix(glass, mix(cladding, glass_color.rgb, 0.45), blind * 0.74);
 	glass = mix(glass, cladding * 0.46, bars * 0.85);
-	ALBEDO = mix(wall, glass, mask);
+	ALBEDO = mix(wall, glass * recess, mask);
 	ROUGHNESS = mix(0.74, curved ? 0.24 : 0.34, mask);
 	float distant = smoothstep(0.32, 0.75, max(footprint.x, footprint.y));
-	EMISSION = lamp * mask * mix(lit * (0.18 + 0.20 * seed), lit_fraction * 0.26, distant) * gradient
-		* (1.0 - 0.78 * bars) * (1.0 - 0.66 * blind);
+	vec3 interior = lamp * mix(lit * (0.18 + 0.20 * seed), lit_fraction * 0.26, distant) * gradient
+		* recess * (1.0 - 0.66 * blind);
+	EMISSION = mix(interior, reflected_sky, fresnel) * mask * (1.0 - 0.88 * bars);
 }

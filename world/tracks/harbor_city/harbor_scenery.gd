@@ -46,6 +46,7 @@ func build(track: RaceTrack, quality: int) -> void:
 		"metal": _colored_material(0.41),
 		"light": _colored_material(0.6, true),
 		"glass": _facade(Vector2(3.15, 3.75), Vector2(0.83, 0.73), 0.32, Color("#283e58")),
+		"gallery": _facade(Vector2(2.68, 3.32), Vector2(0.96, 0.83), 0.78, Color("#31526a"), 4),
 		"masonry": _facade(Vector2(2.85, 4.1), Vector2(0.62, 0.64), 0.21, Color("#223746")),
 		"ribbon": _facade(Vector2(2.60, 3.5), Vector2(0.95, 0.54), 0.24, Color("#24495d"), 1),
 		"brick": _facade(Vector2(2.80, 3.15), Vector2(0.48, 0.72), 0.27, Color("#29353b"), 2),
@@ -581,7 +582,7 @@ func _skybridge(distance: float, deck: float, rail: bool) -> void:
 			_box("metal", _at(distance + lane * 1.8, 0, deck + 0.18),
 				Vector3(0.24, 0.15, width), DARK_STEEL, frame)
 	else:
-		_box("glass", _at(distance, 0, deck + 1.64), Vector3(depth, 3.32, width), Color("#3b6277"), frame)
+		_box("gallery", _at(distance, 0, deck + 1.64), Vector3(depth, 3.32, width), Color("#3b6277"), frame)
 		_box("metal", _at(distance, 0, deck + 3.42), Vector3(depth + 0.44, 0.43, width), DARK_STEEL, frame)
 		for side: float in [-1.0, 1.0]:
 			for rib in range(-8, 9):
