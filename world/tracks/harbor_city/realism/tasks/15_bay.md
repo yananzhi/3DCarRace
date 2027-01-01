@@ -19,6 +19,16 @@
 
 用 Blender 后台脚本制作，米制，导出到本图目录的 GLB。按建筑命名节点，各楼独立剔除，按材质共用渲染路径。近景有实体檐口，远景减少构件。核对落地、朝向、建筑间距、道路边界、两个连廊端点和港池。留下脚本和再生成命令。
 
+已完成。项目根运行（末尾两个参数可省略，仅额外保存可编辑源场景）：
+
+```sh
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 -P world/tracks/harbor_city/authoring/bay.py -- builds/Temp/harbor/SunnyBay.blend
+```
+
+66 份网格，138 个节点，展开 57,766 三角形。每个地块单表面；顶点色给出基色，UV 的 U<0 表示实体、V<0 且 U≥0 表示装卸门，其余为窗格坐标。Meridian、Spring、CloudLink、GardenLink 为四个地标，35 个近景组团，23 座中景帆塔，47 座远楼，29 个花园。Godot 默认导入生成 LOD。
+
+本机 `builds/Temp/harbor/baycheck.py` 读取 GLB 节点变换、投影所有顶点取凸包，与赛道控制点按每段 48 次 Catmull-Rom 采样的折线对比。详见 baySites.log。全体建筑（不含树池）最小净距 12.95 m，近景组团之间最小 16.45 m。最近模型距中心线 15.97 m；无凸包跨入港池，四处人行连廊端点均在建筑投影内，桥墩中心离楼至少 2.26 m。已修正背景塔、树池、装卸厅与储罐干涉。
+
 ## H17 接入与复核约定
 
 替换原来所有楼群分支，保留赛道设施；更新本图天光、建筑材质和选图预览。采集实际几何重烘地面光影。使用 verify_harbor 的定点、建筑近景和真实比赛，双画质 × 16:9 / 4:3；补地标机位和全圈帧耗，检查路线、驾驶舱视野、画面明暗及错误日志。记录未覆盖的设备与场景。
