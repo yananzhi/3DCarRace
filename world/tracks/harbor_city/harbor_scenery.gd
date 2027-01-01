@@ -3,6 +3,8 @@ extends RefCounted
 enum Building { CURVED_TOWER, OFFICE, TERRACES, ROWHOUSES }
 enum Shape { BOX, CYLINDER, TAPER, SAWTOOTH, BARREL }
 
+# Align the warm opening in the panorama with the light falling across the avenue.
+const SUN := Vector3(-0.93, 0.25, -0.31)
 const ASPHALT := preload("res://world/tracks/harbor_city/harbor_asphalt.gdshader")
 const FACADES := preload("res://world/tracks/harbor_city/harbor_facades.gdshader")
 const SIGN_FONT := preload("res://art/fonts/BarlowCondensed-BoldItalic.ttf")
@@ -62,33 +64,38 @@ func _lighting() -> void:
 	var world := WorldEnvironment.new()
 	var environment := Environment.new()
 	var sky := Sky.new()
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color("#253554")
-	sky_material.sky_horizon_color = Color("#b394a8")
-	sky_material.sky_curve = 0.17
-	sky_material.ground_horizon_color = Color("#726783")
-	sky_material.ground_bottom_color = Color("#262a3e")
-	sky_material.sun_angle_max = 8.0
+	var sky_material := ShaderMaterial.new()
+	sky_material.shader = preload("res://world/tracks/twilight_ridge/twilight_sunset.gdshader")
+	sky_material.set_shader_parameter("cloud_sky", preload("res://world/tracks/twilight_ridge/assets/sky/evening.jpg"))
+	sky_material.set_shader_parameter("sun_direction", SUN.normalized())
+	sky_material.set_shader_parameter("zenith", Color("#19355c"))
+	sky_material.set_shader_parameter("high_haze", Color("#547596"))
+	sky_material.set_shader_parameter("horizon", Color("#c4acb4"))
+	sky_material.set_shader_parameter("sunset_horizon", Color("#ffc494"))
 	sky.sky_material = sky_material
 	environment.sky = sky
 	environment.background_mode = Environment.BG_SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#c5d1ea")
-	environment.ambient_light_energy = 0.63
+	environment.ambient_light_color = Color("#acbfdb")
+	environment.ambient_light_energy = 0.76
 	environment.fog_enabled = true
-	environment.fog_light_color = Color("#78829b")
-	environment.fog_density = 0.0018
-	environment.fog_sky_affect = 0.17
+	environment.fog_light_color = Color("#8295af")
+	environment.fog_density = 0.00235
+	environment.fog_sun_scatter = 0.11
+	environment.fog_sky_affect = 0.075
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
 	_track.add_child(world)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-29, -102, 0)
-	sun.light_color = Color("#ffdda8")
-	sun.light_energy = 0.82
+	sun.basis = Basis.looking_at(-SUN, Vector3.UP)
+	sun.light_color = Color("#ffca96")
+	sun.light_energy = 1.21
 	sun.shadow_enabled = _quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 86.0
+	sun.directional_shadow_split_1 = 0.27
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.72
+	sun.directional_shadow_max_distance = 94.0
 	_track.add_child(sun)
 
 
@@ -112,7 +119,7 @@ func _build_streets() -> void:
 			var edge0 := (a + setback) * side
 			var edge1 := (b + next_setback) * side
 			_quad("stone", _at(from, edge0, 0.0), _at(to, edge1, 0.0),
-				_at(from, edge0, 0.88), _at(to, edge1, 0.88), CONCRETE)
+				_at(from, edge0, 0.88), _at(to, edge1, 0.88), CONCRETE, from, to)
 			_ribbon("stone", from, to, Vector2(a + setback - 0.01, a + setback + 0.28) * side,
 				Vector2(b + next_setback - 0.01, b + next_setback + 0.28) * side, 0.88, CONCRETE.lightened(0.24))
 			_ribbon("paint", from, to, Vector2(a + setback + 0.06, a + setback + 0.19) * side,
@@ -715,26 +722,32 @@ func _ribbon(group: String, from: float, to: float, from_edges: Vector2, to_edge
 	_quad(group, _at(from, minf(from_edges.x, from_edges.y), height),
 		_at(to, minf(to_edges.x, to_edges.y), height),
 		_at(from, maxf(from_edges.x, from_edges.y), height),
-		_at(to, maxf(to_edges.x, to_edges.y), height), tint)
+		_at(to, maxf(to_edges.x, to_edges.y), height), tint, from, to)
 
 
-func _quad(group: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color) -> void:
+func _quad(group: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color,
+		from: float, to: float) -> void:
 	if not _surfaces.has(group):
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 		_surfaces[group] = tool
 	var surface: SurfaceTool = _surfaces[group]
-	_write_quad(surface, a, b, c, d, tint)
+	_write_quad(surface, a, b, c, d, tint, from, to)
 
 
-func _write_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color) -> void:
+func _write_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color,
+		from := 0.0, to := 1.0) -> void:
 	var normal := (c - a).cross(b - a).normalized()
 	var corners := [a, b, c, d]
-	var uv := [Vector2.ZERO, Vector2.DOWN, Vector2.RIGHT, Vector2.ONE]
+	# UV.x spans a ribbon; UV.y is continuous chainage. Store the changing
+	# cross-section in metres so wheel spacing stays fixed through the port.
+	var uv := [Vector2(0, from), Vector2(0, to), Vector2(1, from), Vector2(1, to)]
+	var width := Vector2(a.distance_to(c), b.distance_to(d))
 	for i in [0, 1, 2, 2, 1, 3]:
 		surface.set_normal(normal)
 		surface.set_color(tint)
 		surface.set_uv(uv[i])
+		surface.set_uv2(Vector2(width[i % 2], 0.0))
 		surface.add_vertex(corners[i])
 
 
