@@ -216,12 +216,19 @@ def bamboo(m):
     unit = oval(1, 1, 32)
     for (z, r), (top, s) in zip(levels, levels[1:]):
         m.skin(ring(unit, z, r), ring(unit, top, s), JADE, (top - z) / 4, 2.3, z / 4)
+        # A single chord across a full storey group dives behind the glass.
+        # Limit each rib to 15 degrees of sweep (at most 23 cm of sag).
+        spans = math.ceil((top - z) / 18)
         for sign in (-1, 1):
             for i in range(12):
-                a = (i + sign * z / 36) * tau / 12
-                b = (i + sign * top / 36) * tau / 12
-                m.beam(((r + 0.36) * cos(a), (r + 0.36) * sin(a), z),
-                       ((s + 0.36) * cos(b), (s + 0.36) * sin(b), top), 0.57, PEARL)
+                rib = []
+                for j in range(spans + 1):
+                    h = z + (top - z) * j / spans
+                    radius = r + (s - r) * j / spans + 0.36
+                    angle = (i + sign * h / 36) * tau / 12
+                    rib.append((radius * cos(angle), radius * sin(angle), h))
+                for a, b in zip(rib, rib[1:]):
+                    m.beam(a, b, 0.70, PEARL)
     m.slab(unit, 158, 0.8, PEARL, 4)
 
 

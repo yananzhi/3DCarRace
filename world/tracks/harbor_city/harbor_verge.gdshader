@@ -3,6 +3,7 @@ render_mode cull_disabled, diffuse_lambert;
 #include "res://world/tracks/harbor_city/harbor_ground.gdshaderinc"
 
 uniform bool paint = false;
+uniform bool plaza = false;
 varying vec3 pos;
 varying float wall;
 
@@ -20,7 +21,15 @@ void fragment() {
 	float stain = mottling(plane * vec2(1.15, 2.4));
 	vec3 base = COLOR.rgb;
 	vec3 spill = vec3(0.0);
-	if (paint) {
+	if (plaza) {
+		// Long ashlar courses. Fade the joints before they resolve to a single pixel.
+		vec2 tile = pos.xz / vec2(3.2, 1.6);
+		tile.x += 0.5 * mod(floor(tile.y), 2.0);
+		vec2 joint = min(fract(tile), 1.0 - fract(tile)) * vec2(3.2, 1.6);
+		float line = 1.0 - smoothstep(0.01, 0.02 + pixel, min(joint.x, joint.y));
+		float near_tiles = 1.0 - smoothstep(0.12, 0.6, pixel);
+		base *= 0.94 + (hash_cell(floor(tile)) * 0.10 - line * 0.24) * near_tiles;
+	} else if (paint) {
 		// Abraded edges and aggregate, fading before they affect reading distance.
 		float edge = min(UV.x, 1.0 - UV.x) * UV2.x;
 		float loss = smoothstep(0.64, 0.94, stain + chips * 0.43 + max(0.0, 0.22 - edge * 8.0));

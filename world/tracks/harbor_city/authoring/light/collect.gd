@@ -38,6 +38,8 @@ func _collect() -> void:
 	for node: MeshInstance3D in course.find_children("StreetFurniture*", "MeshInstance3D", true, false):
 		if not node.name.ends_with("Lit"):
 			faces.append_array(node.global_transform * node.mesh.get_faces())
+	for building: MeshInstance3D in course.get_node("SunnyBay").find_children("*", "MeshInstance3D", true, false):
+		faces.append_array(building.global_transform * building.mesh.get_faces())
 	if lamps.size() < 100 or faces.is_empty() or not course.has_node("TidalBasin"):
 		push_error("Incomplete Harbor geometry")
 		quit(1)

@@ -1,9 +1,11 @@
 # 海港市街 · 进度
 [总计划](MASTER_PLAN.md) · [交接](HANDOFF.md) · [验证](ACCEPTANCE.md)
 
-第一轮 H00–H10（cb1015a）、[第二轮 H11–H14](tasks/11_structures.md) 结构改造均已完成。
+第一轮 H00–H10（cb1015a）、[第二轮 H11–H14](tasks/11_structures.md) 结构改造、[第三轮 H15–H17](tasks/15_bay.md) 晴湾城均已完成。
 
 ## 记录
+
+- H17：H16 为 f7031a6；完成全圈建筑替换、晴日光影重烘、选图封面和实景复核。两档两画幅各跑一圈，路线指纹 4201035742。三轮同机帧间隔中位由流畅 8.26 / 标准 11.57 ms 降至 6.53 / 8.80 ms，见[验收](ACCEPTANCE.md#h17-晴湾城)。本机 `builds/Temp/harbor/sunny.html` 有 184 组对照。用 `git log -1 --oneline --grep='H17'` 查本轮提交。
 
 - H16：H15 为 5aa9025；[晴湾城模型](tasks/15_bay.md)已在 Blender 导出，Godot 隔离导入成功。
 

@@ -15,6 +15,22 @@ const STRUCTURES := {
 	"shops": [Vector3(-177, 1.65, -3), Vector3(-164, 5.7, -17)],
 	"cinema": [Vector3(24, 1.7, -3), Vector3(39, 6, -18)],
 }
+const BAY_VIEWS := {
+	"meridian": [Vector3(167, 7, 0), Vector3(408, 91, 12)],
+	"spring": [Vector3(271, 4, -95), Vector3(264, 68, -444)],
+	"link": [Vector3(-117, 6, -346), Vector3(-438, 47, -325)],
+	"garden_link": [Vector3(-53, 23, -22), Vector3(-62, 46, -172)],
+	"atrium": [Vector3(-111, 2.3, 4), Vector3(-86, 6, -34)],
+	"crescent": [Vector3(-149, 2, 5), Vector3(-151, 6, -40)],
+	"wave": [Vector3(-239, 2, -1), Vector3(-214, 7, -39)],
+	"theatre": [Vector3(185, 2, 2), Vector3(216, 10, -43)],
+	"terraces": [Vector3(-150, 3, -4), Vector3(-182, 11, 37)],
+	"terminal": [Vector3(-124, 2, -347), Vector3(-143, 5, -307)],
+	"avenue": [Vector3(84, 9, -5), Vector3(300, 36, 5)],
+	"skyline": [Vector3(-86, 13, -5), Vector3(135, 36, 0)],
+	"promenade": [Vector3(-169, 16, 6), Vector3(-22, 18, -12)],
+	"district": [Vector3(-104, 123, 175), Vector3(99, 12, -118)],
+}
 const VIEWS := [-18, 12, 22, 90, 113, 183, 326, 458, 540, 630, 681, 741, 768, 832, 915, 997, 1100, 1279, 1420, 1550]
 # lateral offset, target station, target offset, target height
 const DETAILS := {
@@ -74,12 +90,13 @@ func _run() -> void:
 			push_error("Route changed or Harbor scenery is incomplete.")
 			quit(1)
 			return
-		var closeups := args.has("structures")
-		var views := STRUCTURES.keys() if closeups else VIEWS
+		var cameras := BAY_VIEWS if args.has("bay") else STRUCTURES
+		var closeups := args.has("structures") or args.has("bay")
+		var views := cameras.keys() if closeups else VIEWS
 		for key in ([] if args.has("bench") else views):
 			if closeups:
 				camera.fov = 46
-				camera.look_at_from_position(STRUCTURES[key][0], STRUCTURES[key][1])
+				camera.look_at_from_position(cameras[key][0], cameras[key][1])
 			else:
 				_pose(key, true)
 			for frame in 3:
@@ -112,6 +129,11 @@ func _complete(course: RaceTrack, quality: int) -> bool:
 		var part := course.get_node_or_null(key) as MeshInstance3D
 		if not part or not part.mesh or part.mesh.get_surface_count() == 0:
 			push_error("Missing harbor mesh: " + key)
+			return false
+	for key in ["Meridian", "Spring", "CloudLink", "GardenLink", "SouthGallery", "NorthGardens", "Foundry"]:
+		var site := course.get_node_or_null("SunnyBay/" + key) as MeshInstance3D
+		if not site or not site.mesh or not site.material_override is ShaderMaterial:
+			push_error("Missing harbor building or finish: " + key)
 			return false
 	return true
 

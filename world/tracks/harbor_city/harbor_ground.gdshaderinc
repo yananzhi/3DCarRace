@@ -20,6 +20,9 @@ uniform bool realtime_shadows = false;
 vec3 shade_street(vec2 xz, float depth, inout vec3 base) {
 	vec2 uv = (xz + vec2(384.0, 416.0)) / vec2(768.0, 512.0);
 	vec3 mask = texture(ground_light, uv).rgb;
+	// The plaza extends beyond the street bake. Avoid stretching edge texels to the sea.
+	vec2 edge = min(uv, 1.0 - uv);
+	mask *= smoothstep(0.0, 0.012, min(edge.x, edge.y));
 	// Match the last directional split's fade (0.72 * 94 m to 94 m).
 	float baked = realtime_shadows ? smoothstep(67.68, 94.0, depth) : 1.0;
 	base *= (1.0 - mask.g * 0.38) * (1.0 - vec3(0.32, 0.26, 0.18) * mask.r * baked);
