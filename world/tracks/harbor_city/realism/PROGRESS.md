@@ -1,9 +1,11 @@
 # 海港市街 · 进度
 [总计划](MASTER_PLAN.md) · [交接](HANDOFF.md) · [验证](ACCEPTANCE.md)
 
-第一轮 H00–H10 已完成（cb1015a）。当前：[第二轮 H11–H14](tasks/11_structures.md) 结构改造。
+第一轮 H00–H10（cb1015a）、[第二轮 H11–H14](tasks/11_structures.md) 结构改造均已完成。
 
 ## 记录
+
+- H14：H13 为 7c3aabe；完成。按共有几何和 178 个灯位重烘。给岸边货箱加入远景简模，两档平均图元相对 H10 增加 2.44% / 2.34%，三轮耗时预算通过。两档两画幅各跑一圈，168 组对照见本机 `builds/Temp/harbor/structures.html`。用 `git log -1 --oneline --grep='H14'` 查本轮提交。
 
 - H13：H12 为 71b339d；完成。blocks2 两档 20 张，49 个临街记录与 H10 的地块清单一致。库房按同一柱网排装卸台、卷门、雨棚和屋架；办公楼、退台与砖房按整层开窗，戏院门厅避开招牌塔。
 

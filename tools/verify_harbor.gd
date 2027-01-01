@@ -48,8 +48,7 @@ func _run() -> void:
 	camera.far = 1450
 	root.add_child(camera)
 	print("Adapter ", RenderingServer.get_video_adapter_name(), " ", root.size)
-	if args.has("race") or not samples:
-		process_frame.connect(_draw_when_hidden)
+	process_frame.connect(_draw_when_hidden)
 	if args.has("race"):
 		camera.free()
 		for quality in 2:
@@ -92,13 +91,14 @@ func _run() -> void:
 		if samples:
 			await _measure(samples)
 		track.free()
+		if failed:
+			break
 	quit(1 if failed else 0)
 
 
 func _draw_when_hidden() -> void:
-	# macOS can skip drawing a covered window. Both RoadRace.setup() and
-	# the lap await frame_post_draw; keep them moving without swapping buffers.
-	# Never use these offscreen draws for the performance measurements.
+	# macOS can stop emitting frame_post_draw for a covered window. Wake the
+	# waiting coroutine so it can finish captures or discard the benchmark.
 	if not DisplayServer.window_can_draw():
 		offscreen_frames += 1
 		RenderingServer.force_draw(false, RacerSim.STEP)
@@ -206,6 +206,10 @@ func _measure(count: int) -> void:
 	for i in range(-36, count):
 		_pose(track.length * i / (36.0 if i < 0 else float(count)))
 		await RenderingServer.frame_post_draw
+		if offscreen_frames:
+			push_error("Harbor benchmark interrupted. Keep the window visible and rerun.")
+			failed = true
+			return
 		var now := Time.get_ticks_usec()
 		if i >= 0:
 			elapsed.append((now - last) / 1000.0)

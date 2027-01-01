@@ -1001,8 +1001,9 @@ func _make_shapes() -> void:
 	for i in range(segments + 1):
 		var angle := PI * float(i) / float(segments)
 		barrel.append(Vector2(cos(angle) * 0.5, sin(angle) - 0.5))
+	var cargo := Freight.new().build()
 	_shapes = [BoxMesh.new(), cylinder, taper, _roof_mesh(sawtooth), _roof_mesh(barrel),
-		Freight.new().build(true), Freight.new().build(false)]
+		Freight.new().build(cargo), cargo]
 
 
 func _roof_mesh(outline: PackedVector2Array) -> ArrayMesh:

@@ -12,9 +12,9 @@ const PLAIN := Rect2(-1, 0, 0, 0)
 var _surface := SurfaceTool.new()
 
 
-func build(close: bool) -> ArrayMesh:
+func build(proxy: ArrayMesh = null) -> ArrayMesh:
 	_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if not close:
+	if not proxy:
 		_face(Vector3(-1.203, 0, -3.014), X * 2.406, Z * 6.028, 0.48)
 		_face(Vector3(-1.203, SIZE.y, 3.014), X * 2.406, -Z * 6.028, 0.94)
 		# The deck and remote yards need silhouettes and legible lettering, not
@@ -50,7 +50,19 @@ func build(close: bool) -> ArrayMesh:
 		_door(side)
 	_flutes(-Z, -X, 2.968, 2.16, 8, false)
 	_surface.index()
-	return _surface.commit()
+	# Keep both index lists in one surface so each viewport (including the
+	# mirrors) chooses its own detail without drawing overlapping shells.
+	var arrays := _surface.commit_to_arrays()
+	var distant := proxy.surface_get_arrays(0)
+	var offset: int = arrays[Mesh.ARRAY_VERTEX].size()
+	var indices := PackedInt32Array()
+	for i in distant[Mesh.ARRAY_VERTEX].size():
+		indices.append(offset + i)
+	for attr in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
+		arrays[attr] = arrays[attr] + distant[attr]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {0.09: indices})
+	return mesh
 
 
 func _flutes(normal: Vector3, right: Vector3, depth: float, width: float, count: int, marked: bool) -> void:
